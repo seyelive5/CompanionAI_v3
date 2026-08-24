@@ -533,3 +533,49 @@
 - [ ] **인게임 검증**: ① 전투 로그에서 Scorer/Judge 응답이 스키마대로 오는지, 폴백 경로(`Structured confidence parse failed`) 가 뜨지 않는지 ② `priority_target` 분포가 0 편중에서 벗어나는지 ③ 머신스피릿 다회 대화에서 응답 시작이 빨라지는지 ④ **SENSOR DATA 위치가 프롬프트 끝으로 옮겨졌으므로 답변 품질·환각 여부 관찰 필요**(내용은 동일하나 배치가 바뀜).
 
 **보류**: 임베딩 모델 교체(`nomic-embed-text` → `embeddinggemma`, 재계산 비용) / 소형 모델 컨텍스트 4096 상향(VRAM 비용, 이득 불확실) / Judge CoT·양방향 평가(지연 2배, 현재 셔플이 합리적 타협).
+
+---
+
+### 27. 외부 코드 감사(2026-08-24) 대조 검증 + 팀 집계 데이터 소스 교정 (v3.124.0)
+
+**배경**: 다른 PC 에서 작성된 `2026-08-24-companionai-logic-review.md`(v3.123.1/`ea83743` 대상, 대조군 DynastyRetinue·BodyGuard)를 실제 코드와 전수 대조. 감사 문서는 **버그 2건 + 부수 결함 3건**을 보고했다.
+
+#### 대조 결과
+
+| 지적 | 판정 | 근거 |
+|---|:-:|---|
+| §6.1 DamageRatio 단위 불일치 | ✅ 사실 | `_combatDamageTaken` 저장소 전체 0건, `_roundDamageDealt` 계산 미사용 |
+| §6.2 혼합 제어 팀 집계 왜곡 | ✅ 사실 | `RegisterUnitSituation` 호출처 1곳(`TurnOrchestrator.cs:221`), `ShouldControl` 게이트 확인 |
+| §6.3a 주석 `킬당 0.2` vs `0.25f` | ✅ 사실 | 307행 vs 310행 |
+| §7-7 OllamaSetup localhost 7곳 | ✅ 사실 | 정확히 7곳 (저장소 전체로는 18곳) |
+| §6.3b RecordKill 로그가 이전 라운드 값 | ❌ **오류** | 344행이 로그 직전에 `KillMomentum += 0.15f` 로 즉시 갱신. 감사가 한 줄 위를 놓침 |
+| §6.3c / §7-6 클라우드로 스크린샷 전송 | ❌ **오류** | `VisionCapture.CaptureBase64()` 호출처는 1곳뿐이고 런타임(`MachineSpirit.cs:1087`)·UI(`MainUI.cs:1077-1088`) 이중으로 `Provider == Ollama` 에 잠겨 있다. **클라우드 전송 경로 없음** |
+| §7.1 `Main.Log*` 9건 잔존 | ❌ **오류** | 9건 전부 주석/XML 문서. `code-metrics.sh` 의 실제 패턴 `Main\.Log\w*\(` 은 **0** 을 반환 — 스크립트는 정상, 감사 쪽 임시 grep 이 느슨했던 것 |
+
+**수치 검증**: 142파일 / 81,822 LOC / `interface` 0 / `static class` 86 / 빈 `catch {}` 108 / 테스트 0 / SC.cs const 85 / TurnOrchestrator LLM static 11 — **전부 일치**. `ref float remainingAP 317` = 선언 108 + 호출처 209 로 확인. 싱글턴 12→9, const 총수 312→394 는 계수 방식 차이. 부록 C 행 번호 일부 밀림(`ShouldControl` 1726→1760).
+
+#### 🆕 감사가 놓친 결함 — `_unitSituations` 가 죽은 유닛을 제거하지 않음
+
+`Situation` 은 unitId 별로 풀링되고(`SituationAnalyzer.cs:28,71-78`) `HPPercent` 는 **저장된 스냅샷**이다(`Situation.cs:23` ← `SituationAnalyzer.cs:140`). 유닛이 죽으면 재분석이 멈추므로 사망 직전 HP 가 `Clear()`(전투 종료) 까지 남는다. 같은 파일 안에 사망 체크 비대칭이 있었다:
+
+```
+✅ DetermineSharedTarget / ComputeHeroicActPriority  → IsDead 체크 있음
+❌ CalculateTeamHP / GetMostWoundedAlly / numberFactor → 없음
+```
+
+귀결: `GetMostWoundedAlly()` 가 시체를 반환 → 시체의 실제 HP 는 0 이라 `SupportPlan` 의 80% 폴백이 발동하지 않음 → `PlanAllyHeal`(사망 가드 없음) 실패 → `PlanMoveToHeal`(사망 가드 없음)로 **시체 쪽으로 이동**.
+
+#### 수정 (v3.124.0)
+
+- [x] `CombatAPI.CollectPlayerCombatants(buffer)` 신설 — 플레이어 진영 생존 전투원 전수. `GetEnemies` 와 **동일한 `IsInCombat` 필터**를 써서 아군 수와 적 수의 기준을 맞췄다. 사역마 제외, 자기 자신 포함, 재사용 버퍼.
+- [x] `TeamBlackboard` 에 `_allyRoster` 도입하고 관심사를 명시 분리:
+  - **(A) AI 간 계획 공유** — `SharedTarget` / 예약 / `CountAlliesTargeting` → `_unitSituations` **유지가 맞다**. AI 는 사람의 의도를 추측할 수 없다.
+  - **(B) 팀 전체 관측** — `CalculateTeamHP` / `numberFactor` / `GetMostWoundedAlly` → `_allyRoster` + **현재 HP**(스냅샷 아님)로 전환. §6.2 와 죽은 유닛 문제가 **한 번에** 해소된다(`CollectPlayerCombatants` 가 `IsDead` 를 거르므로).
+- [x] §6.1 — `DamageRatio` 를 라운드 단위로 통일. 대칭이 깨져 있던 `_combatDamageTaken` 을 신설해 `_combatDamageDealt` 와 짝을 맞추고 라운드 로그에 둘 다 노출(죽은 필드 방지).
+- [x] §6.3a — 주석 `킬당 0.2` → `0.25`.
+- [x] `HasActiveHealer()` **제거** — 호출처 0곳이면서 `_unitSituations` 를 "팀"으로 읽는 잘못된 전제를 담고 있어 다음 사용자를 오도한다.
+- 조치 불필요: §6.3c(경로 없음), `code-metrics.sh`(이미 정상).
+
+- [ ] **인게임 검증**: ① 파티 일부만 AI 로 켠 상태에서 `AvgHP` / `Numbers` 가 실제 파티 기준으로 나오는지(로그 `[TeamBlackboard] Team: AvgHP=...`, `Confidence=... Numbers=...`) ② 수동 조종 빈사 아군을 AI Support 가 힐 대상으로 잡는지 ③ 아군 사망 후 `AvgHP` 가 시체를 빼고 계산되는지 ④ 장기전(6라운드+)에서 `DmgRatio` 가 1 로 수렴하지 않는지(라운드 로그 `dealt=/taken=/DmgRatio=`)
+
+**남은 감사 권고(미착수)**: 진단 내보내기+익명화(DR `DiagnosticReport.cs` 패턴) / SelfCheck(리플렉션 타깃 검증) / 적 **행동** 예측 후킹 / 빈 `catch {}` 108건 / `★ vX.Y` 마커 3,496 정체 / CI 부재.

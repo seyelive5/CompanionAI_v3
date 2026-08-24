@@ -40,6 +40,21 @@ namespace CompanionAI_v3.Core
         /// <summary>현재 라운드 (캐시 무효화용)</summary>
         private int _currentRound = -1;
 
+        /// <summary>
+        /// ★ v3.124.0: 팀 전체 관측용 아군 로스터 (재사용 버퍼).
+        ///
+        /// _unitSituations 는 이름과 달리 "팀"이 아니라 "AI 가 제어하는 유닛"이다 —
+        /// EnableCustomAI 기본값이 false 이므로 일부만 AI 인 상태가 정상 사용 패턴이고,
+        /// 그때 수동 조종 유닛이 팀 집계에서 통째로 빠진다. 또 죽은 유닛은 재분석되지 않으므로
+        /// 사망 직전 HP 스냅샷이 전투 종료까지 남는다.
+        ///
+        /// 따라서 성격을 나눈다:
+        ///   (A) AI 간 계획 공유(SharedTarget, 예약, CountAlliesTargeting) → _unitSituations 가 맞다.
+        ///       AI 는 사람의 의도를 추측할 수 없다.
+        ///   (B) 팀 전체 관측(AverageAllyHP, numberFactor, GetMostWoundedAlly) → 이 로스터를 쓴다.
+        /// </summary>
+        private readonly List<BaseUnitEntity> _allyRoster = new List<BaseUnitEntity>();
+
         #endregion
 
         #region ★ v3.5.00: Kill/Damage Tracking (PDF 방법론)
@@ -59,10 +74,13 @@ namespace CompanionAI_v3.Core
         /// <summary>전투 전체 가한 피해량</summary>
         private float _combatDamageDealt = 0f;
 
+        /// <summary>★ v3.124.0: 전투 전체 받은 피해량 (dealt 와 짝을 맞춘다 — 진단 로그용)</summary>
+        private float _combatDamageTaken = 0f;
+
         /// <summary>킬 모멘텀 (0.0 ~ 1.0) - 최근 킬 성과 반영</summary>
         public float KillMomentum { get; private set; } = 0f;
 
-        /// <summary>데미지 비율 (0.0 ~ 1.0) - 가한 피해 / (가한 + 받은)</summary>
+        /// <summary>★ v3.124.0: 직전 라운드 데미지 비율 (0.0 ~ 1.0) - 라운드 가한 피해 / (가한 + 받은)</summary>
         public float DamageRatio { get; private set; } = 0.5f;
 
         #endregion
@@ -273,8 +291,12 @@ namespace CompanionAI_v3.Core
             _roundDamageTaken = 0f;
             _combatKillCount = 0;
             _combatDamageDealt = 0f;
+            _combatDamageTaken = 0f;
             KillMomentum = 0f;
             DamageRatio = 0.5f;
+
+            // ★ v3.124.0: 팀 집계용 아군 로스터 버퍼
+            _allyRoster.Clear();
 
             // ★ v3.5.10: 역할 예약 초기화
             ClearReservations();
@@ -304,16 +326,20 @@ namespace CompanionAI_v3.Core
         /// </summary>
         public void OnRoundStart(int roundNumber)
         {
-            // 이전 라운드 킬 기반 모멘텀 계산 (킬당 0.2, 최대 1.0)
+            // 이전 라운드 킬 기반 모멘텀 계산 (킬당 0.25, 최대 1.0)
             if (_currentRound > 0)
             {
                 KillMomentum = Math.Min(1f, _roundKillCount * 0.25f);
                 Log.Engine.Debug($"[TeamBlackboard] Round {_currentRound} end: Kills={_roundKillCount}, Momentum={KillMomentum:F2}");
             }
 
-            // 데미지 비율 업데이트
-            float totalDamage = _combatDamageDealt + _roundDamageTaken + 1f; // +1 to avoid div/0
-            DamageRatio = _combatDamageDealt / totalDamage;
+            // ★ v3.124.0: 데미지 비율 — 라운드 단위로 통일.
+            // 이전에는 분자가 전투 누적(_combatDamageDealt)인데 분모의 피해 항은 라운드 단위였다.
+            // 분모만 매 라운드 리셋되므로 똑같이 얻어맞아도 비율이 계속 올라 장기전에서
+            // TeamConfidence 를 최대 +0.10 부풀렸다. KillMomentum 이 라운드 단위이므로 이쪽이 대칭.
+            // 아래 리셋보다 먼저 계산하므로 여기서 읽는 값은 직전 라운드 집계다.
+            float totalDamage = _roundDamageDealt + _roundDamageTaken + 1f; // +1 to avoid div/0
+            DamageRatio = _roundDamageDealt / totalDamage;
 
             // 라운드 카운터 리셋
             _currentRound = roundNumber;
@@ -327,7 +353,8 @@ namespace CompanionAI_v3.Core
             // ★ v3.7.87: 라운드 행동 기록 초기화 (보너스 턴 대응)
             ClearActedThisRound();
 
-            Log.Engine.Info($"[TeamBlackboard] Round {roundNumber} started. Combat kills={_combatKillCount}, DmgRatio={DamageRatio:F2}");
+            Log.Engine.Info($"[TeamBlackboard] Round {roundNumber} started. Combat kills={_combatKillCount}, " +
+                $"dealt={_combatDamageDealt:F0}, taken={_combatDamageTaken:F0}, DmgRatio={DamageRatio:F2}");
         }
 
         /// <summary>
@@ -370,6 +397,7 @@ namespace CompanionAI_v3.Core
             if (damage <= 0) return;
 
             _roundDamageTaken += damage;
+            _combatDamageTaken += damage;
 
             Log.Engine.Debug($"[TeamBlackboard] Damage taken: {damage:F0}. Round total={_roundDamageTaken:F0}");
         }
@@ -415,6 +443,9 @@ namespace CompanionAI_v3.Core
         {
             if (_unitSituations.Count == 0) return;
 
+            // ★ v3.124.0: 팀 관측 항목보다 먼저 실제 아군 목록을 갱신한다
+            RefreshAllyRoster();
+
             // 1. 팀 HP 계산
             CalculateTeamHP();
 
@@ -433,6 +464,15 @@ namespace CompanionAI_v3.Core
                 $"Tactic={CurrentTactic}, Confidence={TeamConfidence:F2} ({GetConfidenceState()}), Target={SharedTarget?.CharacterName ?? "None"}");
         }
 
+        /// <summary>
+        /// ★ v3.124.0: 팀 전체 관측용 아군 로스터 갱신.
+        /// CombatAPI 가 IsInCombat·사망·사역마를 걸러주므로 여기서는 추가 필터가 필요 없다.
+        /// </summary>
+        private void RefreshAllyRoster()
+        {
+            CombatAPI.CollectPlayerCombatants(_allyRoster);
+        }
+
         private void CalculateTeamHP()
         {
             float totalHP = 0f;
@@ -440,12 +480,15 @@ namespace CompanionAI_v3.Core
             int lowHPCount = 0;
             int criticalCount = 0;
 
-            foreach (var kvp in _unitSituations)
+            // ★ v3.124.0: _unitSituations(AI 유닛 + 스냅샷 HP) 대신 실제 아군 + 현재 HP.
+            // 이전에는 수동 조종 유닛이 평균에서 빠지고, 죽은 AI 유닛의 사망 직전 HP 가
+            // 전투 종료까지 평균에 섞여 있었다.
+            for (int i = 0; i < _allyRoster.Count; i++)
             {
-                var situation = kvp.Value;
-                if (situation?.Unit == null) continue;
+                var ally = _allyRoster[i];
+                if (ally == null) continue;
 
-                float hp = situation.HPPercent;
+                float hp = CombatCache.GetHPPercent(ally);
                 totalHP += hp;
                 allyCount++;
 
@@ -529,7 +572,10 @@ namespace CompanionAI_v3.Core
             float enemyDamageFactor = (100f - avgEnemyHP) / 100f;
 
             // 3. 수적 우위 (0-1)
-            int allyCount = _unitSituations.Count;
+            // ★ v3.124.0: _unitSituations.Count(AI 유닛 수) 대신 실제 아군 수.
+            // 적 수는 GetTotalEnemyCount 가 진영 전체를 세므로, 이래야 양쪽 기준이 맞는다.
+            // 이전에는 6인 파티 중 1명만 AI 로 켜면 6 vs 6 을 1 vs 6 으로 계산했다.
+            int allyCount = _allyRoster.Count;
             int enemyCount = GetTotalEnemyCount();
             float numberFactor = Math.Min(1f, Math.Max(0f, (float)allyCount / (enemyCount + 0.1f) * 0.5f));
 
@@ -599,37 +645,34 @@ namespace CompanionAI_v3.Core
             return _unitPlans.TryGetValue(unitId, out var plan) ? plan : null;
         }
 
-        /// <summary>
-        /// 팀에 힐러가 있는지 확인
-        /// </summary>
-        public bool HasActiveHealer()
-        {
-            foreach (var kvp in _unitSituations)
-            {
-                var situation = kvp.Value;
-                if (situation?.AvailableHeals?.Count > 0 && situation.HPPercent > 30f)
-                    return true;
-            }
-            return false;
-        }
+        // ★ v3.124.0: HasActiveHealer() 제거 — 호출처 0곳(죽은 API)이었고,
+        // _unitSituations 를 "팀"으로 읽는 잘못된 전제까지 담고 있어 다음 사용자를 오도한다.
+        // 팀 힐러 유무가 필요해지면 _allyRoster 기반으로 새로 작성할 것.
 
         /// <summary>
         /// 가장 위험한 아군 조회 (힐 우선순위)
         /// </summary>
         public BaseUnitEntity GetMostWoundedAlly()
         {
+            // ★ v3.124.0: 실제 아군 + 현재 HP 기준.
+            // 이전에는 AI 유닛의 스냅샷 HP 만 봤다 — 수동 조종 빈사 아군을 놓치고,
+            // 죽은 AI 유닛의 사망 직전 HP 가 최저값으로 잡혀 시체를 힐 대상으로 반환했다.
+            // 공개 API 이므로 UpdateTeamAssessment 밖에서 불려도 되도록 여기서 로스터를 갱신한다.
+            RefreshAllyRoster();
+
             BaseUnitEntity mostWounded = null;
             float lowestHP = float.MaxValue;
 
-            foreach (var kvp in _unitSituations)
+            for (int i = 0; i < _allyRoster.Count; i++)
             {
-                var situation = kvp.Value;
-                if (situation?.Unit == null) continue;
+                var ally = _allyRoster[i];
+                if (ally == null) continue;
 
-                if (situation.HPPercent < lowestHP)
+                float hp = CombatCache.GetHPPercent(ally);
+                if (hp < lowestHP)
                 {
-                    lowestHP = situation.HPPercent;
-                    mostWounded = situation.Unit;
+                    lowestHP = hp;
+                    mostWounded = ally;
                 }
             }
 

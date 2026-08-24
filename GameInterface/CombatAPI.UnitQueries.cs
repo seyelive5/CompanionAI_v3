@@ -513,6 +513,45 @@ namespace CompanionAI_v3.GameInterface
             return allies;
         }
 
+        /// <summary>
+        /// ★ v3.124.0: 플레이어 진영 생존 전투원 전수 수집 (팀 단위 집계 전용).
+        ///
+        /// GetAllies 와 달리 기준 유닛이 없고 자기 자신도 포함한다 — "팀"의 크기를 세는 용도이기 때문.
+        /// GetEnemies 와 동일한 IsInCombat 필터를 적용하므로 아군 수와 적 수를 직접 비교할 수 있다.
+        /// 사역마는 제외 (Situation.CombatantAllies 와 같은 기준).
+        ///
+        /// buffer 는 재사용되므로 호출자는 반환 목록을 보관하지 말 것.
+        /// </summary>
+        public static void CollectPlayerCombatants(List<BaseUnitEntity> buffer)
+        {
+            if (buffer == null) return;
+            buffer.Clear();
+
+            try
+            {
+                var allUnits = Game.Instance?.State?.AllBaseAwakeUnits;
+                if (allUnits == null) return;
+
+                bool inTurnBasedCombat = Game.Instance?.TurnController?.TurnBasedModeActive == true;
+
+                foreach (var other in allUnits)
+                {
+                    if (other == null) continue;
+                    if (!other.IsPlayerFaction) continue;
+                    if (other.LifeState.IsDead) continue;
+                    if (inTurnBasedCombat && !other.IsInCombat) continue;
+                    if (FamiliarAPI.IsFamiliar(other)) continue;
+
+                    buffer.Add(other);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Engine.Error(ex, $"[CombatAPI] CollectPlayerCombatants error");
+                buffer.Clear();
+            }
+        }
+
         #endregion
 
         #region Unit Stat Query API (v3.26.0)
