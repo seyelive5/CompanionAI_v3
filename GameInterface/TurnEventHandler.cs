@@ -7,6 +7,7 @@ using Kingmaker.PubSubSystem;
 using Kingmaker.PubSubSystem.Core;
 using Kingmaker.PubSubSystem.Core.Interfaces;
 using Kingmaker.RuleSystem.Rules.Damage;   // ★ v3.124.1: RuleDealDamage
+using Kingmaker.Mechanics.Entities;        // ★ v3.124.2: AbstractUnitEntity
 using CompanionAI_v3.Core;
 using CompanionAI_v3.Analysis;
 using CompanionAI_v3.Data;
@@ -18,7 +19,7 @@ namespace CompanionAI_v3.GameInterface
     /// ★ v3.0.76: 게임의 턴 이벤트를 직접 구독
     /// AP 기반 추측 대신 게임 이벤트 활용
     /// </summary>
-    public class TurnEventHandler : ITurnStartHandler, ITurnEndHandler, ITurnBasedModeHandler, IDamageHandler
+    public class TurnEventHandler : ITurnStartHandler, ITurnEndHandler, ITurnBasedModeHandler, IDamageHandler, IUnitDeathHandler
     {
         private static TurnEventHandler _instance;
         private bool _isSubscribed = false;
@@ -250,6 +251,36 @@ namespace CompanionAI_v3.GameInterface
             catch (System.Exception ex)
             {
                 Log.Engine.Error(ex, $"[TurnEventHandler] HandleDamageDealt failed");
+            }
+        }
+
+        /// <summary>
+        /// ★ v3.124.2: 킬 집계 — TeamBlackboard.KillMomentum 의 입력.
+        ///
+        /// 이전에는 ActionExecutor.CheckForKills() 가 자신이 때린 대상 스냅샷만 검사했다.
+        /// 그래서 (a) 수동 조종 아군이 잡은 적, (b) DoT·오버워치·지형 피해로 죽은 적이 전부 빠졌다.
+        /// 부분 AI 파티(EnableCustomAI 기본 false)에서는 대부분의 킬이 누락돼
+        /// 신뢰도 가중치 15% 가 구조적으로 과소 계상됐다 — RecordDamageTaken 과 같은 유형의 결함.
+        /// </summary>
+        public void HandleUnitDeath(AbstractUnitEntity unitEntity)
+        {
+            if (!Main.Enabled) return;
+
+            try
+            {
+                // 전투 중에만 집계. Clear()/InitializeCombat() 가 라운드 상태를 관리하므로
+                // 전투 밖 사망(스크립트 연출 등)이 모멘텀을 오염시키지 않게 한다.
+                if (!TeamBlackboard.Instance.IsCombatActive) return;
+
+                var unit = unitEntity as BaseUnitEntity;
+                if (unit == null) return;
+                if (unit.IsPlayerFaction) return;   // 아군 사망은 킬이 아니다
+
+                TeamBlackboard.Instance.RecordKill(unit);
+            }
+            catch (System.Exception ex)
+            {
+                Log.Engine.Error(ex, $"[TurnEventHandler] HandleUnitDeath failed");
             }
         }
 

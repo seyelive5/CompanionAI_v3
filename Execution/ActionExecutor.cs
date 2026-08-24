@@ -444,6 +444,10 @@ namespace CompanionAI_v3.Execution
         /// <summary>
         /// ★ v3.5.00: 이전 공격 타겟의 킬 여부 확인
         /// TurnOrchestrator에서 명령 완료 후 호출
+        ///
+        /// ★ v3.124.2: KillMomentum 집계는 TurnEventHandler.HandleUnitDeath(전역 사망 이벤트)로 이관.
+        /// 여기서는 AI 가 직접 때린 대상만 보므로 수동 조종 아군의 킬이 통째로 빠졌고,
+        /// DoT·오버워치·지형 피해로 인한 사망도 놓쳤다. 로그는 "AI 유닛의 전과"로서 여전히 의미가 있어 존치.
         /// </summary>
         public void CheckForKills()
         {
@@ -455,7 +459,6 @@ namespace CompanionAI_v3.Execution
                 // 공격 전에 살아있었는데 지금 죽었으면 킬
                 if (snapshot.WasAlive && snapshot.Target.LifeState.IsDead)
                 {
-                    TeamBlackboard.Instance.RecordKill(snapshot.Target);
                     Log.Engine.Info($"[Executor] ★ Kill confirmed: {snapshot.Target.CharacterName}");
                 }
             }

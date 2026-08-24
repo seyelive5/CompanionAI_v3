@@ -619,3 +619,57 @@
 - [x] `ActionExecutor` 의 추정치 기반 `RecordDamageDealt(EstimateDamage(...))` 제거 — 실행 **시점** 추정이라 빗나간 공격도 전과로 셌고, 실제 피해 집계와 이중 계상된다. 추정치는 디버그 로그로만 남김.
 
 - [ ] **재검증**: 라운드 로그 `taken=` 이 0 이 아닌 값으로 오르는지, `DmgRatio` 가 0.99 고정에서 벗어나 진동하는지. 아군이 피해를 입은 라운드가 최소 2회 있어야 판정 가능.
+
+#### 인게임 검증 2차 (v3.124.1, 2026-08-24 23:04~) — 3건 확정, 같은 유형 결함 1건 추가 발견
+
+세팅: AI 2명(카시아·파스칼) + 수동 4명 = 6인 파티, 적 20→2.
+
+**✅ v3.124.1 `taken` 배선 성공**
+```
+Round 2 started. Combat kills=1, dealt=2043, taken=316, DmgRatio=0.87
+```
+개별 값 정상(받은 피해 2·20·6·7·21·4·3·3·23·6…115). `DmgRatio` 가 0.99 포화에서 벗어남
+(`2043/(2043+316+1)=0.866` 공식 일치). `HandleDamageDealt failed` 0건.
+디컴파일로 `RuleDealDamage.Result => RollDamageRule.ResultValue` = **감소 적용 후 최종 피해** 확인
+(`ResultWithoutReduction` 이 별도 존재하므로 과대 집계 아님).
+
+**✅ §6.2 팀 집계 — 6인 파티로 재확정** (`numberFactor` 역산)
+
+| 적 수 | `Numbers` | 역산 아군 | `_unitSituations.Count` |
+|---:|---:|---:|---:|
+| 20 | 0.15 | **6.0** | 2 |
+| 17 | 0.18 | 6.2 | 2 |
+| 11 | 0.27 | 6.0 | 2 |
+| 5 | 0.49 | **5.0** | 2 |
+| 3 | 0.81 | 5.0 | 2 |
+
+수정 전이라면 시작 시 `2/20.1×0.5 = 0.05`.
+
+**✅ 죽은 유닛 제외 — 관측됨.** 위 표에서 아군이 6 → 5 로 감소. `AllyHP=0.72` 가 그 뒤 안정적인 것도
+시체 스냅샷이 평균에 안 섞인다는 뜻.
+
+**⚠️ 미확정**: `DmgRatio` 진동(라운드 데이터 2개뿐 — 4라운드 이상 필요) / 수동 아군 힐(AI 조합에 힐 능력 없었음).
+
+##### 🆕 `KillMomentum` 도 같은 유형의 죽은 입력이었다
+
+```
+Round 2 started. Combat kills=1, ...     ← 라운드 1 전체에서 킬 1개, 그런데 적은 20→2
+```
+
+`RecordKill()` 호출처가 `ActionExecutor.CheckForKills()` 하나뿐이고, 그건 **AI 가 직접 때린 대상의
+스냅샷만** 검사한다. 따라서 (a) 수동 조종 아군이 잡은 적, (b) DoT·오버워치·지형 피해로 죽은 적이
+전부 누락됐다. 부분 AI 파티에서 신뢰도 가중치 15% 가 구조적으로 과소 계상 —
+`RecordDamageTaken` 과 **정확히 같은 구조의 결함**이다.
+
+##### v3.124.2 수정
+
+- [x] `TurnEventHandler` 에 `IUnitDeathHandler` 추가. 디컴파일 확인:
+      `Kingmaker.PubSubSystem.IUnitDeathHandler : ISubscriber` → `HandleUnitDeath(AbstractUnitEntity)`.
+      전역 구독이라 태그 없이 붙는다.
+- [x] `IsCombatActive` 게이트 + `IsPlayerFaction` 제외(아군 사망은 킬이 아님).
+- [x] `ActionExecutor.CheckForKills()` 의 `RecordKill` 호출 제거(이중 계상 방지). 로그는
+      "AI 유닛의 전과"로서 의미가 있어 존치.
+
+- [ ] **재검증**: 4라운드 이상 전투에서 ① `Combat kills=` 가 실제 처치 수와 맞는지 ② `Momentum=` 이
+      1.00 에 조기 포화하지 않는지 ③ `DmgRatio` 가 라운드마다 진동하는지 ④ 힐 능력 보유자를
+      Support 로 지정해 수동 조종 빈사 아군을 힐 대상으로 잡는지
