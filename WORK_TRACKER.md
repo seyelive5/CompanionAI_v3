@@ -579,3 +579,43 @@
 - [ ] **인게임 검증**: ① 파티 일부만 AI 로 켠 상태에서 `AvgHP` / `Numbers` 가 실제 파티 기준으로 나오는지(로그 `[TeamBlackboard] Team: AvgHP=...`, `Confidence=... Numbers=...`) ② 수동 조종 빈사 아군을 AI Support 가 힐 대상으로 잡는지 ③ 아군 사망 후 `AvgHP` 가 시체를 빼고 계산되는지 ④ 장기전(6라운드+)에서 `DmgRatio` 가 1 로 수렴하지 않는지(라운드 로그 `dealt=/taken=/DmgRatio=`)
 
 **남은 감사 권고(미착수)**: 진단 내보내기+익명화(DR `DiagnosticReport.cs` 패턴) / SelfCheck(리플렉션 타깃 검증) / 적 **행동** 예측 후킹 / 빈 `catch {}` 108건 / `★ vX.Y` 마커 3,496 정체 / CI 부재.
+
+#### 인게임 검증 1차 (v3.124.0, 2026-08-24 21:00~21:10) — 절반 확인, 절반은 더 깊은 원인 발견
+
+세팅: AI 2명(아르젠타·카시아) + 나머지 수동, 적 22→9명, 2라운드.
+
+**✅ §6.2 팀 집계 수정은 작동한다.** `numberFactor` 역산으로 확인:
+
+| 시각 | 로그 `Numbers` | 적 수 | 역산 아군 수 | `_unitSituations.Count` |
+|---|---:|---:|---:|---:|
+| 21:00:55 | 0.14 | 21 | **≈ 6** | 2 |
+| 21:08:42 | 0.17 | 12 | **≈ 4** | 2 |
+| 21:09:50 | 0.22 | 9 | **≈ 4** | 2 |
+
+수정 전이라면 `2/(9+0.1)×0.5 = 0.11` 이 나왔어야 한다. 실제 파티 인원을 세고 있고, 적이 죽으면서 `Numbers` 가 올라가는 것도 정상. `CollectPlayerCombatants error` 0건.
+
+**❌ §6.1 DamageRatio 수정은 관측상 무의미했다 — 더 깊은 원인이 있었다.**
+
+```
+[TeamBlackboard] Round 2 started. Combat kills=1, dealt=79, taken=0, DmgRatio=0.99
+                                                        ↑ 아군 HP 는 100%→79% 로 떨어졌는데 0
+```
+
+**`RecordDamageTaken()` 은 v3.5.00 이래 호출처가 0곳이었다.** 저장소 전체 검색으로 확정 —
+`RecordDamageDealt`(ActionExecutor.cs:338)와 `RecordKill`(:457)만 배선돼 있었다.
+
+즉 `_roundDamageTaken` 이 **항상 0** 이므로 공식이 무엇이든
+`DamageRatio = dealt/(dealt+1)` 로 첫 공격 직후 ~0.99 에 고정된다.
+감사가 예측한 "라운드가 갈수록 오르는 편향"이 아니라 **처음부터 상수인 죽은 입력**이었다.
+신뢰도 가중치 10% 가 상수 `+0.099` 로 굳어 있었고, 이는 v3.5.00 이후 전 기간에 해당한다.
+
+감사의 §6.1 진단(단위 불일치)은 사실이었지만 **작동 원인이 아니었다.** 코드만 읽고 값의 실측을
+안 했기 때문이다. 내 v3.124.0 수정도 같은 이유로 관측 가능한 변화를 못 냈다.
+
+##### v3.124.1 수정
+
+- [x] `TurnEventHandler` 에 `IDamageHandler` 추가 — `Main.cs:115` 에서 이미 무조건 `EventBus.Subscribe` 되는 핸들러라 별도 수명주기가 필요 없다. (`GameEventCollector` 의 `IDamageHandler` 는 `MachineSpirit.IsActive` 게이트라 재사용 불가.)
+- [x] `HandleDamageDealt(RuleDealDamage)` — **아군 피격을 먼저 판정**. 자해(`AbilityResourceWounds`)와 오사가 전과로 잡히는 것을 막는다. 그 다음 아군이 가한 피해를 집계.
+- [x] `ActionExecutor` 의 추정치 기반 `RecordDamageDealt(EstimateDamage(...))` 제거 — 실행 **시점** 추정이라 빗나간 공격도 전과로 셌고, 실제 피해 집계와 이중 계상된다. 추정치는 디버그 로그로만 남김.
+
+- [ ] **재검증**: 라운드 로그 `taken=` 이 0 이 아닌 값으로 오르는지, `DmgRatio` 가 0.99 고정에서 벗어나 진동하는지. 아군이 피해를 입은 라운드가 최소 2회 있어야 판정 가능.

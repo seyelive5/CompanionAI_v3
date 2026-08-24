@@ -331,11 +331,12 @@ namespace CompanionAI_v3.Execution
                     WasAlive = !targetEntity.LifeState.IsDead
                 };
 
-                // 예상 피해량 기록 (Response Curve 기반 추정치)
-                float estimatedDamage = CombatAPI.EstimateDamage(ability, targetEntity);
-                if (estimatedDamage > 0)
+                // ★ v3.124.1: 가한 피해 집계를 TurnEventHandler.HandleDamageDealt(실제 피해)로 이관.
+                // 여기서는 실행 **시점**의 추정치라 빗나간 공격도 전과로 셌고, 이제는 이중 집계가 된다.
+                // 추정치는 실행 로그 용도로만 남긴다.
+                if (Main.IsDebugEnabled)
                 {
-                    TeamBlackboard.Instance.RecordDamageDealt(estimatedDamage);
+                    float estimatedDamage = CombatAPI.EstimateDamage(ability, targetEntity);
                     Log.Engine.Debug($"[Executor] Attack: {ability.Name} -> {targetEntity.CharacterName}, EstDmg={estimatedDamage:F0}");
                 }
 

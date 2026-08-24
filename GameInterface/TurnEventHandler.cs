@@ -6,6 +6,7 @@ using Kingmaker.EntitySystem.Interfaces;
 using Kingmaker.PubSubSystem;
 using Kingmaker.PubSubSystem.Core;
 using Kingmaker.PubSubSystem.Core.Interfaces;
+using Kingmaker.RuleSystem.Rules.Damage;   // ★ v3.124.1: RuleDealDamage
 using CompanionAI_v3.Core;
 using CompanionAI_v3.Analysis;
 using CompanionAI_v3.Data;
@@ -17,7 +18,7 @@ namespace CompanionAI_v3.GameInterface
     /// ★ v3.0.76: 게임의 턴 이벤트를 직접 구독
     /// AP 기반 추측 대신 게임 이벤트 활용
     /// </summary>
-    public class TurnEventHandler : ITurnStartHandler, ITurnEndHandler, ITurnBasedModeHandler
+    public class TurnEventHandler : ITurnStartHandler, ITurnEndHandler, ITurnBasedModeHandler, IDamageHandler
     {
         private static TurnEventHandler _instance;
         private bool _isSubscribed = false;
@@ -208,6 +209,47 @@ namespace CompanionAI_v3.GameInterface
                 {
                     Log.Engine.Error($"[TurnEventHandler] BattlefieldGrid init failed: {ex.Message}");
                 }
+            }
+        }
+
+        /// <summary>
+        /// ★ v3.124.1: 실제 피해 집계 — TeamBlackboard.DamageRatio 의 입력.
+        ///
+        /// v3.5.00 부터 RecordDamageTaken() 은 **호출처가 0곳**이었다. 받은 피해가 항상 0 이라
+        /// DamageRatio = dealt/(dealt+1) 로 첫 공격 직후 ~0.99 에 고정됐다 — 즉 신뢰도 가중치 10%가
+        /// 상수 +0.099 로 굳어 있었다(변수가 아니라 죽은 입력).
+        ///
+        /// 가한 피해도 여기서 집계한다. 이전에는 ActionExecutor 가 공격 **실행 시점**에
+        /// EstimateDamage() 추정치를 넣어 빗나간 공격까지 가한 피해로 셌다.
+        /// </summary>
+        public void HandleDamageDealt(RuleDealDamage dealDamage)
+        {
+            if (!Main.Enabled) return;
+            if (dealDamage == null) return;
+
+            try
+            {
+                int damage = dealDamage.Result;
+                if (damage <= 0) return;
+
+                var target = dealDamage.Target as BaseUnitEntity;
+                if (target == null) return;
+
+                // 아군 피격이 우선 판정 — 자해(AbilityResourceWounds)와 오사도 "받은 피해"다.
+                // 이 순서가 아니면 아군을 맞힌 AoE 가 전과로 잡힌다.
+                if (target.IsPlayerFaction)
+                {
+                    TeamBlackboard.Instance.RecordDamageTaken(damage);
+                    return;
+                }
+
+                var initiator = dealDamage.Initiator as BaseUnitEntity;
+                if (initiator != null && initiator.IsPlayerFaction)
+                    TeamBlackboard.Instance.RecordDamageDealt(damage);
+            }
+            catch (System.Exception ex)
+            {
+                Log.Engine.Error(ex, $"[TurnEventHandler] HandleDamageDealt failed");
             }
         }
 
