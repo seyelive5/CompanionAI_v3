@@ -701,3 +701,23 @@ Round 2 started. Combat kills=1, ...     ← 라운드 1 전체에서 킬 1개, 
 **후속 후보(기존 결함, 이번 업데이트와 무관)**: ① `FindAllReachableTiles_Delayed_Task` 는 다음 스텝에 완료되는데 메인 스레드에서 `Wait(100)` 하므로 마지막 로그 기준 7회 중 7회 타임아웃 — 매번 100ms 정지 후 폴백 ② 끼어들기 턴(`IInterruptTurnStartHandler`) 미구독 — 같은 라운드에 두 번 끼어들면 이전 턴 상태·캐시를 재사용 ③ 위치 의존 시전 제한(Blade Dance 계열: 적 인접 필요)은 이동 전 계획에서 제외됨 ④ `CanUseAbilityOn` 의 실패 사유가 LoS·면역도 `OutOfRange` 로 기록됨(로그 표시만)
 
 **별건**: AbilityDatabase 의 GUID 13개는 현재 게임에도 이전 덤프에도 없는 죽은 항목 (RunAndGun·FinestHour·Overwatch·Medikit 계열 등). 동작 영향은 없으나 정리 대상.
+
+### 29. AI 로직 검토 1차 수정 — 공격 선택·버프 중복·추가 턴 (v3.126.0) — ⚠️ 인게임 검증 대기
+
+**근거**: [docs/reviews/2026-12-22-ai-logic-review.md](docs/reviews/2026-12-22-ai-logic-review.md) 1~4번. 전투 로그 1회(계획 30회) 기준 공격 불가 계획 15/30, 중복 버프 계획 8/30.
+
+- [x] **이동 후 공격을 목적지 기준으로 판정** — `AttackReachability.Check` 하나로 사거리·시야·위협·높이·아군 안전을 검사하고, 공격 선택 / Hittable 재계산 / 0-AP 공격 / 콤보 선행 공격이 모두 이것을 쓴다. `AttackPhaseContext.HasPendingMove`(bool) → `PlannedPosition`(위치)
+- [x] 이동 단계 뒤 공격의 목적지가 항상 null 이던 것 수정 (4개 역할; `Move` 는 `Target` 이 아니라 `MoveDestination` 을 채운다)
+- [x] 계획 후 검증이 모든 공격을 첫 이동 목적지로 검사하던 것 → 행동 순서대로 그 시점의 위치로 검사 (돌진 착지 포함)
+- [x] **AP 에 맞는 공격 선택** — 최고점 공격이 비싸면 다음 후보를 고른다
+- [x] **Support 공격** — 전용 폴백(최저가 순, 광역기 제외) 제거, 다른 역할과 같은 선택기 사용(근접만 제외). 광역기는 아군 안전 검사를 통과해야 한다
+- [x] **Support 공격 AP 보존** — 버프·디버프 단계 동안 공격 1회분을 떼어 두고, 끝내 공격하지 못하면 아군 버프에 돌려쓴다
+- [x] **재사용 대기 버프 중복 배정 차단** — `CombatAPI.PutsOnCooldown` 이 게임 규칙(자체 대기 + 공유 그룹 대기)으로 판정. 대기 없는 버프는 계속 여러 명에게 쓴다. Support/Overseer 의 버프 루프는 `PlanAllyBuffs` 로 통합
+- [x] **추가 턴** — `IInterruptTurnStartHandler` / `IInterruptTurnEndHandler` 구독. 자기 턴 도중의 추가 턴이면 원래 상태를 보관했다가 복원. 누구의 추가 턴이든 끝나면 중단됐던 턴은 계획을 새로 세운다
+- [x] Gemini 검토 2회(`Rmngivz0`, `Amrm4c1j`) 지적을 코드로 확인해 반영 — 돌진 착지 칸, 위협 외 능력 제한, 턴 종료 예약 AP, 주력 공격 중복, 유닛 광역의 이동 전 판정, DPS 선제 후퇴 뒤 재계산
+
+- [ ] **인게임 검증**: ① `Extra turn started` / `Extra turn ended` 로그가 짝을 이루고 행동 번호가 추가 턴마다 처음부터 시작 ② 같은 버프를 두 번째 대상에게 쓰다 `IsOnCooldown` 으로 실패하는 일이 없음 ③ 지원 역할이 버프 뒤에도 공격함, 카시아가 주력 광역기를 쓰고 아군을 맞히지 않음 ④ 이동 뒤 공격이 실행됨 (`PostMoveAttack` / `from planned position`) ⑤ 공격 불가 계획 비율이 15/30 보다 줄어듦
+
+**알아 둘 변화**: 지원 역할의 공격 선택 기준이 "가장 싼 것"에서 "점수가 가장 높은 것"으로 바뀌었다.
+
+**남은 문제(기존 동작, 이번 범위 밖)**: Support 는 Phase 6 에서 근접 공격을 쓰지 않는다 — 근접 무기만 든 지원 역할은 이동 후 공격에서만 때린다. 이때 공격 실패 진단이 근접 공격까지 넣고 다시 검사해 불필요한 이동을 강제할 수 있다(Gemini `Rmngivz0` 2번, 보류 — 근접 지원 역할의 공격 방식과 함께 바꿔야 함). 자기 추가 턴은 전투 리포트에서 원래 턴과 합쳐져 기록된다. 검토 문서 5~8번(엄폐 방향, 멈춤, 점수·규칙, 설정)은 미착수.

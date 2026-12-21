@@ -49,6 +49,9 @@ namespace CompanionAI_v3.Core
         /// <summary>현재 턴 상태 (유닛별)</summary>
         private readonly Dictionary<string, TurnState> _turnStates = new Dictionary<string, TurnState>();
 
+        /// <summary>자기 턴 도중 자신이 추가 턴을 받은 유닛의 원래 턴 상태. 추가 턴이 끝나면 되돌린다.</summary>
+        private readonly Dictionary<string, TurnState> _suspendedTurnStates = new Dictionary<string, TurnState>();
+
         /// <summary>현재 처리 중인 유닛 ID</summary>
         private string _currentUnitId;
 
@@ -1545,7 +1548,81 @@ namespace CompanionAI_v3.Core
 
             // 이전 턴 상태 정리
             _turnStates.Remove(unitId);
+            _suspendedTurnStates.Remove(unitId);
 
+            ResetForTurnStart(unitId);
+            Log.Engine.Info($"[Orchestrator] Turn started for {unit.CharacterName} (via event)");
+        }
+
+        /// <summary>
+        /// 추가 턴(쳐부숴라 등) 시작. 게임이 AP/MP 와 재사용 대기를 새로 주므로 행동 기록도 새로 시작해야 한다.
+        /// </summary>
+        public void OnInterruptTurnStart(BaseUnitEntity unit)
+        {
+            if (unit == null) return;
+
+            string unitId = unit.UniqueId;
+            if (_turnStates.TryGetValue(unitId, out var ownTurn))
+            {
+                _suspendedTurnStates[unitId] = ownTurn;
+                _turnStates.Remove(unitId);
+            }
+
+            ResetForTurnStart(unitId);
+            Log.Engine.Info($"[Orchestrator] Extra turn started for {unit.CharacterName}");
+        }
+
+        /// <summary>
+        /// 추가 턴 종료. 게임은 이때 일반 턴 종료 이벤트를 보내지 않으므로 여기서 상태를 지우지 않으면
+        /// 같은 라운드의 다음 턴이 이전 행동 기록을 이어받는다.
+        /// </summary>
+        public void OnInterruptTurnEnd(BaseUnitEntity unit)
+        {
+            if (unit == null) return;
+
+            string unitId = unit.UniqueId;
+            if (_turnStates.TryGetValue(unitId, out var state))
+            {
+                Log.Engine.Info($"[Orchestrator] Extra turn ended for {unit.CharacterName}: {state}");
+                RecordTurnReport(unit, state);
+                _turnStates.Remove(unitId);
+            }
+
+            if (_suspendedTurnStates.TryGetValue(unitId, out var ownTurn))
+            {
+                _turnStates[unitId] = ownTurn;
+                _suspendedTurnStates.Remove(unitId);
+            }
+
+            // 중단됐던 턴은 시작 이벤트 없이 이어진다. 그 사이 위치와 전황이 바뀌었으므로 캐시와 남은 계획을 버린다.
+            ClearTurnCaches();
+            foreach (var resumed in _turnStates.Values) DiscardStalePlan(resumed);
+
+            // 우리가 조종하지 않는 유닛의 추가 턴은 LLM 상태와 제한 시간을 건드린 적이 없다.
+            if (!ShouldControl(unit)) return;
+
+            ResetLLMJudgeState();
+            // 중단된 우리 유닛의 턴이 남아 있으면 연장한 제한 시간을 유지한다.
+            if (_turnStates.Count == 0) RestoreAiTimeout();
+        }
+
+        /// <summary>중단 전에 세운 계획과 분석을 버리고 다음 처리에서 새로 세우게 한다.</summary>
+        private void DiscardStalePlan(TurnState state)
+        {
+            if (state.CurrentComputePhase == ComputePhase.WaitingForPlan)
+            {
+                state.CurrentComputePhase = ComputePhase.Ready;
+                state.PendingSituation = null;
+            }
+
+            if (state.Plan == null || state.Plan.IsComplete) return;
+            CaptureStrategicContextOnReplan(state);
+            state.Plan.Cancel("Resumed after an extra turn");
+        }
+
+        /// <summary>일반 턴과 추가 턴이 공유하는 시작 초기화</summary>
+        private void ResetForTurnStart(string unitId)
+        {
             // 능력 사용 추적 초기화
             AbilityUsageTracker.ClearForUnit(unitId);
             Data.CompanionDialogue.ClearForUnit(unitId);  // ★ v3.9.32: AI Speech 대사 기록 초기화
@@ -1556,15 +1633,7 @@ namespace CompanionAI_v3.Core
             // ★ v3.5.00: 킬 스냅샷 초기화
             _executor.ClearSnapshots();
 
-            // ★ v3.5.29: 전투 캐시 초기화 (거리/타겟팅)
-            CombatCache.ClearAll();
-            CompanionAI_v3.GameInterface.MovementAPI.ClearEvaluationCache();
-
-            // ★ v3.13.0: 접근 경로 캐시 턴별 정리 (이전 턴 경로는 적/아군 이동으로 부실)
-            MovementAPI.ClearApproachPathCache();
-
-            // ★ v3.8.15: AI 패스파인딩 캐시 초기화 (스터터링 방지)
-            MovementAPI.InvalidateAiPathCache();
+            ClearTurnCaches();
 
             // ★ v3.7.68: BattlefieldGrid 동적 확장 체크 (유닛이 경계 근처면 확장)
             try
@@ -1597,8 +1666,15 @@ namespace CompanionAI_v3.Core
                 }
             }
             catch (Exception ex) { Log.Engine.Error(ex, $"[Orchestrator] AI timeout extend failed"); }
+        }
 
-            Log.Engine.Info($"[Orchestrator] Turn started for {unit.CharacterName} (via event)");
+        /// <summary>유닛 위치가 바뀌면 부실해지는 캐시(거리/타겟팅/이동 평가/경로)를 비운다.</summary>
+        private static void ClearTurnCaches()
+        {
+            CombatCache.ClearAll();
+            MovementAPI.ClearEvaluationCache();
+            MovementAPI.ClearApproachPathCache();
+            MovementAPI.InvalidateAiPathCache();
         }
 
         /// <summary>
@@ -1621,30 +1697,33 @@ namespace CompanionAI_v3.Core
 
                 Log.Engine.Info($"[Orchestrator] Turn ended for {unit.CharacterName}: {state}");
 
-                // ★ v3.20.0: [CombatReport] 시점4 — 턴 종료 기록
-                CombatReportCollector.Instance.OnTurnEnd(
-                    CombatAPI.GetCurrentAP(unit), CombatAPI.GetCurrentMP(unit));
-
-                // ★ v3.82.0: Training data 수집 (LLM-influenced 턴만, v3.84.0: opt-in via Debug tab)
-                if (Main.Settings.EnableTrainingDataCollection)
-                {
-                    var trainingCompact = state.GetContext<string>(StrategicContextKeys.TrainingCompactState);
-                    if (trainingCompact != null)
-                    {
-                        var trainingRole = state.GetContext<string>(StrategicContextKeys.TrainingRole, "Unknown");
-                        var trainingWeights = state.GetContext<ScorerWeights>("TrainingWeights");
-                        var trainingSummary = state.GetContext<string>(StrategicContextKeys.TrainingPlanSummary, "");
-                        TrainingDataCollector.RecordTurn(
-                            unit.CharacterName, trainingRole, trainingCompact,
-                            trainingWeights, trainingSummary, state);
-                    }
-                }
-
+                RecordTurnReport(unit, state);
                 _turnStates.Remove(unitId);
             }
+            _suspendedTurnStates.Remove(unitId);
 
             // ★ v3.9.02: 게임 AI 타임아웃 복원
             RestoreAiTimeout();
+        }
+
+        /// <summary>전투 리포트와 학습 데이터에 이번 턴 결과를 남긴다.</summary>
+        private static void RecordTurnReport(BaseUnitEntity unit, TurnState state)
+        {
+            CombatReportCollector.Instance.OnTurnEnd(
+                CombatAPI.GetCurrentAP(unit), CombatAPI.GetCurrentMP(unit));
+
+            // LLM 이 관여한 턴만, 사용자가 디버그 탭에서 켰을 때만 기록한다
+            if (!Main.Settings.EnableTrainingDataCollection) return;
+            var trainingCompact = state.GetContext<string>(StrategicContextKeys.TrainingCompactState);
+            if (trainingCompact == null) return;
+
+            TrainingDataCollector.RecordTurn(
+                unit.CharacterName,
+                state.GetContext<string>(StrategicContextKeys.TrainingRole, "Unknown"),
+                trainingCompact,
+                state.GetContext<ScorerWeights>("TrainingWeights"),
+                state.GetContext<string>(StrategicContextKeys.TrainingPlanSummary, ""),
+                state);
         }
 
         /// <summary>
@@ -1691,6 +1770,7 @@ namespace CompanionAI_v3.Core
             // ★ v3.20.0: [CombatReport] 전투 종료 → 리포트 내보내기
             CombatReportCollector.Instance.OnCombatEnd("Victory");
             _turnStates.Clear();
+            _suspendedTurnStates.Clear();
             _currentUnitId = null;
             _lastProcessedRound = -1;  // ★ v3.5.00: 라운드 추적 초기화
             Planning.TurnPlanner.ClearDetectedRolesCache();  // ★ v3.1.15: 역할 감지 캐시 정리

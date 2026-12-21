@@ -584,9 +584,12 @@ namespace CompanionAI_v3.Analysis
         /// 공격 능력의 유용성 점수 계산
         /// ★ v3.0.56: ClearMPAfterUse + 위험 상황 패널티 추가
         /// </summary>
-        public static float ScoreAttack(AbilityData attack, BaseUnitEntity target, Situation situation)
+        /// <param name="plannedPosition">공격 전에 이동이 계획돼 있으면 그 목적지. 거리·명중·패턴을 이 위치 기준으로 계산한다.</param>
+        public static float ScoreAttack(AbilityData attack, BaseUnitEntity target, Situation situation, Vector3? plannedPosition = null)
         {
             if (attack == null || target == null) return SCORE_IMPOSSIBLE;
+
+            Vector3 casterPosition = plannedPosition ?? situation.Unit.Position;
 
             float score = ATTACK_BASE_SCORE;
 
@@ -657,7 +660,9 @@ namespace CompanionAI_v3.Analysis
             // 이전: DamageRatio(raw damage) + 별도 hit threshold → 독립 가산
             // 변경: DamageRatio(expected damage) → 확률적 기대값 통합
             float hitFractionForEV = 1.0f;
-            var hitInfoForEV = CombatCache.GetHitChance(attack, situation.Unit, target);
+            var hitInfoForEV = plannedPosition.HasValue
+                ? CombatAPI.GetHitChanceFromPosition(attack, situation.Unit, casterPosition, target)
+                : CombatCache.GetHitChance(attack, situation.Unit, target);
             if (hitInfoForEV != null)
                 hitFractionForEV = hitInfoForEV.HitChance / 100f;
 
@@ -682,7 +687,9 @@ namespace CompanionAI_v3.Analysis
 
             // ★ v3.6.2: 거리 적합성 - 타일 단위로 통일
             // ★ v3.16.0: 피해 갭클로저는 거리 페널티 면제 + AP 효율 보너스
-            float distanceTiles = CombatCache.GetDistanceInTiles(situation.Unit, target);
+            float distanceTiles = plannedPosition.HasValue
+                ? CombatAPI.GetDistanceInTiles(casterPosition, target)
+                : CombatCache.GetDistanceInTiles(situation.Unit, target);
             bool isDamagingGapCloser = AbilityDatabase.IsGapCloser(attack) && estimatedDamage > 0;
 
             if (isDamagingGapCloser)
@@ -739,25 +746,7 @@ namespace CompanionAI_v3.Analysis
                 else score -= 10f;
             }
 
-            // ★ v3.7.89: AOO (기회공격) 회피 점수
-            // 위협 범위 내에서 AOO를 유발하는 능력은 감점
-            if (CombatAPI.IsInThreateningArea(situation.Unit))
-            {
-                var aooStatus = CombatAPI.CheckAOOStatus(attack, situation.Unit);
-                if (aooStatus.WillTriggerAOO)
-                {
-                    // AOO 유발 시 감점 (위협하는 적 수에 비례)
-                    float aooPenalty = AOO_BASE_PENALTY + (aooStatus.ThreateningEnemyCount * AOO_PER_ENEMY_PENALTY);
-                    score -= aooPenalty;
-                    Log.Analysis.Debug($"[UtilityScorer] {attack.Name}: AOO penalty={aooPenalty:F0} " +
-                        $"({aooStatus.ThreateningEnemyCount} threatening enemies)");
-                }
-                else if (aooStatus.IsSafe)
-                {
-                    // AOO 회피 가능 = 약간의 보너스
-                    score += AOO_SAFE_BONUS;
-                }
-            }
+            score += ScoreOpportunityAttackRisk(attack, situation, plannedPosition);
 
             // ★ v3.8.46: Debuff Exploitation (디버프 활용)
             // Hard CC (기절/고정) → 회피 불가, 명중 보장 → 공격 보너스
@@ -827,13 +816,13 @@ namespace CompanionAI_v3.Analysis
             {
                 // Self-Targeted AOE (BladeDance 등)는 캐스터 위치 기준으로 적 수 계산
                 Vector3 patternCenter = CombatAPI.IsSelfTargetedAoEAttack(attack)
-                    ? situation.Unit.Position
+                    ? casterPosition
                     : target.Position;
 
                 int enemiesInPattern = CombatAPI.CountEnemiesInPattern(
                     attack,
                     patternCenter,
-                    situation.Unit.Position,
+                    casterPosition,
                     situation.Enemies);
 
                 // 2명 이상 맞추면 AOE 보너스 적용
@@ -871,7 +860,7 @@ namespace CompanionAI_v3.Analysis
                 if (isActuallyDirectional && patternType.HasValue)
                 {
                     // Directional: caster → target 방향의 cone/ray 내 아군만 체크
-                    Vector3 direction = (target.Position - situation.Unit.Position).normalized;
+                    Vector3 direction = (target.Position - casterPosition).normalized;
                     float angle = patternInfo.Angle;
 
                     // ★ v3.112.0: Phase E.1 — game-native OrientedPatternData 경로
@@ -881,7 +870,7 @@ namespace CompanionAI_v3.Analysis
                     {
                         try
                         {
-                            nativePattern = CombatAPI.GetAffectedNodes(attack, target.Position, situation.Unit.Position);
+                            nativePattern = CombatAPI.GetAffectedNodes(attack, target.Position, casterPosition);
                             nativePatternReady = !nativePattern.IsEmpty;
                             if (nativePatternReady && Main.IsDebugEnabled)
                                 Log.Analysis.Debug($"[AoESafety][Native] UtilityAllyDanger {attack.Name}: pattern precomputed");
@@ -909,7 +898,7 @@ namespace CompanionAI_v3.Analysis
                         else
                         {
                             inRange = CombatAPI.IsUnitInDirectionalAoERange(
-                                situation.Unit.Position, direction, ally, checkRadius, angle, patternType.Value);
+                                casterPosition, direction, ally, checkRadius, angle, patternType.Value);
                         }
 
                         if (inRange)
@@ -968,6 +957,27 @@ namespace CompanionAI_v3.Analysis
             }
 
             return score;
+        }
+
+        /// <summary>위협 범위 안에서 쏠 때 기회공격을 부르는 공격은 감점, 부르지 않는 공격은 소폭 가점.</summary>
+        private static float ScoreOpportunityAttackRisk(AbilityData attack, Situation situation, Vector3? plannedPosition)
+        {
+            int threats = plannedPosition.HasValue
+                ? CombatAPI.CountThreatsAtNode(situation.Unit, plannedPosition.Value.GetNearestNodeXZ() as CustomGridNodeBase)
+                : CombatAPI.GetThreateningEnemies(situation.Unit).Count;
+            if (threats == 0) return 0f;
+
+            switch (attack.UsingInThreateningArea)
+            {
+                case BlueprintAbility.UsingInThreateningAreaType.WillCauseAOO:
+                    float penalty = AOO_BASE_PENALTY + threats * AOO_PER_ENEMY_PENALTY;
+                    Log.Analysis.Debug($"[UtilityScorer] {attack.Name}: AOO penalty={penalty:F0} ({threats} threatening enemies)");
+                    return -penalty;
+                case BlueprintAbility.UsingInThreateningAreaType.CannotUse:
+                    return 0f;
+                default:
+                    return AOO_SAFE_BONUS;
+            }
         }
 
         #endregion

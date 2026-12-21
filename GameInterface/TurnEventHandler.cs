@@ -19,7 +19,8 @@ namespace CompanionAI_v3.GameInterface
     /// ★ v3.0.76: 게임의 턴 이벤트를 직접 구독
     /// AP 기반 추측 대신 게임 이벤트 활용
     /// </summary>
-    public class TurnEventHandler : ITurnStartHandler, ITurnEndHandler, ITurnBasedModeHandler, IDamageHandler, IUnitDeathHandler
+    public class TurnEventHandler : ITurnStartHandler, ITurnEndHandler,
+        IInterruptTurnStartHandler, IInterruptTurnEndHandler, ITurnBasedModeHandler, IDamageHandler, IUnitDeathHandler
     {
         private static TurnEventHandler _instance;
         private bool _isSubscribed = false;
@@ -119,16 +120,45 @@ namespace CompanionAI_v3.GameInterface
             // TurnOrchestrator에 턴 종료 알림
             TurnOrchestrator.Instance.OnTurnEnd(unit);
 
-            // ★ v3.48.0: Tactical Narrator 오버레이 숨김
+            ClearTurnPresentation(unit);
+        }
+
+        /// <summary>
+        /// IInterruptTurnStartHandler - 추가 턴 시작. 이때 게임은 ITurnStartHandler 를 부르지 않는다.
+        /// </summary>
+        public void HandleUnitStartInterruptTurn(InterruptionData interruptionData)
+        {
+            if (!Main.Enabled) return;
+
+            var unit = EventInvokerExtensions.MechanicEntity as BaseUnitEntity;
+            if (unit == null || TurnOrchestrator.IsShipAIDelegated(unit)) return;
+            if (!TurnOrchestrator.Instance.ShouldControl(unit)) return;
+
+            TurnOrchestrator.Instance.OnInterruptTurnStart(unit);
+            CustomBehaviourTreePatch.RecordTurnStart(unit.UniqueId);
+            CustomBehaviourTreePatch.ClearDecisionNodeTracking(unit.UniqueId);
+        }
+
+        /// <summary>
+        /// IInterruptTurnEndHandler - 추가 턴 종료. 이때 게임은 ITurnEndHandler 를 부르지 않는다.
+        /// </summary>
+        public void HandleUnitEndInterruptTurn()
+        {
+            if (!Main.Enabled) return;
+
+            var unit = EventInvokerExtensions.MechanicEntity as BaseUnitEntity;
+            if (unit == null || TurnOrchestrator.IsShipAIDelegated(unit)) return;
+
+            // 조종하지 않는 유닛의 추가 턴이라도, 중단됐던 우리 유닛의 계획은 다시 세워야 한다.
+            TurnOrchestrator.Instance.OnInterruptTurnEnd(unit);
+            if (TurnOrchestrator.Instance.ShouldControl(unit)) ClearTurnPresentation(unit);
+        }
+
+        private static void ClearTurnPresentation(BaseUnitEntity unit)
+        {
             Diagnostics.TacticalNarrator.OnTurnEnd();
-
-            // ★ v3.76.0: LLM Combat Panel 숨김
             UI.LLMCombatPanel.Hide();
-
-            // ★ v3.109.0: LLM 시각 오버레이 클리어
             UI.LLMVisualOverlay.Clear();
-
-            // ★ v3.5.26: 턴 시작 시간 정리
             CustomBehaviourTreePatch.ClearTurnStart(unit.UniqueId);
         }
 

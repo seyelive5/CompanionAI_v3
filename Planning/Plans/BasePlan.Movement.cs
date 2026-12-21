@@ -228,7 +228,7 @@ namespace CompanionAI_v3.Planning.Plans
         /// Kick, Death Whisper, Break Through 후속 Slash 등
         /// </summary>
         protected void PlanZeroAPAttacks(List<PlannedAction> actions, Situation situation,
-            HashSet<string> plannedAbilityGuids = null, int maxAttacks = 3)
+            HashSet<string> plannedAbilityGuids = null, UnityEngine.Vector3? plannedPosition = null, int maxAttacks = 3)
         {
             if (!situation.HasHittableEnemies) return;
 
@@ -265,20 +265,12 @@ namespace CompanionAI_v3.Planning.Plans
                 {
                     if (enemy == null || enemy.LifeState.IsDead) continue;
 
-                    var targetWrapper = new TargetWrapper(enemy);
-                    string reason;
-                    if (!CombatAPI.CanUseAbilityOn(attack, targetWrapper, out reason)) continue;
-
-                    // ★ v3.117.8 (옵션 B): caller guard 제거 — AoESafetyChecker 가 단일 진실 source.
-                    //   비-AoE 단발은 IsChainAbilitySafeForTarget 로 즉시 true 반환 (거의 0 비용).
-                    //   AoE/burst/scatter/chain 모두 IsAoESafeForUnitTarget 내부에서 분류 + 검사.
-                    //   장점: 우리 caller guard 가 새 능력 분류 누락하는 위험 0.
-                    if (situation.Allies != null
-                        && !AoESafetyChecker.IsAoESafeForUnitTarget(attack, situation.Unit, enemy, situation.Allies))
+                    var block = AttackReachability.Check(situation, attack, enemy, plannedPosition, out string detail);
+                    if (block != AttackBlockReason.None)
                     {
                         if (Main.IsDebugEnabled)
-                            Log.Planning.Debug($"[{RoleName}] 0-AP attack BLOCKED by ally safety: {attack.Name} -> {enemy.CharacterName}");
-                        continue;  // 이 적 스킵, 다른 적 시도
+                            Log.Planning.Debug($"[{RoleName}] 0-AP attack blocked: {attack.Name} -> {enemy.CharacterName} ({block}: {detail})");
+                        continue;
                     }
 
                     actions.Add(PlannedAction.Attack(attack, enemy,

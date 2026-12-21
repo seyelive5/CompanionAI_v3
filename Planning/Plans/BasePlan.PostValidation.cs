@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using Kingmaker.EntitySystem.Entities;
 using Kingmaker.Pathfinding;
 using Kingmaker.UnitLogic.Abilities;
+using Kingmaker.Utility;
 using UnityEngine;
 using CompanionAI_v3.Analysis;
 using CompanionAI_v3.Core;
@@ -9,6 +10,7 @@ using CompanionAI_v3.Data;
 using CompanionAI_v3.Diagnostics;
 using CompanionAI_v3.GameInterface;
 using CompanionAI_v3.Logging;
+using CompanionAI_v3.Planning.Planners;
 
 namespace CompanionAI_v3.Planning.Plans
 {
@@ -18,7 +20,7 @@ namespace CompanionAI_v3.Planning.Plans
 
         /// <summary>
         /// ★ v3.8.68: Post-plan 공격 도달 가능 여부 검증 + 복구
-        /// 1. 이동 목적지(또는 현재 위치)에서 모든 공격의 도달 가능 여부 검증
+        /// 1. 각 공격이 실행될 시점의 위치에서 도달 가능 여부 검증
         /// 2. 도달 불가 공격 제거 (AP 복구)
         /// 3. 모든 공격 제거 시 공격 전 버프도 제거 (AP 복구)
         /// 4. didPlanAttack 업데이트
@@ -30,41 +32,26 @@ namespace CompanionAI_v3.Planning.Plans
             ref bool didPlanAttack,
             ref float remainingAP)
         {
-            var firstMoveAction = CollectionHelper.FirstOrDefault(actions, a => a.Type == ActionType.Move);
-            UnityEngine.Vector3 validationPosition;
-            bool hasMoveForValidation = firstMoveAction?.MoveDestination != null;
-
-            if (hasMoveForValidation)
-                validationPosition = firstMoveAction.MoveDestination.Value;
-            else
-                validationPosition = situation.Unit.Position;
-
-            // ★ v3.9.10: 게임 API (CanTargetFromPosition) 사용 — Analyzer와 동일한 LOS 검증
-            // 기존 CanReachTargetFromPosition은 LosCalculations.HasLos() 사용 → 게임 API와 결과 불일치
-            var validationNode = validationPosition.GetNearestNodeXZ() as CustomGridNodeBase;
+            // 행동은 순서대로 실행되므로, 각 공격은 "그 시점에 서 있을 자리"에서 검증한다.
+            // 이동 앞에 놓인 공격까지 목적지로 검증하면 멀쩡한 공격이 지워진다.
             var invalidAttacks = new List<PlannedAction>();
-
-            if (validationNode == null)
-            {
-                Log.Planning.Warn($"[{RoleName}] Attack validation skipped: validation node not found");
-                return 0;
-            }
+            UnityEngine.Vector3 currentPosition = situation.Unit.Position;
+            bool hasMoved = false;
 
             foreach (var action in actions)
             {
-                if (action.Type != ActionType.Attack && action.Type != ActionType.Debuff) continue;
-                if (action.Ability == null) continue;
-
-                var targetEntity = action.Target?.Entity as BaseUnitEntity;
-                if (targetEntity == null) continue;  // Point 타겟은 스킵
-
-                string reason;
-                if (!CombatAPI.CanTargetFromPosition(action.Ability, validationNode, targetEntity, out reason))
+                if (!IsReachableFrom(action, currentPosition, out string reason))
                 {
                     invalidAttacks.Add(action);
-                    Log.Planning.Warn($"[{RoleName}] Attack validation FAILED: {action.Ability.Name} -> {targetEntity.CharacterName} " +
-                        $"({reason}, from {(hasMoveForValidation ? "move destination" : "current position")})");
+                    Log.Planning.Warn($"[{RoleName}] Attack validation FAILED: {action.Ability.Name} -> {action.Target?.Entity} " +
+                        $"({reason}, from {(hasMoved ? "planned position" : "current position")})");
+                    continue;
                 }
+
+                var resulting = GetResultingPosition(action, situation.Unit, currentPosition);
+                if (!resulting.HasValue) continue;
+                currentPosition = resulting.Value;
+                hasMoved = true;
             }
 
             if (invalidAttacks.Count == 0) return 0;
@@ -97,6 +84,63 @@ namespace CompanionAI_v3.Planning.Plans
             }
 
             return invalidAttacks.Count;
+        }
+
+        private static bool IsReachableFrom(PlannedAction action, UnityEngine.Vector3 position, out string reason)
+        {
+            reason = null;
+            if (action.Type != ActionType.Attack && action.Type != ActionType.Debuff) return true;
+            if (action.Ability == null) return true;
+            if (!(action.Target?.Entity is BaseUnitEntity target)) return true;  // Point 타겟은 실행 직전 패턴 검사가 담당
+
+            var node = position.GetNearestNodeXZ() as CustomGridNodeBase;
+            return node == null || CombatAPI.CanTargetFromPosition(action.Ability, node, target, out reason);
+        }
+
+        /// <summary>
+        /// origin 에서 이 행동을 하고 나면 유닛이 서 있을 위치. 위치가 바뀌지 않는 행동이면 null.
+        /// 돌진(갭클로저)은 Attack 타입이지만 착지점으로 이동하므로 함께 본다.
+        /// </summary>
+        private static UnityEngine.Vector3? GetResultingPosition(
+            PlannedAction action, BaseUnitEntity unit, UnityEngine.Vector3 origin)
+        {
+            if (action.Type == ActionType.Move)
+                return action.MoveDestination ?? action.Target?.Point;
+            if (action.Type != ActionType.Attack || action.Ability == null || !AbilityDatabase.IsGapCloser(action.Ability))
+                return null;
+            if (action.MoveDestination.HasValue) return action.MoveDestination;
+
+            return action.Target?.Entity is BaseUnitEntity target
+                ? GetAdjacentStop(unit, origin, target)
+                : action.Target?.Point;
+        }
+
+        /// <summary>
+        /// 유닛을 겨냥한 돌진이 멈추는 자리. 게임은 경로에서 대상이 닿는 첫 칸에 세우므로
+        /// 대상 쪽에서 출발점 쪽으로 되짚어 가며 대상과 겹치지 않는 첫 칸을 찾는다.
+        /// </summary>
+        private static UnityEngine.Vector3 GetAdjacentStop(
+            BaseUnitEntity unit, UnityEngine.Vector3 origin, BaseUnitEntity target)
+        {
+            UnityEngine.Vector3 toOrigin = origin - target.Position;
+            int steps = UnityEngine.Mathf.CeilToInt(CombatAPI.MetersToTiles(toOrigin.magnitude) * 2f);
+            for (int i = 1; i < steps; i++)
+            {
+                var candidate = target.Position + toOrigin * ((float)i / steps);
+                int distance = WarhammerGeometryUtils.DistanceToInCells(
+                    candidate, unit.SizeRect, target.Position, target.SizeRect);
+                if (distance >= 1) return candidate;
+            }
+            return origin;
+        }
+
+        /// <summary>지금까지 계획된 행동을 모두 마쳤을 때의 위치. 이동 계획이 없으면 null.</summary>
+        protected static UnityEngine.Vector3? GetPlannedCasterPosition(List<PlannedAction> actions, Situation situation)
+        {
+            UnityEngine.Vector3? planned = null;
+            foreach (var action in actions)
+                planned = GetResultingPosition(action, situation.Unit, planned ?? situation.Unit.Position) ?? planned;
+            return planned;
         }
 
         /// <summary>
@@ -217,38 +261,9 @@ namespace CompanionAI_v3.Planning.Plans
                 {
                     if (CombatHelpers.ShouldExcludeFromAttack(attack, false)) continue;
 
-                    string reason;
-                    if (CombatAPI.CanTargetFromPosition(attack, destNode, enemy, out reason))
+                    // 공격 선택(AttackPlanner)과 같은 판정을 써야 "칠 수 있다던 적을 못 고르는" 불일치가 없다.
+                    if (AttackReachability.Check(situation, attack, enemy, destination, out _) == AttackBlockReason.None)
                     {
-                        // ★ v3.9.24: 대형 유닛 거리 보정 — CanTargetFromNode vs CanUseAbilityOn 불일치 방지
-                        // CanTargetFromNode가 대형 유닛에 대해 거리를 잘못 판정할 수 있음
-                        // WarhammerGeometryUtils.DistanceToInCells (SizeRect 반영)로 이중 검증
-                        if (!CombatAPI.IsPointTargetAbility(attack))
-                        {
-                            float rangeTiles = CombatAPI.GetAbilityRangeInTiles(attack);
-                            float distTiles = CombatAPI.GetDistanceInTiles(destination, enemy);
-                            if (distTiles > rangeTiles)
-                                continue;
-                        }
-
-                        // ★ v3.9.24: DangerousAoE Directional 패턴 거리 검증
-                        // CanTargetFromPosition은 무기 RangeCells만 체크 — 패턴 반경 미체크
-                        if (AbilityDatabase.IsDangerousAoE(attack))
-                        {
-                            var patternInfo = CombatAPI.GetPatternInfo(attack);
-                            if (patternInfo != null && patternInfo.IsValid && patternInfo.CanBeDirectional)
-                            {
-                                float distTiles = CombatAPI.GetDistanceInTiles(destination, enemy);
-                                if (distTiles > patternInfo.Radius)
-                                    continue;  // 이 attack은 패턴 범위 밖 → 다음 attack 시도
-                            }
-                        }
-
-                        // ★ v3.9.24: 아군 안전 체크 (기존 누락)
-                        if (!CombatHelpers.IsAttackSafeForTargetFromPosition(
-                            attack, destNode.Vector3Position, situation.Unit, enemy, situation.Allies))
-                            continue;
-
                         canHit = true;
                         break;
                     }

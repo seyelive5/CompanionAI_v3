@@ -122,6 +122,11 @@ namespace CompanionAI_v3.Planning.Plans
                     {
                         actions.AddRange(moveHealActions);
                         remainingMP = 0;  // 이동 소모 반영 (보수적)
+
+                        // 이후 공격은 치유하러 간 자리에서 나간다
+                        var healPosition = GetPlannedCasterPosition(actions, situation);
+                        if (healPosition.HasValue)
+                            RecalculateHittableFromDestination(situation, healPosition.Value);
                     }
                 }
             }
@@ -142,10 +147,17 @@ namespace CompanionAI_v3.Planning.Plans
                 }
             }
 
+            // 버프·디버프 단계(3~5)가 공격할 AP 까지 쓰지 않도록 공격 1회분을 따로 떼어 둔다. Phase 5.5 앞에서 되돌린다.
+            float attackHold = CalculateAttackHold(situation, budget, remainingAP);
+            remainingAP -= attackHold;
+            if (attackHold > 0f && Main.IsDebugEnabled)
+                Log.Planning.Debug($"[Support] Holding {attackHold:F1} AP for attack (spendable={remainingAP:F1})");
+
             // Phase 3: 선제적 자기 버프
             if (!situation.HasBuffedThisTurn && !situation.HasPerformedFirstAction)
             {
-                var selfBuffAction = PlanBuffWithReservation(situation, ref remainingAP, budget.EffectiveReserved);
+                var selfBuffAction = PlanBuffWithReservation(situation, ref remainingAP,
+                    Math.Max(0f, budget.EffectiveReserved - attackHold));
                 if (selfBuffAction != null)
                 {
                     actions.Add(selfBuffAction);
@@ -153,32 +165,9 @@ namespace CompanionAI_v3.Planning.Plans
             }
 
             // Phase 4: 아군 버프 (Tank > DPS > 기타 우선순위)
-            // ★ v3.7.07: 실제 사용된 키스톤 버프만 스킵 (실패한 건 아군에게 시전)
-            // ★ v3.8.51: (버프,타겟) 쌍 추적으로 같은 버프를 여러 아군에게 사용 가능
-            // ★ v3.8.16: 턴 부여 능력 중복 방지 (같은 대상에게 쳐부숴라 여러 번 계획 방지)
-            var keystoneOnlyGuids = new HashSet<string>(usedKeystoneAbilityGuids);  // ★ v3.8.51: 키스톤 GUID만
-            var plannedTurnGrantTargets = new HashSet<string>();  // ★ v3.8.16: 턴 부여 대상 추적
-            var plannedBuffTargetPairs = new HashSet<string>();   // ★ v3.8.51: (buffGuid:targetId) 쌍
-            var plannedAbilityUseCounts = new Dictionary<string, int>();  // ★ v3.14.2: 능력별 계획 횟수 (과다 계획 방지)
-            while (remainingAP >= 1f)
-            {
-                var allyBuffAction = PlanAllyBuff(situation, ref remainingAP, keystoneOnlyGuids, plannedTurnGrantTargets, plannedBuffTargetPairs, plannedAbilityUseCounts);
-                if (allyBuffAction == null) break;
-
-                // ★ v3.8.51: (버프, 타겟) 쌍 추적
-                string buffGuid = allyBuffAction.Ability?.Blueprint?.AssetGuid?.ToString();
-                var buffTarget = allyBuffAction.Target?.Entity as BaseUnitEntity;
-                string targetId = buffTarget?.UniqueId ?? buffTarget?.CharacterName ?? "unknown";
-                if (!string.IsNullOrEmpty(buffGuid))
-                {
-                    plannedBuffTargetPairs.Add($"{buffGuid}:{targetId}");
-                    // ★ v3.14.2: 능력별 계획 횟수 증가
-                    plannedAbilityUseCounts.TryGetValue(buffGuid, out int count);
-                    plannedAbilityUseCounts[buffGuid] = count + 1;
-                }
-
-                actions.Add(allyBuffAction);
-            }
+            // 키스톤 단계에서 이미 쓴 버프는 제외한다 (실패한 것은 아군에게 시전).
+            var allyBuffTracking = new AllyBuffTracking(usedKeystoneAbilityGuids);
+            PlanAllyBuffs(actions, situation, ref remainingAP, allyBuffTracking);
 
             // ★ v3.6.2: Phase 4.3 - AOE 버프 (아군 2명 이상 근처, 6타일 ≈ 8m)
             // ★ v3.18.6: Allies 사용 — AoE 트리거 카운트에 사역마 포함 (범위 효과 수혜 가능)
@@ -232,14 +221,13 @@ namespace CompanionAI_v3.Planning.Plans
                 }
             }
 
+            remainingAP += attackHold;
+
             // ★ v3.5.37: Phase 5.5 - AOE 공격 기회 (모든 AoE 타입)
             // ★ v3.8.96: AvailableAoEAttacks 캐시 사용 + Unit-targeted AoE 추가
             bool didPlanAttack = false;
             // ★ v3.8.44: 공격 실패 이유 추적 (이동 Phase에 전달)
             var attackContext = new AttackPhaseContext();
-            // ★ v3.9.28: 이동이 이미 계획됨 → AttackPlanner에 pending move 알림
-            if (CollectionHelper.Any(actions, a => a.Type == ActionType.Move))
-                attackContext.HasPendingMove = true;
             // Phase 5.5 AoE 능력을 Phase 6 제외 목록에 등록하기 위해 AoE phase 앞에서 선언
             var plannedTargetIds = new HashSet<string>();
             var plannedAbilityGuids = new HashSet<string>();
@@ -283,7 +271,8 @@ namespace CompanionAI_v3.Planning.Plans
                 if (hasAoEOpportunity)
                 {
                     // Point-target AoE 시도
-                    var aoE = PlanAoEAttack(situation, ref remainingAP);
+                    UnityEngine.Vector3? effPos = GetPlannedCasterPosition(actions, situation);
+                    var aoE = PlanAoEAttack(situation, ref remainingAP, effPos);
                     if (aoE != null)
                     {
                         actions.Add(aoE);
@@ -295,7 +284,7 @@ namespace CompanionAI_v3.Planning.Plans
                     // ★ v3.8.96: Unit-targeted AoE 시도 (Burst, Scatter, 기타 모든 유닛 타겟 AoE)
                     if (!didPlanAttack)
                     {
-                        var unitAoE = PlanUnitTargetedAoE(situation, ref remainingAP);
+                        var unitAoE = PlanUnitTargetedAoE(situation, ref remainingAP, effPos);
                         if (unitAoE != null)
                         {
                             actions.Add(unitAoE);
@@ -376,21 +365,27 @@ namespace CompanionAI_v3.Planning.Plans
                 }
             }
 
-            // ★ v3.8.67: Phase 6 - 원거리 공격 계획
-            // 기존 SequenceOptimizer 제거 → PlanSafeRangedAttack 직접 사용
+            // Phase 6: 원거리 공격 — 다른 역할과 같은 선택기를 쓰되 근접 공격만 뺀다.
+            // 광역기(DangerousAoE)도 후보에 넣는다. 아군 피격은 AttackReachability 가 막는다.
             // ClearMP 안전/후퇴 판단은 UtilityScorer + Phase 5.8이 담당
             int attacksPlanned = 0;
+            var rangedContext = new AttackPhaseContext { ExcludeMelee = true };
 
             // ★ v3.19.2: APBudget.CanAfford()로 강제 — TurnEnding + Strategy 예약을 중앙 검증
             while (budget.CanAfford(0, remainingAP) && situation.HasHittableEnemies && attacksPlanned < MAX_ATTACKS_PER_PLAN)
             {
-                var attackAction = PlanSafeRangedAttackFallback(situation, ref remainingAP, ref remainingMP,
+                // 앞서 뽑힌 공격이 돌진이면 다음 공격은 착지점에서 나간다
+                rangedContext.PlannedPosition = GetPlannedCasterPosition(actions, situation);
+                var attackAction = PlanAttack(situation, ref remainingAP, rangedContext,
                     excludeTargetIds: plannedTargetIds, excludeAbilityGuids: plannedAbilityGuids);
                 if (attackAction == null) break;
 
                 actions.Add(attackAction);
                 didPlanAttack = true;
                 attacksPlanned++;
+
+                if (attackAction.Ability != null)
+                    remainingMP = Math.Max(0f, remainingMP - CombatAPI.GetAbilityMPCost(attackAction.Ability));
 
                 // ★ v3.40.2: Push recovery — 밀어내기 공격 후 갭클로저 삽입
                 var pushRecovery = TryPlanPushRecoveryGapCloser(situation, attackAction, ref remainingAP, ref remainingMP, budget);
@@ -428,6 +423,7 @@ namespace CompanionAI_v3.Planning.Plans
                 var probeTarget = situation.BestTarget ?? situation.HittableEnemies?.FirstOrDefault();
                 if (probeTarget != null)
                 {
+                    attackContext.PlannedPosition = GetPlannedCasterPosition(actions, situation);
                     SelectBestAttack(situation, probeTarget, null, attackContext);
                     if (Main.IsDebugEnabled) Log.Planning.Debug($"[Support] AttackContext probe: {attackContext}");
                 }
@@ -437,7 +433,7 @@ namespace CompanionAI_v3.Planning.Plans
             HandleHittableMismatch(situation, didPlanAttack, attackContext);
 
             // ★ v3.36.0: Phase 6.5 — 0 AP 공격 소진
-            PlanZeroAPAttacks(actions, situation, plannedAbilityGuids);
+            PlanZeroAPAttacks(actions, situation, plannedAbilityGuids, GetPlannedCasterPosition(actions, situation));
 
             // Phase 7: PostFirstAction
             // ★ v3.5.80: didPlanAttack 전달
@@ -457,6 +453,11 @@ namespace CompanionAI_v3.Planning.Plans
                     }
                 }
             }
+
+            // 떼어 둔 AP 로 결국 공격하지 못했고 이동 후 공격 예정도 없으면, 그 AP 를 아군 버프에 돌려쓴다.
+            if (!didPlanAttack && attackHold > 0f && budget.PostMoveReserved <= 0f)
+                PlanAllyBuffs(actions, situation, ref remainingAP, allyBuffTracking,
+                    budget.TurnEndingReserved + budget.StrategyPostActionReserved);
 
             // ★ v3.0.96: Phase 7.5: 공격 불가 시 남은 버프 사용
             // ★ v3.14.0: Phase 7.5 — 공통 Fallback Buffs (Support: 자기 방어 우선, 아군 시도 안 함)
@@ -606,7 +607,7 @@ namespace CompanionAI_v3.Planning.Plans
                     if (budget.PostMoveReserved > 0 && situation.NearestEnemy != null
                         && !CombatAPI.IsTargetImmuneToDamage(situation.NearestEnemy, situation.Unit))
                     {
-                        UnityEngine.Vector3? moveDestination = moveOrGapCloser.Target?.Point;
+                        UnityEngine.Vector3? moveDestination = GetPlannedCasterPosition(actions, situation);
                         var postMoveAttack = PlanPostMoveAttack(situation, situation.NearestEnemy, ref remainingAP, moveDestination);
                         if (postMoveAttack != null)
                         {
@@ -703,75 +704,32 @@ namespace CompanionAI_v3.Planning.Plans
         // SupportPlan에서 BasePlan.PlanAllyBuff(situation, ref remainingAP, usedKeystoneGuids) 호출
 
         /// <summary>
-        /// ★ v3.8.67: Phase 6 공격 계획 (기존 폴백 → 메인 경로로 승격)
-        /// ★ v3.0.49: Weapon != null 조건 제거 - 사이킥/수류탄 능력 허용
-        /// ★ v3.0.50: AoE 아군 피해 체크 추가
+        /// 버프 단계 동안 떼어 둘 공격 AP. 떼어 둬도 공격할 수 없는 상황이면 0.
+        /// 칠 수 있는 적이 있으면 가장 싼 원거리 공격 1회분, 없으면 이동 후 공격 예약분을 쓴다.
         /// </summary>
-        private PlannedAction PlanSafeRangedAttackFallback(Situation situation, ref float remainingAP, ref float remainingMP,
-            HashSet<string> excludeTargetIds = null, HashSet<string> excludeAbilityGuids = null)
+        private static float CalculateAttackHold(Situation situation, APBudget budget, float remainingAP)
         {
-            var rangedAttacks = situation.AvailableAttacks
-                .Where(a => !a.IsMelee)
-                .Where(a => !AbilityDatabase.IsDangerousAoE(a))
-                .Where(a => !IsAbilityExcluded(a, excludeAbilityGuids))
-                .OrderBy(a => CombatAPI.GetAbilityAPCost(a))
-                .ToList();
+            float attackCost = situation.HasHittableEnemies
+                ? GetCheapestRangedAttackCost(situation)
+                : budget.PostMoveReserved;
+            if (attackCost > remainingAP) return 0f;
+            if (!situation.HasHittableEnemies && attackCost <= 0f) return 0f;
 
-            if (rangedAttacks.Count == 0) return null;
+            // 공격한 뒤에도 턴 종료·전략 능력을 쓸 수 있어야 하므로 그 예약분까지 함께 떼어 둔다.
+            float laterReserve = budget.TurnEndingReserved + budget.StrategyPostActionReserved;
+            return Math.Min(remainingAP, attackCost + laterReserve);
+        }
 
-            var candidateTargets = new List<BaseUnitEntity>();
-
-            if (situation.BestTarget != null && !IsExcluded(situation.BestTarget, excludeTargetIds))
-                candidateTargets.Add(situation.BestTarget);
-
-            foreach (var hittable in situation.HittableEnemies)
+        /// <summary>쓸 수 있는 원거리 공격 중 최소 비용. 하나도 없으면 float.MaxValue.</summary>
+        private static float GetCheapestRangedAttackCost(Situation situation)
+        {
+            float cheapest = float.MaxValue;
+            foreach (var attack in situation.AvailableAttacks)
             {
-                if (hittable != null && !candidateTargets.Contains(hittable) && !IsExcluded(hittable, excludeTargetIds))
-                    candidateTargets.Add(hittable);
+                if (attack.IsMelee || CombatHelpers.ShouldExcludeFromAttack(attack, false)) continue;
+                cheapest = Math.Min(cheapest, CombatAPI.GetEffectiveAPCost(attack));
             }
-
-            if (situation.NearestEnemy != null && !candidateTargets.Contains(situation.NearestEnemy) && !IsExcluded(situation.NearestEnemy, excludeTargetIds))
-                candidateTargets.Add(situation.NearestEnemy);
-
-            if (candidateTargets.Count == 0) return null;
-
-            foreach (var target in candidateTargets)
-            {
-                var targetWrapper = new TargetWrapper(target);
-
-                foreach (var attack in rangedAttacks)
-                {
-                    // 실비용 사용(bonus usage 시 0). 원가로 gate/차감하면 무료 공격을 과금해 plan 누락/AP 드리프트.
-                    float cost = CombatAPI.GetEffectiveAPCost(attack);
-                    if (cost > remainingAP) continue;
-
-                    // ★ v3.8.64: AoESafetyChecker 통합 (간이 3타일 체크 → 게임 기반 스캐터 패턴)
-                    if (attack.Blueprint?.CanTargetFriends == true)
-                    {
-                        if (!AoESafetyChecker.IsAoESafeForUnitTarget(attack, situation.Unit, target, situation.Allies))
-                        {
-                            if (Main.IsDebugEnabled) Log.Planning.Debug($"[Support] Fallback: Skipping {attack.Name} - ally in scatter zone");
-                            continue;
-                        }
-                    }
-
-                    string reason;
-                    if (CombatAPI.CanUseAbilityOn(attack, targetWrapper, out reason))
-                    {
-                        remainingAP -= cost;
-
-                        // ★ MP 추적
-                        float mpCost = CombatAPI.GetAbilityMPCost(attack);
-                        remainingMP -= mpCost;
-                        if (remainingMP < 0) remainingMP = 0;
-
-                        Log.Planning.Info($"[Support] Fallback attack: {attack.Name} -> {target.CharacterName}");
-                        return PlannedAction.Attack(attack, target, $"Safe attack on {target.CharacterName}", cost);
-                    }
-                }
-            }
-
-            return null;
+            return cheapest;
         }
 
         /// <summary>

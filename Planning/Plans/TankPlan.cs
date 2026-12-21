@@ -315,9 +315,6 @@ namespace CompanionAI_v3.Planning.Plans
             bool didPlanAttack = false;
             // ★ v3.8.44: 공격 실패 이유 추적 (이동 Phase에 전달)
             var attackContext = new AttackPhaseContext();
-            // ★ v3.9.28: 이동이 이미 계획됨 → AttackPlanner에 pending move 알림
-            if (CollectionHelper.Any(actions, a => a.Type == ActionType.Move))
-                attackContext.HasPendingMove = true;
             // Phase 4.8 AoE 능력을 Phase 5 제외 목록에 등록하기 위해 AoE phase 앞에서 선언
             var plannedTargetIds = new HashSet<string>();
             var plannedAbilityGuids = new HashSet<string>();
@@ -389,7 +386,8 @@ namespace CompanionAI_v3.Planning.Plans
                 if (hasAoEOpportunity)
                 {
                     // Point-target AoE 시도
-                    var aoE = PlanAoEAttack(situation, ref remainingAP);
+                    UnityEngine.Vector3? effPos = GetPlannedCasterPosition(actions, situation);
+                    var aoE = PlanAoEAttack(situation, ref remainingAP, effPos);
                     if (aoE != null)
                     {
                         actions.Add(aoE);
@@ -401,7 +399,7 @@ namespace CompanionAI_v3.Planning.Plans
                     // ★ v3.8.96: Unit-targeted AoE 시도 (Burst, Scatter, 기타 모든 유닛 타겟 AoE)
                     if (!didPlanAttack)
                     {
-                        var unitAoE = PlanUnitTargetedAoE(situation, ref remainingAP);
+                        var unitAoE = PlanUnitTargetedAoE(situation, ref remainingAP, effPos);
                         if (unitAoE != null)
                         {
                             actions.Add(unitAoE);
@@ -504,6 +502,8 @@ namespace CompanionAI_v3.Planning.Plans
             // ★ v3.19.2: APBudget.CanAfford()로 강제 — TurnEnding + Strategy 예약을 중앙 검증
             while (budget.CanAfford(0, remainingAP) && situation.HasHittableEnemies && attacksPlanned < MAX_ATTACKS_PER_PLAN)
             {
+                // 앞서 뽑힌 공격이 돌진이면 다음 공격은 착지점에서 나간다
+                attackContext.PlannedPosition = GetPlannedCasterPosition(actions, situation);
                 // ★ v3.1.21: Tank 가중치로 최적 타겟 선택 (거리 + 위협도 중시)
                 // ★ v3.9.10: LINQ → for loop (GC 할당 제거)
                 _sharedCandidates.Clear();
@@ -585,7 +585,7 @@ namespace CompanionAI_v3.Planning.Plans
             HandleHittableMismatch(situation, didPlanAttack, attackContext);
 
             // ★ v3.36.0: Phase 5.8 — 0 AP 공격 소진
-            PlanZeroAPAttacks(actions, situation, plannedAbilityGuids);
+            PlanZeroAPAttacks(actions, situation, plannedAbilityGuids, GetPlannedCasterPosition(actions, situation));
 
             // Phase 6: PostFirstAction
             // ★ v3.5.80: didPlanAttack 전달
@@ -699,7 +699,7 @@ namespace CompanionAI_v3.Planning.Plans
                     if (budget.PostMoveReserved > 0 && situation.NearestEnemy != null
                         && !CombatAPI.IsTargetImmuneToDamage(situation.NearestEnemy, situation.Unit))
                     {
-                        UnityEngine.Vector3? moveDestination = moveOrGapCloser.Target?.Point;
+                        UnityEngine.Vector3? moveDestination = GetPlannedCasterPosition(actions, situation);
                         var postMoveAttack = PlanPostMoveAttack(situation, situation.NearestEnemy, ref remainingAP, moveDestination);
                         if (postMoveAttack != null)
                         {

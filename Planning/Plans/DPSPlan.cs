@@ -11,6 +11,7 @@ using CompanionAI_v3.Data;
 using CompanionAI_v3.GameInterface;
 using CompanionAI_v3.Settings;
 using CompanionAI_v3.Logging;
+using CompanionAI_v3.Planning.Planners;
 
 namespace CompanionAI_v3.Planning.Plans
 {
@@ -484,11 +485,6 @@ namespace CompanionAI_v3.Planning.Plans
             bool didPlanAttack = false;
             // ★ v3.8.44: 공격 실패 이유 추적 (이동 Phase에 전달)
             var attackContext = new AttackPhaseContext();
-            // ★ v3.9.28: MoveToAttack/Retreat 이동이 계획됨 → AttackPlanner에 알림
-            // RecalculateHittable이 목적지 기준으로 HittableEnemies를 이미 검증했으므로
-            // CanUseAbilityOn의 현재 위치 기준 사거리 체크를 우회
-            if (CollectionHelper.Any(actions, a => a.Type == ActionType.Move))
-                attackContext.HasPendingMove = true;
 
             // ★ v3.16.0: Phase 1.6에서 갭클로저가 공격으로 사용되었는지 확인
             if (CollectionHelper.Any(actions, a =>
@@ -560,10 +556,8 @@ namespace CompanionAI_v3.Planning.Plans
 
                 if (hasAoEOpportunity)
                 {
-                    // ★ v3.117.16/19: 이동 후 cast 가 plan 됐으면 destination 기준 검사 (사용자 지적: plan 정확성).
-                    UnityEngine.Vector3? effPos = (tacticalEval != null && tacticalEval.ShouldMoveFirst && tacticalEval.MoveDestination.HasValue)
-                        ? tacticalEval.MoveDestination
-                        : (UnityEngine.Vector3?)null;
+                    // 돌진 착지·선제 후퇴도 포함해, 실제로 계획된 이동이 끝난 위치에서 검사한다.
+                    UnityEngine.Vector3? effPos = GetPlannedCasterPosition(actions, situation);
 
                     // Point-target AoE 시도
                     var aoE = PlanAoEAttack(situation, ref remainingAP, effPos);
@@ -744,6 +738,10 @@ namespace CompanionAI_v3.Planning.Plans
                 {
                     actions.Add(clearMPRetreat);
                     Log.Planning.Info("[DPS] Phase 4.9: Preemptive retreat before ClearMP ability");
+
+                    var retreatDest = GetPlannedCasterPosition(actions, situation);
+                    if (retreatDest.HasValue)
+                        RecalculateHittableFromDestination(situation, retreatDest.Value);
                 }
             }
 
@@ -791,6 +789,8 @@ namespace CompanionAI_v3.Planning.Plans
             // 기존 수동 remainingAP -= turnEndingReservedAP 패턴 → CanAfford() 단일 체크로 교체
             while (budget.CanAfford(0, remainingAP) && situation.HasHittableEnemies && attacksPlanned < MAX_ATTACKS_PER_PLAN)
             {
+                // 앞서 뽑힌 공격이 돌진이면 다음 공격은 착지점에서 나간다
+                attackContext.PlannedPosition = GetPlannedCasterPosition(actions, situation);
                 var weakestEnemy = FindWeakestEnemy(situation, plannedTargetIds);
                 var preferTarget = weakestEnemy ?? situation.BestTarget;
 
@@ -831,7 +831,7 @@ namespace CompanionAI_v3.Planning.Plans
                 if (comboPrereqAbility != null && !usedComboPrereq)
                 {
                     attackAction = PlanAttackWithPreferredAbility(situation, ref remainingAP,
-                        preferTarget, comboPrereqAbility, plannedTargetIds);
+                        preferTarget, comboPrereqAbility, plannedTargetIds, attackContext.PlannedPosition);
                     if (attackAction != null)
                     {
                         usedComboPrereq = true;
@@ -962,7 +962,7 @@ namespace CompanionAI_v3.Planning.Plans
 
             // ★ v3.36.0: Phase 5.8 — 0 AP 공격 소진 (Kick, Death Whisper, Break Through→Slash 등)
             // 메인 공격 루프가 AP 예산 부족으로 종료되어도 0 AP 공격은 무료로 사용 가능
-            PlanZeroAPAttacks(actions, situation, plannedAbilityGuids);
+            PlanZeroAPAttacks(actions, situation, plannedAbilityGuids, GetPlannedCasterPosition(actions, situation));
 
             // ★ Phase 5.6: GapCloser (공격 계획 실패 시) - 기존 Phase 5.5
             // ★ v3.0.86: 거리 조건 제거 - 적이 4m에 있어도 근접 사거리(2m)에 못 들어올 수 있음
@@ -1135,7 +1135,7 @@ namespace CompanionAI_v3.Planning.Plans
                         if (budget.PostMoveReserved > 0 && situation.NearestEnemy != null
                             && !CombatAPI.IsTargetImmuneToDamage(situation.NearestEnemy, situation.Unit))
                         {
-                            UnityEngine.Vector3? moveDestination = moveOrGapCloser.Target?.Point;
+                            UnityEngine.Vector3? moveDestination = GetPlannedCasterPosition(actions, situation);
                             var postMoveAttack = PlanPostMoveAttack(situation, situation.NearestEnemy, ref remainingAP, moveDestination);
                             if (postMoveAttack != null)
                             {
@@ -1516,44 +1516,27 @@ namespace CompanionAI_v3.Planning.Plans
         /// 콤보 선행 능력(Inferno 등)을 강제로 사용
         /// </summary>
         private PlannedAction PlanAttackWithPreferredAbility(Situation situation, ref float remainingAP,
-            BaseUnitEntity preferTarget, AbilityData preferredAbility, HashSet<string> excludeTargetIds)
+            BaseUnitEntity preferTarget, AbilityData preferredAbility, HashSet<string> excludeTargetIds, UnityEngine.Vector3? plannedPosition)
         {
             if (preferredAbility == null || preferTarget == null) return null;
 
             float cost = CombatAPI.GetAbilityAPCost(preferredAbility);
             if (cost > remainingAP) return null;
 
-            // 타겟 제외 목록 체크
-            if (excludeTargetIds != null && excludeTargetIds.Contains(preferTarget.UniqueId))
-            {
-                // 선호 타겟이 제외되어 있으면 다른 적 찾기
-                foreach (var enemy in situation.Enemies)
-                {
-                    if (enemy == null || enemy.LifeState.IsDead) continue;
-                    if (excludeTargetIds.Contains(enemy.UniqueId)) continue;
-                    // ★ v3.40.8: 데미지 면역 적 제외
-                    if (CombatAPI.IsTargetImmuneToDamage(enemy, situation.Unit)) continue;
+            // 선호 타겟이 이미 제외되어 있으면 남은 적 중에서 찾는다
+            bool preferExcluded = excludeTargetIds != null && excludeTargetIds.Contains(preferTarget.UniqueId);
+            var candidates = preferExcluded ? situation.Enemies : new List<BaseUnitEntity> { preferTarget };
 
-                    var targetWrapper = new TargetWrapper(enemy);
-                    string reason;
-                    if (CombatAPI.CanUseAbilityOn(preferredAbility, targetWrapper, out reason))
-                    {
-                        remainingAP -= cost;
-                        Log.Planning.Info($"[DPS] Preferred ability: {preferredAbility.Name} -> {enemy.CharacterName}");
-                        return PlannedAction.Attack(preferredAbility, enemy, $"Combo prereq on {enemy.CharacterName}", cost);
-                    }
-                }
-                return null;
-            }
-
-            // 선호 타겟에게 능력 사용
-            var target = new TargetWrapper(preferTarget);
-            string unavailReason;
-            if (CombatAPI.CanUseAbilityOn(preferredAbility, target, out unavailReason))
+            foreach (var enemy in candidates)
             {
+                if (enemy == null || enemy.LifeState.IsDead) continue;
+                if (excludeTargetIds != null && excludeTargetIds.Contains(enemy.UniqueId)) continue;
+                if (CombatAPI.IsTargetImmuneToDamage(enemy, situation.Unit)) continue;
+                if (AttackReachability.Check(situation, preferredAbility, enemy, plannedPosition, out _) != AttackBlockReason.None) continue;
+
                 remainingAP -= cost;
-                Log.Planning.Info($"[DPS] Preferred ability: {preferredAbility.Name} -> {preferTarget.CharacterName}");
-                return PlannedAction.Attack(preferredAbility, preferTarget, $"Combo prereq on {preferTarget.CharacterName}", cost);
+                Log.Planning.Info($"[DPS] Preferred ability: {preferredAbility.Name} -> {enemy.CharacterName}");
+                return PlannedAction.Attack(preferredAbility, enemy, $"Combo prereq on {enemy.CharacterName}", cost);
             }
 
             return null;

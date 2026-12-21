@@ -22,15 +22,8 @@ namespace CompanionAI_v3.Planning.Plans
             BaseUnitEntity preferTarget = null, HashSet<string> excludeTargetIds = null, HashSet<string> excludeAbilityGuids = null)
             => AttackPlanner.PlanAttack(situation, ref remainingAP, RoleName, preferTarget, excludeTargetIds, excludeAbilityGuids, context);
 
-        protected AbilityData SelectBestAttack(Situation situation, BaseUnitEntity target, HashSet<string> excludeAbilityGuids = null)
-            => AttackPlanner.SelectBestAttack(situation, target, excludeAbilityGuids);
-
-        // ★ v3.8.44: AttackPhaseContext 전달 오버로드
         protected AbilityData SelectBestAttack(Situation situation, BaseUnitEntity target, HashSet<string> excludeAbilityGuids, AttackPhaseContext context)
             => AttackPlanner.SelectBestAttack(situation, target, excludeAbilityGuids, context);
-
-        protected PlannedAction PlanPostMoveAttack(Situation situation, BaseUnitEntity target, ref float remainingAP)
-            => AttackPlanner.PlanPostMoveAttack(situation, target, ref remainingAP, RoleName);
 
         // ★ v3.1.24: 이동 목적지 기반 Post-move 공격
         protected PlannedAction PlanPostMoveAttack(Situation situation, BaseUnitEntity target, ref float remainingAP, Vector3? moveDestination)

@@ -47,7 +47,14 @@ namespace CompanionAI_v3.Planning.Plans
         protected static readonly HashSet<string> _plannedBuffGuids = new HashSet<string>(8);
 
         /// <summary>★ v3.104.0: CreatePlan 진입 시 버프 중복 추적 초기화.</summary>
-        protected static void ResetPlannedBuffTracking() => _plannedBuffGuids.Clear();
+        protected static void ResetPlannedBuffTracking()
+        {
+            _plannedBuffGuids.Clear();
+            _plannedAllyBuffs.Clear();
+        }
+
+        /// <summary>이번 계획에 넣은 아군 버프. 공유 그룹 재사용 대기까지 판정하려면 GUID 가 아니라 능력 자체가 필요하다.</summary>
+        private static readonly List<AbilityData> _plannedAllyBuffs = new List<AbilityData>(4);
 
         #endregion
 

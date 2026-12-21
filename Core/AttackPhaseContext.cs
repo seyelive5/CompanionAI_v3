@@ -1,3 +1,5 @@
+using UnityEngine;
+
 namespace CompanionAI_v3.Core
 {
     /// <summary>
@@ -44,11 +46,13 @@ namespace CompanionAI_v3.Core
         public bool HittableMismatch;
 
         /// <summary>
-        /// ★ v3.9.28: 이동 액션이 이미 계획됨 (MoveToAttack 전략)
-        /// true면 CanUseAbilityOn 사거리 실패 시 RecalculateHittable 결과를 신뢰
-        /// (유닛이 아직 이동 전이므로 현재 위치 기준 CanUseAbilityOn이 TargetTooFar 반환)
+        /// 앞서 계획된 이동(걷기·돌진 착지)이 끝났을 때 서 있을 위치. 이동 계획이 없으면 null.
+        /// 공격은 이 자리에서 나가므로 사거리·시야·아군 안전을 모두 이 위치 기준으로 검사한다.
         /// </summary>
-        public bool HasPendingMove;
+        public Vector3? PlannedPosition;
+
+        /// <summary>근접 공격을 후보에서 뺀다 (Support 의 안전 원거리 공격).</summary>
+        public bool ExcludeMelee;
 
         /// <summary>
         /// 이동으로 공격 문제를 해결할 수 있는지 판단
@@ -65,7 +69,7 @@ namespace CompanionAI_v3.Core
         {
             return $"AttackCtx[range={BestAbilityRange:F1}, rangeIssue={RangeWasIssue}, " +
                    $"heightFail={HeightCheckFailed}, allFiltered={AllAbilitiesFiltered}, " +
-                   $"hittableMismatch={HittableMismatch}, pendingMove={HasPendingMove}, shouldMove={ShouldForceMove}]";
+                   $"hittableMismatch={HittableMismatch}, pendingMove={PlannedPosition.HasValue}, shouldMove={ShouldForceMove}]";
         }
     }
 }

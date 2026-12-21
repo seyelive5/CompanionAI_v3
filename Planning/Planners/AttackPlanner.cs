@@ -8,6 +8,7 @@ using Kingmaker.UnitLogic.Abilities;
 using Kingmaker.UnitLogic.Abilities.Components;
 using Kingmaker.UnitLogic.Abilities.Components.Patterns;
 using Kingmaker.Utility;
+using UnityEngine;
 using CompanionAI_v3.Core;
 using CompanionAI_v3.Analysis;
 using CompanionAI_v3.Data;
@@ -62,76 +63,33 @@ namespace CompanionAI_v3.Planning.Planners
                 return null;
             }
 
-            // ★ v3.5.11: 각 타겟별 실패 원인 추적
-            int attackNullCount = 0;
-            int apInsufficientCount = 0;
-            int canUseFailedCount = 0;
-
+            // SelectBestAttack 이 AP·사거리·시야·아군 안전을 (이동이 계획됐으면 목적지 기준으로) 모두 확인한다.
             foreach (var target in candidateTargets)
             {
-                var attack = SelectBestAttack(situation, target, excludeAbilityGuids, context);
-                if (attack == null)
-                {
-                    attackNullCount++;
-                    continue;
-                }
+                var attack = SelectBestAttack(situation, target, excludeAbilityGuids, context, remainingAP);
+                if (attack == null) continue;
 
-                // ★ v3.6.14: bonus usage면 0 AP로 처리
                 float cost = CombatAPI.GetEffectiveAPCost(attack);
-                if (cost > remainingAP)
-                {
-                    apInsufficientCount++;
-                    if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] PlanAttack: {attack.Name} too expensive ({cost:F1} > {remainingAP:F1} AP)");
-                    continue;
-                }
-
-                var targetWrapper = new TargetWrapper(target);
-                string reason;
-                if (CombatAPI.CanUseAbilityOn(attack, targetWrapper, out reason))
-                {
-                    remainingAP -= cost;
-                    if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] Attack: {attack.Name} -> {target.CharacterName}");
-                    return PlannedAction.Attack(attack, target, $"Attack with {attack.Name}", cost);
-                }
-                else
-                {
-                    // ★ v3.9.28: 이동이 계획된 상태에서 CanUseAbilityOn 실패 시
-                    // RecalculateHittableFromDestination이 목적지 기준으로 이미 검증한 타겟이면
-                    // 현재 위치 기준 사거리 실패를 우회하여 공격 계획
-                    if (context != null && context.HasPendingMove && situation.HittableEnemies.Contains(target))
-                    {
-                        remainingAP -= cost;
-                        if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] Attack (pending move bypass): {attack.Name} -> {target.CharacterName} (was: {reason})");
-                        return PlannedAction.Attack(attack, target, $"Attack with {attack.Name}", cost);
-                    }
-
-                    canUseFailedCount++;
-                    if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] PlanAttack: CanUseAbility failed for {attack.Name} -> {target.CharacterName} ({reason})");
-                }
+                remainingAP -= cost;
+                if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] Attack: {attack.Name} -> {target.CharacterName}{(context?.PlannedPosition != null ? " (from planned position)" : "")}");
+                return PlannedAction.Attack(attack, target, $"Attack with {attack.Name}", cost);
             }
 
-            // ★ v3.5.11: 전체 실패 요약
-            if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] PlanAttack failed: {candidateTargets.Count} targets checked - " +
-                $"SelectBestAttack null={attackNullCount}, AP insufficient={apInsufficientCount}, CanUse failed={canUseFailedCount}");
-
+            if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] PlanAttack failed: no usable attack for {candidateTargets.Count} targets (AP={remainingAP:F1}, {context})");
             return null;
         }
 
         /// <summary>
         /// 최적 공격 선택 (Utility 스코어링 기반)
         /// ★ v3.5.11: 상세 로깅 추가 (공격 실패 원인 진단용)
-        /// ★ v3.7.89: AOO (기회공격) 회피 로직 추가
-        /// ★ v3.8.44: AttackPhaseContext 지원 - 실패 이유를 이동 Phase에 전달
+        /// context 가 있으면 실패 이유/능력 사거리를 기록하여 MovementPlanner 가 활용하고,
+        /// context.PlannedPosition 이 있으면 그 위치에서 쏘는 것으로 검사한다.
         /// </summary>
-        public static AbilityData SelectBestAttack(Situation situation, BaseUnitEntity target, HashSet<string> excludeAbilityGuids = null)
-            => SelectBestAttack(situation, target, excludeAbilityGuids, null);
-
-        /// <summary>
-        /// ★ v3.8.44: AttackPhaseContext를 받는 오버로드
-        /// context != null이면 실패 이유/능력 사거리를 기록하여 MovementPlanner가 활용
-        /// </summary>
-        public static AbilityData SelectBestAttack(Situation situation, BaseUnitEntity target, HashSet<string> excludeAbilityGuids, AttackPhaseContext context)
+        /// <param name="availableAP">남은 AP. 이보다 비싼 공격은 건너뛰고 더 싼 공격을 고른다.</param>
+        public static AbilityData SelectBestAttack(Situation situation, BaseUnitEntity target,
+            HashSet<string> excludeAbilityGuids, AttackPhaseContext context, float availableAP = float.MaxValue)
         {
+            Vector3? plannedPosition = context?.PlannedPosition;
             if (situation.AvailableAttacks.Count == 0)
             {
                 if (Main.IsDebugEnabled) Log.Planning.Debug($"[AttackPlanner] SelectBestAttack: No attacks available");
@@ -139,11 +97,10 @@ namespace CompanionAI_v3.Planning.Planners
                 return null;
             }
 
-            var targetWrapper = new TargetWrapper(target);
             var rangePreference = situation.RangePreference;
 
-            // ★ v3.7.89: AOO 상태 체크 (위협 범위 내인지)
-            bool isInThreatArea = CombatAPI.IsInThreateningArea(situation.Unit);
+            // 이동 후 공격이면 지금의 위협 상태는 무관하다 — 목적지 위협은 AttackReachability 가 판정한다.
+            bool isInThreatArea = !plannedPosition.HasValue && CombatAPI.IsInThreateningArea(situation.Unit);
             if (isInThreatArea)
             {
                 if (Main.IsDebugEnabled) Log.Planning.Debug($"[AttackPlanner] Unit is in threatening area - applying AOO filters");
@@ -158,6 +115,7 @@ namespace CompanionAI_v3.Planning.Planners
                 //   갭클로저는 v3.0.82 로 AvailableAttacks 에 복원돼 있으나(후퇴 대시용), 후퇴 대시는
                 //   MovementPlanner 가 AvailableAttacks 를 직접 소비하므로 이 필터에 무영향.
                 .Where(a => !(rangePreference == RangePreference.PreferRanged && AbilityDatabase.IsGapCloser(a)))
+                .Where(a => context?.ExcludeMelee != true || !a.IsMelee)
                 .ToList();
 
             // ★ v3.74.2: 장착 무기 공격 우선 — 액세서리 슬롯(Stinger Ring 등) 공격 후순위
@@ -229,7 +187,8 @@ namespace CompanionAI_v3.Planning.Planners
             for (int i = 0; i < filteredAttacks.Count; i++)
             {
                 var a = filteredAttacks[i];
-                float s = UtilityScorer.ScoreAttack(a, target, situation);
+                if (CombatAPI.GetEffectiveAPCost(a) > availableAP) continue;
+                float s = UtilityScorer.ScoreAttack(a, target, situation, plannedPosition);
                 if (s > 0) scoredAttacks.Add((a, s));
             }
             scoredAttacks.Sort((x, y) => y.Score.CompareTo(x.Score));
@@ -237,206 +196,25 @@ namespace CompanionAI_v3.Planning.Planners
             // ★ v3.5.11: 스코어링 결과 로깅
             if (scoredAttacks.Count == 0 && filteredAttacks.Count > 0)
             {
-                if (Main.IsDebugEnabled) Log.Planning.Debug($"[AttackPlanner] SelectBestAttack: {filteredAttacks.Count} filtered attacks, but all scored 0 or less");
+                if (Main.IsDebugEnabled) Log.Planning.Debug($"[AttackPlanner] SelectBestAttack: {filteredAttacks.Count} filtered attacks, but none affordable (AP={availableAP:F1}) with a positive score");
             }
 
             for (int i = 0; i < scoredAttacks.Count; i++)
             {
-                var attack = scoredAttacks[i].Attack;
-                var score = scoredAttacks[i].Score;
-
-                // ★ v3.6.9: Point 타겟 AOE의 높이 차이 체크
-                // Hittable 체크에서 필터링되어도 AvailableAttacks에는 남아있을 수 있음
-                if (CombatAPI.IsPointTargetAbility(attack))
-                {
-                    if (!CombatAPI.IsAoEHeightInRange(attack, situation.Unit, target))
-                    {
-                        if (Main.IsDebugEnabled) Log.Planning.Debug($"[AttackPlanner] AOE height failed: {attack.Name} -> {target.CharacterName}");
-                        if (context != null) context.HeightCheckFailed = true;
-                        continue;
-                    }
-                }
-
-                // ★ v3.8.33: DangerousAoE Ray/Cone/Sector 패턴 거리 검증
-                // 게임은 RangeCells(무기 사거리)만 체크하지만, Ray 패턴은 patternRadius만큼만 뻗어나감
-                // 무기 사거리 15 + 패턴 반경 6 → 15타일 떨어진 적 타겟 가능하지만 실제 Ray는 6타일만 이동
-                if (AbilityDatabase.IsDangerousAoE(attack))
-                {
-                    var patternInfo = CombatAPI.GetPatternInfo(attack);
-                    if (patternInfo != null && patternInfo.IsValid && patternInfo.CanBeDirectional)
-                    {
-                        // Ray/Cone/Sector 패턴: caster에서 patternRadius만큼만 뻗어나감
-                        float patternRadius = patternInfo.Radius;
-                        float distanceToTarget = CombatCache.GetDistanceInTiles(situation.Unit, target);
-
-                        if (distanceToTarget > patternRadius)
-                        {
-                            if (Main.IsDebugEnabled) Log.Planning.Debug($"[AttackPlanner] DangerousAoE pattern range failed: {attack.Name} -> {target.CharacterName} " +
-                                $"(dist={distanceToTarget:F1} > patternRadius={patternRadius:F0} tiles)");
-                            continue;
-                        }
-                    }
-
-                    // ★ v3.74.0: DangerousAoE 전용 아군 안전 체크 (방향성 패턴 포함)
-                    // IsAttackSafeForTarget은 CanUseAbilityOn 이후에만 실행되므로,
-                    // CanUseAbilityOn이 통과하지만 방향성 AoE 안전 체크를 놓치는 경우를 방지
-                    var aoeConfig = AIConfig.GetAoEConfig();
-                    float dangerAoERadius = CombatAPI.GetAoERadius(attack);
-                    if (dangerAoERadius <= 0 && patternInfo != null && patternInfo.IsValid)
-                        dangerAoERadius = patternInfo.Radius;
-
-                    if (dangerAoERadius > 0 && aoeConfig != null)
-                    {
-                        UnityEngine.Vector3 direction = (target.Position - situation.Unit.Position).normalized;
-                        int alliesInAoE = 0;
-
-                        // ★ v3.112.0: Phase E.1 — game-native OrientedPatternData 경로
-                        OrientedPatternData nativePattern = default;
-                        bool nativePatternReady = false;
-                        if (SC.UseNativePattern && attack != null && target != null)
-                        {
-                            try
-                            {
-                                nativePattern = CombatAPI.GetAffectedNodes(attack, target.Position, situation.Unit.Position);
-                                nativePatternReady = !nativePattern.IsEmpty;
-                                if (nativePatternReady && Main.IsDebugEnabled)
-                                    Log.Planning.Debug($"[AoESafety][Native] DangerousAoE {attack.Name}: pattern precomputed");
-                            }
-                            catch (Exception ex)
-                            {
-                                Log.Planning.Warn($"[AoESafety][Native] DangerousAoE precompute failed for {attack.Name}: {ex.Message}");
-                            }
-                        }
-
-                        for (int a = 0; a < situation.Allies.Count; a++)
-                        {
-                            var ally = situation.Allies[a];
-                            if (ally == null || ally == situation.Unit || !ally.IsConscious) continue;
-                            if (!ally.IsInPlayerParty) continue;
-
-                            bool inRange;
-                            if (nativePatternReady)
-                            {
-                                // Native 단일 경로: directional/circle 자동 처리
-                                inRange = false;
-                                foreach (var occ in ally.GetOccupiedNodes())
-                                {
-                                    if (occ != null && nativePattern.Contains(occ)) { inRange = true; break; }
-                                }
-                            }
-                            else if (patternInfo != null && patternInfo.IsValid && patternInfo.CanBeDirectional)
-                            {
-                                // Legacy directional
-                                inRange = CombatAPI.IsUnitInDirectionalAoERange(
-                                    situation.Unit.Position, direction, ally, dangerAoERadius,
-                                    patternInfo.Angle > 0 ? patternInfo.Angle : 90f,
-                                    patternInfo.Type ?? Kingmaker.Blueprints.PatternType.Cone);
-                            }
-                            else
-                            {
-                                // Legacy circle
-                                inRange = CombatAPI.IsUnitInAoERange(attack, target.Position, ally, dangerAoERadius);
-                            }
-
-                            if (inRange)
-                                alliesInAoE++;
-                        }
-
-                        if (alliesInAoE > aoeConfig.MaxPlayerAlliesHit)
-                        {
-                            if (Main.IsDebugEnabled) Log.Planning.Debug($"[AttackPlanner] DangerousAoE {attack.Name} rejected: {alliesInAoE} allies in AoE (max {aoeConfig.MaxPlayerAlliesHit})");
-                            continue;
-                        }
-                    }
-                }
-
-                string reason;
-                if (CombatAPI.CanUseAbilityOn(attack, targetWrapper, out reason))
-                {
-                    // ★ v3.8.70: 공통 안전 체크 (CombatHelpers 중앙집중)
-                    if (!CombatHelpers.IsAttackSafeForTarget(attack, situation.Unit, target, situation.Allies))
-                    {
-                        if (Main.IsDebugEnabled) Log.Planning.Debug($"[AttackPlanner] Ally safety blocked: {attack.Name} -> {target.CharacterName}");
-                        continue;
-                    }
-
-                    return attack;
-                }
-                else
-                {
-                    // ★ v3.5.11: CanUseAbilityOn 실패 원인 로깅
-                    if (Main.IsDebugEnabled) Log.Planning.Debug($"[AttackPlanner] CanUseAbilityOn failed: {attack.Name} -> {target.CharacterName} ({reason})");
-
-                    // ★ v3.8.44: 사거리 부족 감지 (문자열 매칭 없이 거리 비교)
-                    if (context != null)
-                    {
-                        float abilityRange = CombatAPI.GetAbilityRangeInTiles(attack);
-                        float distToTarget = CombatCache.GetDistanceInTiles(situation.Unit, target);
-                        if (distToTarget > abilityRange)
-                            context.RangeWasIssue = true;
-                    }
-                }
+                if (IsUsableAttack(situation, scoredAttacks[i].Attack, target, context))
+                    return scoredAttacks[i].Attack;
             }
 
-            // ★ v3.5.11: 폴백 로깅
-            // ★ v3.6.10: PrimaryAttack 폴백에도 높이 체크 적용
-            if (situation.PrimaryAttack != null)
+            // 점수가 0 이하라 빠졌더라도 주력 공격은 마지막으로 한 번 더 시도한다.
+            var primary = situation.PrimaryAttack;
+            if (primary != null
+                && CombatAPI.GetEffectiveAPCost(primary) <= availableAP
+                && !(context?.ExcludeMelee == true && primary.IsMelee)
+                // 이미 계획한 공격은 재사용 대기가 없을 때만 다시 고른다
+                && !(IsAbilityExcluded(primary, excludeAbilityGuids) && CombatAPI.PutsOnCooldown(primary, primary))
+                && IsUsableAttack(situation, primary, target, context))
             {
-                // AOE 높이 체크
-                if (CombatAPI.IsPointTargetAbility(situation.PrimaryAttack))
-                {
-                    if (!CombatAPI.IsAoEHeightInRange(situation.PrimaryAttack, situation.Unit, target))
-                    {
-                        if (Main.IsDebugEnabled) Log.Planning.Debug($"[AttackPlanner] PrimaryAttack AOE height failed: {situation.PrimaryAttack.Name} -> {target.CharacterName}");
-                        if (context != null) context.HeightCheckFailed = true;
-                        return null;  // ★ v3.6.10: 폴백도 실패
-                    }
-                }
-
-                // ★ v3.8.33: DangerousAoE Ray/Cone/Sector 패턴 거리 검증 (폴백에도 적용)
-                if (AbilityDatabase.IsDangerousAoE(situation.PrimaryAttack))
-                {
-                    var patternInfo = CombatAPI.GetPatternInfo(situation.PrimaryAttack);
-                    if (patternInfo != null && patternInfo.IsValid && patternInfo.CanBeDirectional)
-                    {
-                        float patternRadius = patternInfo.Radius;
-                        float distanceToTarget = CombatCache.GetDistanceInTiles(situation.Unit, target);
-
-                        if (distanceToTarget > patternRadius)
-                        {
-                            if (Main.IsDebugEnabled) Log.Planning.Debug($"[AttackPlanner] PrimaryAttack DangerousAoE pattern range failed: {situation.PrimaryAttack.Name} -> {target.CharacterName} " +
-                                $"(dist={distanceToTarget:F1} > patternRadius={patternRadius:F0} tiles)");
-                            return null;
-                        }
-                    }
-                }
-
-                string fallbackReason;
-                bool canUsePrimary = CombatAPI.CanUseAbilityOn(situation.PrimaryAttack, targetWrapper, out fallbackReason);
-                if (!canUsePrimary)
-                {
-                    if (Main.IsDebugEnabled) Log.Planning.Debug($"[AttackPlanner] PrimaryAttack fallback also failed: {situation.PrimaryAttack.Name} -> {target.CharacterName} ({fallbackReason})");
-
-                    // ★ v3.8.44: PrimaryAttack 폴백 사거리 부족 감지
-                    if (context != null)
-                    {
-                        float abilityRange = CombatAPI.GetAbilityRangeInTiles(situation.PrimaryAttack);
-                        float distToTarget = CombatCache.GetDistanceInTiles(situation.Unit, target);
-                        if (distToTarget > abilityRange)
-                            context.RangeWasIssue = true;
-                    }
-
-                    return null;  // ★ v3.6.10: 명시적 null 반환
-                }
-
-                // ★ v3.117.8 (옵션 B): caller guard 제거 — AoESafetyChecker 가 단일 진실 source.
-                if (!AoESafetyChecker.IsAoESafeForUnitTarget(situation.PrimaryAttack, situation.Unit, target, situation.Allies))
-                {
-                    if (Main.IsDebugEnabled) Log.Planning.Debug($"[AttackPlanner] PrimaryAttack ally safety blocked: {situation.PrimaryAttack.Name} -> {target.CharacterName}");
-                    return null;
-                }
-
-                return situation.PrimaryAttack;
+                return primary;
             }
 
             // ★ v3.8.44: context 요약 로그
@@ -449,179 +227,113 @@ namespace CompanionAI_v3.Planning.Planners
         }
 
         /// <summary>
+        /// 공용 판정(AttackReachability)을 적용하고, 막혔으면 이동 Phase 가 쓸 실패 이유를 context 에 남긴다.
+        /// </summary>
+        private static bool IsUsableAttack(Situation situation, AbilityData attack, BaseUnitEntity target, AttackPhaseContext context)
+        {
+            var block = AttackReachability.Check(situation, attack, target, context?.PlannedPosition, out string detail);
+            if (block == AttackBlockReason.None) return true;
+
+            if (Main.IsDebugEnabled) Log.Planning.Debug($"[AttackPlanner] {attack.Name} -> {target.CharacterName} blocked: {block} ({detail})");
+            if (context == null) return false;
+
+            if (block == AttackBlockReason.HeightDifference)
+                context.HeightCheckFailed = true;
+            else if (block == AttackBlockReason.CannotTarget
+                && DistanceFrom(situation, target, context.PlannedPosition) > CombatAPI.GetAbilityRangeInTiles(attack))
+                context.RangeWasIssue = true;
+            return false;
+        }
+
+        private static float DistanceFrom(Situation situation, BaseUnitEntity target, Vector3? plannedPosition)
+            => plannedPosition.HasValue
+                ? CombatAPI.GetDistanceInTiles(plannedPosition.Value, target)
+                : CombatCache.GetDistanceInTiles(situation.Unit, target);
+
+        /// <summary>
         /// 이동 후 공격 계획
         /// ★ v3.1.23: Self-Targeted AOE (Bladedance 등) 특수 처리 추가
         /// ★ v3.1.24: moveDestination 파라미터 추가 - 이동 후 위치에서 최근접 적 재계산
         /// </summary>
-        public static PlannedAction PlanPostMoveAttack(Situation situation, BaseUnitEntity target, ref float remainingAP, string roleName, UnityEngine.Vector3? moveDestination = null)
+        public static PlannedAction PlanPostMoveAttack(Situation situation, BaseUnitEntity target, ref float remainingAP, string roleName, Vector3? moveDestination = null)
         {
-            // ★ v3.1.24: 이동 목적지가 있으면 해당 위치에서 최근접 적 재계산
-            var effectiveTarget = target;
+            var context = new AttackPhaseContext { PlannedPosition = moveDestination };
+
+            // 가장 가까운 적이 벽 뒤일 수 있으므로 목적지에서 가까운 순서로 모두 시도한다.
+            var targets = GetPostMoveTargets(situation, target, moveDestination);
+            BaseUnitEntity chosen = null;
+            AbilityData attack = null;
+            for (int i = 0; i < targets.Count && attack == null; i++)
+            {
+                chosen = targets[i];
+                attack = SelectBestAttack(situation, chosen, null, context, remainingAP);
+            }
+            for (int i = 0; i < targets.Count && attack == null; i++)
+            {
+                chosen = targets[i];
+                attack = FindPostMoveFallback(situation, chosen, context, remainingAP);
+            }
+
+            if (attack != null)
+            {
+                float cost = CombatAPI.GetEffectiveAPCost(attack);
+                remainingAP -= cost;
+                if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] PostMoveAttack: {attack.Name} -> {chosen.CharacterName}");
+                return PlannedAction.Attack(attack, chosen, $"Post-move attack with {attack.Name}", cost);
+            }
+
+            // 적을 직접 겨냥하지 않는 자기 중심 광역기(Blade Dance 등)는 위 검사로 고를 수 없다.
+            foreach (var ability in situation.AvailableAttacks)
+            {
+                if (!CombatAPI.IsSelfTargetedAoEAttack(ability)) continue;
+                var selfAoE = PlanSelfTargetedAoEAttack(situation, ability, ref remainingAP, roleName, moveDestination);
+                if (selfAoE != null) return selfAoE;
+            }
+
+            if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] PostMoveAttack: no usable attack (AP={remainingAP:F1}, {context})");
+            return null;
+        }
+
+        private static List<BaseUnitEntity> GetPostMoveTargets(Situation situation, BaseUnitEntity target, Vector3? moveDestination)
+        {
+            var targets = new List<BaseUnitEntity>();
             if (moveDestination.HasValue && situation.Enemies != null)
-            {
-                effectiveTarget = FindNearestEnemyFromPosition(moveDestination.Value, situation.Enemies, situation.Unit);
-                if (effectiveTarget == null)
-                {
-                    if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] PlanPostMoveAttack: No enemy reachable from destination");
-                    return null;
-                }
+                targets.AddRange(situation.Enemies);
+            else if (target != null)
+                targets.Add(target);
 
-                if (effectiveTarget != target)
-                {
-                    if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] PlanPostMoveAttack: Target changed from {target?.CharacterName} to {effectiveTarget.CharacterName} based on move destination");
-                }
-            }
-
-            if (effectiveTarget == null) return null;
-
-            // ★ v3.40.8: 면역 타겟 공격 방지
-            if (CombatAPI.IsTargetImmuneToDamage(effectiveTarget, situation.Unit))
-            {
-                if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] PlanPostMoveAttack: {effectiveTarget.CharacterName} is damage-immune, skipping");
-                return null;
-            }
-
-            var attack = SelectBestAttack(situation, effectiveTarget);
-            if (attack == null)
-            {
-                if (situation.AvailableAttacks.Count > 0)
-                {
-                    // ★ v3.6.16: AOE 아군 안전 체크 (타겟 기준)
-                    var safeAttacks = situation.AvailableAttacks
-                        .Where(a => IsAoESafeForTarget(a, effectiveTarget, situation))
-                        .ToList();
-
-                    var rangePreference = situation.RangePreference;
-                    if (rangePreference == RangePreference.PreferRanged)
-                    {
-                        attack = safeAttacks.FirstOrDefault(a => !a.IsMelee);
-                    }
-                    else if (rangePreference == RangePreference.PreferMelee)
-                    {
-                        attack = safeAttacks.FirstOrDefault(a => a.IsMelee);
-                    }
-
-                    // 원거리 전용은 근접 폴백 금지 — 위에서 !IsMelee 우선 탐색이 실패했다면
-                    // 남은 후보는 근접뿐이므로 여기서 멈춤. 그 외 선호는 아무 안전 공격이나 사용.
-                    if (attack == null && rangePreference != RangePreference.PreferRanged)
-                    {
-                        attack = safeAttacks.FirstOrDefault();
-                    }
-                }
-
-                if (attack == null)
-                {
-                    attack = CombatAPI.FindAnyAttackAbility(situation.Unit, situation.RangePreference);
-
-                    // ★ v3.117.8 (옵션 B): caller guard 제거 — AoESafetyChecker 가 단일 진실 source.
-                    // ★ v3.117.17: moveDestination 받으면 그 위치 기준 safety 검사 (plan 정확성)
-                    if (attack != null && effectiveTarget != null)
-                    {
-                        UnityEngine.Vector3 effPos = moveDestination ?? situation.Unit.Position;
-                        if (!AoESafetyChecker.IsAoESafeForUnitTargetFromPosition(attack, effPos, situation.Unit, effectiveTarget, situation.Allies))
-                        {
-                            if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] PostMoveAttack FindAny ally safety blocked: {attack.Name} -> {effectiveTarget.CharacterName} (from {(moveDestination.HasValue ? "destination" : "current")})");
-                            attack = null;
-                        }
-                    }
-                }
-            }
-
-            if (attack == null) return null;
-
-            // ★ v3.1.23: Self-Targeted AOE 공격 처리 (Bladedance 등)
-            // Range=Personal, CanTargetSelf인 DangerousAoE → 적을 타겟으로 할 수 없음
-            if (CombatAPI.IsSelfTargetedAoEAttack(attack))
-            {
-                return PlanSelfTargetedAoEAttack(situation, attack, ref remainingAP, roleName);
-            }
-
-            // ★ v3.5.98: 이동 후 위치에서 공격 범위 검증 (타일 단위)
+            targets.RemoveAll(e => e == null || !e.IsConscious || CombatAPI.IsTargetImmuneToDamage(e, situation.Unit));
             if (moveDestination.HasValue)
             {
-                float distFromDest = CombatAPI.MetersToTiles(UnityEngine.Vector3.Distance(moveDestination.Value, effectiveTarget.Position));
-                float attackRange = CombatAPI.GetAbilityRangeInTiles(attack);
-                if (distFromDest > attackRange)
-                {
-                    if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] PostMoveAttack: {attack.Name} out of range ({distFromDest:F1} > {attackRange:F1} tiles)");
-                    return null;
-                }
+                Vector3 origin = moveDestination.Value;
+                targets.Sort((a, b) => (a.Position - origin).sqrMagnitude.CompareTo((b.Position - origin).sqrMagnitude));
             }
-
-            // 일반 공격 — PlanAttack 과 동일하게 bonus usage(쿨다운+IsAvailable → 0 AP)를 반영.
-            // 원가(GetAbilityAPCost) 사용 시 bonus usage 공격 비용을 과대 예측해 계획 누락/장부 드리프트.
-            float cost = CombatAPI.GetEffectiveAPCost(attack);
-            if (cost > remainingAP) return null;
-
-            remainingAP -= cost;
-            if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] PostMoveAttack: {attack.Name} -> {effectiveTarget.CharacterName}");
-            return PlannedAction.Attack(attack, effectiveTarget, $"Post-move attack with {attack.Name}", cost);
+            return targets;
         }
 
         /// <summary>
-        /// ★ v3.1.24: 특정 위치에서 최근접 적 찾기
+        /// 점수 선택이 실패했을 때의 폴백. 무엇을 고르든 같은 판정(AP·목적지 사거리·아군 안전)을 통과해야 한다.
+        /// 원거리 전용 유닛에게는 근접 공격을 주지 않는다.
         /// </summary>
-        private static BaseUnitEntity FindNearestEnemyFromPosition(UnityEngine.Vector3 position, List<BaseUnitEntity> enemies, BaseUnitEntity attacker)
+        private static AbilityData FindPostMoveFallback(Situation situation, BaseUnitEntity target, AttackPhaseContext context, float availableAP)
         {
-            if (enemies == null || enemies.Count == 0) return null;
-
-            // ★ v3.8.48: LINQ → CollectionHelper (0 할당, O(n))
-            // ★ v3.42.0: 면역 적 필터 — attacker 전달하여 무기 타입별 면역도 체크
-            return CollectionHelper.MinByWhere(enemies,
-                e => e.IsConscious && !CombatAPI.IsTargetImmuneToDamage(e, attacker),
-                e => UnityEngine.Vector3.Distance(position, e.Position));
-        }
-
-        /// <summary>
-        /// ★ v3.6.16: AOE 능력이 타겟에 대해 안전한지 확인
-        /// - 비 AOE 능력: 항상 안전
-        /// - AOE 능력: 타겟 주변 아군 수가 MaxPlayerAlliesHit 이하면 안전
-        /// ★ v3.8.12: AIConfig.MaxPlayerAlliesHit 설정 반영
-        /// </summary>
-        private static bool IsAoESafeForTarget(AbilityData ability, BaseUnitEntity target, Situation situation)
-        {
-            if (ability == null || target == null) return false;
-
-            // ★ v3.8.12: 설정에서 최대 허용 아군 수 가져오기
-            var aoeConfig = AIConfig.GetAoEConfig();
-            int maxAlliesAllowed = aoeConfig?.MaxPlayerAlliesHit ?? 1;
-
-            // DangerousAoE 체크
-            if (AbilityDatabase.IsDangerousAoE(ability))
+            var preference = situation.RangePreference;
+            AbilityData anyUsable = null;
+            foreach (var attack in situation.AvailableAttacks)
             {
-                float radius = CombatAPI.GetAoERadius(ability);
-                if (radius <= 0f) radius = 3f;
-                return CountAlliesNearTarget(target, situation, radius) <= maxAlliesAllowed;
+                if (CombatHelpers.ShouldExcludeFromAttack(attack, false)) continue;
+                if (preference == RangePreference.PreferRanged && (attack.IsMelee || AbilityDatabase.IsGapCloser(attack))) continue;
+                if (CombatAPI.GetEffectiveAPCost(attack) > availableAP) continue;
+                if (!IsUsableAttack(situation, attack, target, context)) continue;
+
+                if (preference != RangePreference.PreferMelee || attack.IsMelee) return attack;
+                if (anyUsable == null) anyUsable = attack;
             }
+            if (anyUsable != null) return anyUsable;
 
-            // Point AOE 체크
-            if (CombatAPI.IsPointTargetAbility(ability))
-            {
-                float radius = CombatAPI.GetAoERadius(ability);
-                if (radius > 0f)
-                {
-                    return CountAlliesNearTarget(target, situation, radius) <= maxAlliesAllowed;
-                }
-            }
-
-            // ★ v3.9.24: 체인 능력 안전 체크 — AoESafetyChecker로 위임
-            // 체인 능력은 aoERadius=0이지만 AbilityDeliverChain으로 아군 전파 가능
-            return AoESafetyChecker.IsAoESafeForUnitTarget(ability, situation.Unit, target, situation.Allies);
-        }
-
-        /// <summary>
-        /// ★ v3.6.16: 타겟 주변 아군 수 계산
-        /// </summary>
-        private static int CountAlliesNearTarget(BaseUnitEntity target, Situation situation, float radius)
-        {
-            if (target == null || situation.Allies == null) return 0;
-
-            // radius 는 GetAoERadius 기반 타일 값. GetDistance 는 미터를 반환하므로 타일로 변환해 비교해야
-            // 한다(미터로 비교하면 ~1.35배 커서 폭발 반경 안의 아군을 누락 → 친선 사격 허용).
-            return situation.Allies.Count(ally =>
-                ally != null &&
-                !ally.LifeState.IsDead &&
-                CombatAPI.MetersToTiles(CombatAPI.GetDistance(target, ally)) <= radius);
+            var found = CombatAPI.FindAnyAttackAbility(situation.Unit, preference);
+            if (found == null || CombatAPI.GetEffectiveAPCost(found) > availableAP) return null;
+            return IsUsableAttack(situation, found, target, context) ? found : null;
         }
 
         /// <summary>
@@ -1130,9 +842,7 @@ namespace CompanionAI_v3.Planning.Planners
                 {
                     if (enemy == null || !enemy.IsConscious) continue;
 
-                    // CanUseAbilityOn 체크
-                    string reason;
-                    if (!CombatAPI.CanUseAbilityOn(ability, new TargetWrapper(enemy), out reason))
+                    if (AttackReachability.Check(situation, ability, enemy, effectiveCasterPosition, out _) != AttackBlockReason.None)
                         continue;
 
                     // ★ v3.9.10: 패턴 1회 계산으로 적+아군 동시 카운트 (GetAffectedNodes 중복 제거)
@@ -1652,7 +1362,8 @@ namespace CompanionAI_v3.Planning.Planners
             Situation situation,
             AbilityData attack,
             ref float remainingAP,
-            string roleName)
+            string roleName,
+            Vector3? plannedPosition = null)
         {
             if (attack == null) return null;
             if (!CombatAPI.IsSelfTargetedAoEAttack(attack)) return null;
@@ -1673,6 +1384,7 @@ namespace CompanionAI_v3.Planning.Planners
             if (cost > remainingAP) return null;
 
             var caster = situation.Unit;
+            Vector3 casterPosition = plannedPosition ?? caster.Position;
 
             // ★ v3.5.76: 설정에서 허용 수 로드
             var aoeConfig = AIConfig.GetAoEConfig();
@@ -1680,14 +1392,14 @@ namespace CompanionAI_v3.Planning.Planners
             // ★ v3.5.87: 게임 API 기반 패턴 내 적/아군 수 계산
             int adjacentEnemies = CombatAPI.CountEnemiesInPattern(
                 attack,
-                caster.Position,  // Self-AOE이므로 캐스터 위치 기준
-                caster.Position,
+                casterPosition,  // Self-AOE이므로 캐스터 위치 기준
+                casterPosition,
                 situation.Enemies);
 
             int adjacentAllies = CombatAPI.CountAlliesInPattern(
                 attack,
-                caster.Position,
-                caster.Position,
+                casterPosition,
+                casterPosition,
                 caster,
                 situation.Allies);
 
@@ -1700,14 +1412,14 @@ namespace CompanionAI_v3.Planning.Planners
                 {
                     var enemy = situation.Enemies[i];
                     if (enemy == null || enemy.LifeState.IsDead) continue;
-                    if (CombatAPI.GetDistanceInTiles(caster, enemy) <= 1f)
+                    if (CombatAPI.GetDistanceInTiles(casterPosition, enemy) <= 1f)
                         adjacentEnemies++;
                 }
                 for (int i = 0; i < situation.Allies.Count; i++)
                 {
                     var ally = situation.Allies[i];
                     if (ally == null || ally == caster) continue;
-                    if (CombatAPI.GetDistanceInTiles(caster, ally) <= 1f)
+                    if (CombatAPI.GetDistanceInTiles(casterPosition, ally) <= 1f)
                         adjacentAllies++;
                 }
                 if (Main.IsDebugEnabled && adjacentEnemies > 0)

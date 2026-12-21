@@ -100,18 +100,49 @@ namespace CompanionAI_v3.Planning.Plans
             => BuffPlanner.CanAffordBuffWithReservation(buffCost, remainingAP, reservedAP, isEssential);
 
         /// <summary>
-        /// ★ v3.7.93: 아군 버프 계획 (BasePlan으로 이동)
-        /// Support/Overseer 모두 사용 가능
-        /// ★ v3.8.16: 턴 부여 능력 중복 방지 파라미터 추가 (쳐부숴라 등)
+        /// 한 계획 안에서 아군 버프 단계가 공유하는 기록. 같은 단계가 두 번 돌아도 중복 시전을 계획하지 않게 한다.
         /// </summary>
-        /// <param name="situation">현재 상황</param>
-        /// <param name="remainingAP">남은 AP</param>
-        /// <param name="usedKeystoneGuids">키스톤 루프에서 이미 사용된 버프 GUID (중복 방지)</param>
-        /// <param name="plannedTurnGrantTargetIds">★ v3.8.16: 이미 턴 부여가 계획된 대상 ID (중복 방지)</param>
-        /// <param name="plannedBuffTargetPairs">★ v3.8.51: 이미 계획된 (버프GUID:타겟ID) 쌍 (같은 버프를 다른 아군에게 사용 허용)</param>
-        /// <param name="plannedAbilityUseCounts">★ v3.14.2: 능력별 계획 횟수 추적 (GetAvailableForCastCount 초과 방지)</param>
-        /// <returns>아군 버프 행동 또는 null</returns>
-        protected PlannedAction PlanAllyBuff(Situation situation, ref float remainingAP, HashSet<string> usedKeystoneGuids = null, HashSet<string> plannedTurnGrantTargetIds = null, HashSet<string> plannedBuffTargetPairs = null, Dictionary<string, int> plannedAbilityUseCounts = null)
+        protected sealed class AllyBuffTracking
+        {
+            /// <summary>키스톤 단계에서 사역마에게 이미 쓴 버프 GUID</summary>
+            public readonly HashSet<string> KeystoneGuids;
+            /// <summary>추가 턴을 이미 주기로 한 대상 ID</summary>
+            public readonly HashSet<string> TurnGrantTargets = new HashSet<string>();
+            /// <summary>이미 계획한 (버프GUID:대상ID) 쌍</summary>
+            public readonly HashSet<string> BuffTargetPairs = new HashSet<string>();
+            /// <summary>능력별 계획 횟수 (충전 횟수 초과 방지)</summary>
+            public readonly Dictionary<string, int> UseCounts = new Dictionary<string, int>();
+
+            public AllyBuffTracking(IEnumerable<string> keystoneGuids = null)
+            {
+                KeystoneGuids = keystoneGuids != null ? new HashSet<string>(keystoneGuids) : new HashSet<string>();
+            }
+        }
+
+        /// <summary>
+        /// 쓸 수 있는 아군 버프를 AP 가 허락하는 만큼 계획한다. reservedAP 는 어떤 비용의 버프도 침범하지 못한다.
+        /// </summary>
+        protected void PlanAllyBuffs(List<PlannedAction> actions, Situation situation, ref float remainingAP,
+            AllyBuffTracking tracking, float reservedAP = 0f)
+        {
+            // 남는 AP 가 없어도 0 AP 버프는 쓸 수 있다. 같은 (버프, 대상) 쌍은 다시 고르지 않으므로 반복은 끝난다.
+            float spendable = System.Math.Max(0f, remainingAP - reservedAP);
+            while (true)
+            {
+                float before = spendable;
+                var action = PlanAllyBuff(situation, ref spendable, tracking);
+                if (action == null) break;
+
+                remainingAP -= before - spendable;
+                actions.Add(action);
+            }
+        }
+
+        /// <summary>
+        /// 아군 버프 하나를 계획한다 (팀 전술과 역할에 따른 대상 우선순위).
+        /// 같은 버프를 여러 아군에게 쓰는 것은 재사용 대기가 없을 때만 허용한다.
+        /// </summary>
+        protected PlannedAction PlanAllyBuff(Situation situation, ref float remainingAP, AllyBuffTracking tracking = null)
         {
             // ★ v3.2.15: 팀 전술에 따라 버프 대상 우선순위 조정
             var tactic = TeamBlackboard.Instance.CurrentTactic;
@@ -208,7 +239,8 @@ namespace CompanionAI_v3.Planning.Plans
 
                 // ★ v3.7.07 Fix: 실제 사역마에게 성공한 버프만 스킵
                 string buffGuid = buff.Blueprint?.AssetGuid?.ToString();
-                if (!string.IsNullOrEmpty(buffGuid) && usedKeystoneGuids != null && usedKeystoneGuids.Contains(buffGuid))
+                if (string.IsNullOrEmpty(buffGuid)) continue;  // 식별할 수 없으면 중복도 막을 수 없다
+                if (tracking != null && tracking.KeystoneGuids.Contains(buffGuid))
                 {
                     if (Main.IsDebugEnabled) Log.Planning.Debug($"[{RoleName}] Skip {buff.Name} - successfully used on familiar in Keystone phase");
                     continue;
@@ -217,11 +249,17 @@ namespace CompanionAI_v3.Planning.Plans
                 float cost = CombatAPI.GetAbilityAPCost(buff);
                 if (cost > remainingAP) continue;
 
+                if (IsOnPlannedCooldown(buff, buffGuid))
+                {
+                    if (Main.IsDebugEnabled) Log.Planning.Debug($"[{RoleName}] Skip {buff.Name}: on cooldown after a buff already in this plan");
+                    continue;
+                }
+
                 // ★ v3.14.2: 이미 계획된 횟수가 사용 가능 횟수 이상이면 스킵
                 // 게임 API GetAvailableForCastCount()로 실제 사용 가능 횟수 확인
-                if (plannedAbilityUseCounts != null && !string.IsNullOrEmpty(buffGuid))
+                if (tracking != null && !string.IsNullOrEmpty(buffGuid))
                 {
-                    plannedAbilityUseCounts.TryGetValue(buffGuid, out int plannedUses);
+                    tracking.UseCounts.TryGetValue(buffGuid, out int plannedUses);
                     if (plannedUses > 0)
                     {
                         try
@@ -233,7 +271,10 @@ namespace CompanionAI_v3.Planning.Plans
                                 continue;
                             }
                         }
-                        catch { }
+                        catch (System.Exception ex)
+                        {
+                            Log.Planning.Error(ex, $"[{RoleName}] Cast count check failed for {buff.Name}");
+                        }
                     }
                 }
 
@@ -272,10 +313,10 @@ namespace CompanionAI_v3.Planning.Plans
                     // ★ v3.8.51: 이미 계획된 (버프, 타겟) 쌍 스킵
                     // 같은 버프를 다른 아군에게는 사용 가능하지만, 동일 조합은 중복 방지
                     string targetId = target.UniqueId ?? target.CharacterName ?? "unknown";
-                    if (plannedBuffTargetPairs != null && !string.IsNullOrEmpty(buffGuid))
+                    if (tracking != null && !string.IsNullOrEmpty(buffGuid))
                     {
                         string pairKey = $"{buffGuid}:{targetId}";
-                        if (plannedBuffTargetPairs.Contains(pairKey))
+                        if (tracking.BuffTargetPairs.Contains(pairKey))
                             continue;
                     }
 
@@ -298,7 +339,7 @@ namespace CompanionAI_v3.Planning.Plans
 
                     // ★ v3.8.16: 턴 전달 능력이 이미 이 턴에 계획된 대상에게 중복 사용 방지
                     // 같은 계획 단계에서 같은 대상에게 여러 번 쳐부숴라 계획 방지
-                    if (isTurnGrant && plannedTurnGrantTargetIds != null && plannedTurnGrantTargetIds.Contains(targetId))
+                    if (isTurnGrant && tracking != null && tracking.TurnGrantTargets.Contains(targetId))
                     {
                         if (Main.IsDebugEnabled) Log.Planning.Debug($"[{RoleName}] Skip {buff.Name} -> {target.CharacterName}: turn grant already planned for this target");
                         continue;
@@ -309,12 +350,13 @@ namespace CompanionAI_v3.Planning.Plans
                     if (CombatAPI.CanUseAbilityOn(buff, targetWrapper, out reason))
                     {
                         // ★ v3.8.16: 턴 전달 능력 성공 시 대상 ID 기록
-                        if (isTurnGrant && plannedTurnGrantTargetIds != null)
+                        if (isTurnGrant && tracking != null)
                         {
-                            plannedTurnGrantTargetIds.Add(targetId);
+                            tracking.TurnGrantTargets.Add(targetId);
                             Log.Planning.Info($"[{RoleName}] Turn grant planned: {buff.Name} -> {target.CharacterName} (tracked for duplicate prevention)");
                         }
 
+                        RecordPlannedAllyBuff(buff, buffGuid, targetId, tracking);
                         remainingAP -= cost;
                         Log.Planning.Info($"[{RoleName}] Buff ally: {buff.Name} -> {target.CharacterName}");
                         return PlannedAction.Buff(buff, target, $"Buff {target.CharacterName}", cost);
@@ -323,6 +365,33 @@ namespace CompanionAI_v3.Planning.Plans
             }
 
             return null;
+        }
+
+        /// <summary>이 계획에 이미 든 버프를 쓰고 나면 buff 가 재사용 대기에 걸리는가.</summary>
+        private static bool IsOnPlannedCooldown(AbilityData buff, string buffGuid)
+        {
+            foreach (var planned in _plannedAllyBuffs)
+            {
+                if (CombatAPI.PutsOnCooldown(planned, buff)) return true;
+            }
+
+            // 자기 버프 단계 등 다른 단계가 이미 고른 버프
+            return !string.IsNullOrEmpty(buffGuid) && _plannedBuffGuids.Contains(buffGuid)
+                && CombatAPI.PutsOnCooldown(buff, buff);
+        }
+
+        private static void RecordPlannedAllyBuff(AbilityData buff, string buffGuid, string targetId, AllyBuffTracking tracking)
+        {
+            _plannedAllyBuffs.Add(buff);
+            if (string.IsNullOrEmpty(buffGuid)) return;
+
+            // 재사용 대기가 없는 버프는 등록하지 않는다 — 다른 아군에게 계속 쓸 수 있어야 한다.
+            if (CombatAPI.PutsOnCooldown(buff, buff)) _plannedBuffGuids.Add(buffGuid);
+            if (tracking == null) return;
+
+            tracking.BuffTargetPairs.Add($"{buffGuid}:{targetId}");
+            tracking.UseCounts.TryGetValue(buffGuid, out int count);
+            tracking.UseCounts[buffGuid] = count + 1;
         }
 
         #endregion

@@ -4,9 +4,11 @@ using System.Linq;
 using Kingmaker.Controllers;                          // AreaEffectsController
 using Kingmaker.EntitySystem.Entities;                // BaseUnitEntity
 using Kingmaker.Pathfinding;                          // CustomGridNodeBase
+using Kingmaker.UnitLogic;                            // GetMechanicFeature
 using Kingmaker.UnitLogic.Abilities;                  // AbilityData
 using Kingmaker.UnitLogic.Abilities.Blueprints;       // BlueprintAbility
 using Kingmaker.UnitLogic.Buffs.Components;           // WarhammerAbilityRestriction, WarhammerFreeUltimateBuff
+using Kingmaker.UnitLogic.Enums;                      // MechanicsFeatureType
 using Kingmaker.Utility;                              // TargetWrapper
 using Kingmaker.View.Covers;                          // LosCalculations
 using CompanionAI_v3.Data;                            // AbilityDatabase, AbilityTiming
@@ -131,6 +133,52 @@ namespace CompanionAI_v3.GameInterface
             {
                 if (Main.IsDebugEnabled) Log.Engine.Error(ex, $"[CombatAPI] MeetsCasterFactRequirements error for {ability?.Name}");
                 return true; // 에러 시 일단 허용
+            }
+        }
+
+        /// <summary>
+        /// 위협 범위 안에서 이 능력을 쓸 수 없는가 (근접 사격 허용 특성 반영).
+        /// </summary>
+        public static bool IsBlockedWhenThreatened(AbilityData ability)
+        {
+            if (!CannotUseInThreateningArea(ability)) return false;
+            return !(ability.Caster is BaseUnitEntity caster)
+                || !caster.GetMechanicFeature(MechanicsFeatureType.CanShootInMelee).Value;
+        }
+
+        /// <summary>
+        /// 지금 IsRestricted 인 이유가 "현재 자리가 위협 범위"뿐인가 — 즉 안전한 곳으로 옮기면 쓸 수 있는가.
+        /// 게임은 이유를 구분해 주지 않으므로 나머지 제한을 직접 확인하고, 확인할 수 없는 경우는 false 로 본다.
+        /// </summary>
+        public static bool IsRestrictedOnlyByThreat(AbilityData ability)
+        {
+            if (!(ability?.Caster is BaseUnitEntity caster)) return false;
+            if (!IsBlockedWhenThreatened(ability) || caster.CombatState?.IsEngaged != true) return false;
+
+            // 추가 턴에는 별도의 능력 제한이 걸릴 수 있고 모드에서 읽을 수 없다.
+            if (IsExtraTurn(caster)) return false;
+
+            try
+            {
+                var blueprint = ability.Blueprint;
+                foreach (var restriction in blueprint.CasterRestrictions)
+                {
+                    if (!restriction.IsCasterRestrictionPassed(caster)) return false;
+                }
+                foreach (var restriction in blueprint.Restrictions)
+                {
+                    if (!restriction.IsAbilityRestrictionPassed(ability)) return false;
+                }
+                if (!ability.HasRequiredParams || ability.Fact?.Active == false) return false;
+
+                return !caster.Facts
+                    .GetComponents<Kingmaker.UnitLogic.Buffs.Components.WarhammerAbilityRestriction>(
+                        r => r.AbilityIsRestricted(ability)).Any();
+            }
+            catch (Exception ex)
+            {
+                Log.Engine.Error(ex, $"[CombatAPI] IsRestrictedOnlyByThreat failed for {ability.Name}");
+                return false;
             }
         }
 

@@ -4,6 +4,7 @@ using System.Linq;
 using Kingmaker;
 using Kingmaker.Blueprints;  // BlueprintExtenstions.GetComponent<T>
 using Kingmaker.EntitySystem.Entities;
+using Kingmaker.Pathfinding;
 using Kingmaker.UnitLogic;  // ★ v3.7.89: AOO API (GetEngagedByUnits 확장 메서드)
 using Kingmaker.UnitLogic.Abilities;
 using Kingmaker.UnitLogic.Abilities.Blueprints;  // BlueprintAbility.UsingInThreateningAreaType
@@ -36,6 +37,28 @@ namespace CompanionAI_v3.GameInterface
             {
                 if (Main.IsDebugEnabled) Log.Engine.Error(ex, $"[CombatAPI] IsInThreateningArea error");
                 return false;
+            }
+        }
+
+        /// <summary>
+        /// 유닛이 해당 노드에 섰을 때 기회공격이 가능한 적의 수 (이동 후 위치 평가용)
+        /// </summary>
+        public static int CountThreatsAtNode(BaseUnitEntity unit, CustomGridNodeBase node)
+        {
+            if (unit == null || node == null) return 0;
+            try
+            {
+                int count = 0;
+                foreach (var enemy in GetEnemies(unit))
+                {
+                    if (enemy != null && enemy.IsConscious && enemy.IsThreat(unit, node)) count++;
+                }
+                return count;
+            }
+            catch (Exception ex)
+            {
+                Log.Engine.Error(ex, $"[CombatAPI] CountThreatsAtNode failed for {unit.CharacterName}");
+                return 0;
             }
         }
 

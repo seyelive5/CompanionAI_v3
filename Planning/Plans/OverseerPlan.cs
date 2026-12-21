@@ -611,37 +611,10 @@ namespace CompanionAI_v3.Planning.Plans
             // ══════════════════════════════════════════════════════════════
             // Phase 4.5: Ally Buffs (쳐부숴라!, 잠재력 초월 등) ★v3.7.93 신규★
             // 키스톤 루프에서 사역마에게 실패한 버프를 아군에게 시전
-            // ★ v3.8.16: 턴 부여 능력 중복 방지 (같은 대상에게 쳐부숴라 여러 번 계획 방지)
-            // ★ v3.8.51: 같은 버프를 여러 아군에게 사용 가능하도록 (buff,target) 쌍 추적
+            // 마스터의 최소 공격 AP 와 턴 종료 능력 AP 는 남겨 둔다.
             // ══════════════════════════════════════════════════════════════
-            var keystoneOnlyGuids = new HashSet<string>(usedKeystoneAbilityGuids);  // ★ v3.8.51: 키스톤 GUID만 (버프 제외 아님)
-            var plannedTurnGrantTargets = new HashSet<string>();  // ★ v3.8.16: 턴 부여 대상 추적
-            var plannedBuffTargetPairs = new HashSet<string>();   // ★ v3.8.51: (buffGuid:targetId) 쌍 추적
-            var plannedAbilityUseCounts = new Dictionary<string, int>();  // ★ v3.14.2: 능력별 계획 횟수 (과다 계획 방지)
-            int allyBuffCount = 0;
-            // ★ v3.18.0/v3.18.22: 마스터 공격 + TurnEnding AP 보장
-            // ★ v3.19.4: budget.MasterMinAttackReserved + TurnEndingReserved로 통합
-            while (remainingAP > budget.MasterMinAttackReserved + budget.TurnEndingReserved + 1f)
-            {
-                var allyBuffAction = PlanAllyBuff(situation, ref remainingAP, keystoneOnlyGuids, plannedTurnGrantTargets, plannedBuffTargetPairs, plannedAbilityUseCounts);
-                if (allyBuffAction == null) break;
-
-                // ★ v3.8.51: (버프, 타겟) 쌍 추적 → 같은 버프를 다른 아군에게는 허용
-                string buffGuid = allyBuffAction.Ability?.Blueprint?.AssetGuid?.ToString();
-                var buffTarget = allyBuffAction.Target?.Entity as BaseUnitEntity;
-                string targetId = buffTarget?.UniqueId ?? buffTarget?.CharacterName ?? "unknown";
-                if (!string.IsNullOrEmpty(buffGuid))
-                {
-                    plannedBuffTargetPairs.Add($"{buffGuid}:{targetId}");
-                    // ★ v3.14.2: 능력별 계획 횟수 증가
-                    plannedAbilityUseCounts.TryGetValue(buffGuid, out int count);
-                    plannedAbilityUseCounts[buffGuid] = count + 1;
-                }
-
-                actions.Add(allyBuffAction);
-                allyBuffCount++;
-                Log.Planning.Info($"[Overseer] Phase 4.5: Ally Buff #{allyBuffCount} - {allyBuffAction.Ability?.Name} -> {buffTarget?.CharacterName}");
-            }
+            PlanAllyBuffs(actions, situation, ref remainingAP, new AllyBuffTracking(usedKeystoneAbilityGuids),
+                budget.MasterMinAttackReserved + budget.TurnEndingReserved);
 
             // ══════════════════════════════════════════════════════════════
             // Phase 4.6: Raven Aggressive Relocate (디버프 모드에서만)
@@ -739,6 +712,10 @@ namespace CompanionAI_v3.Planning.Plans
                 {
                     actions.Add(clearMPRetreat);
                     Log.Planning.Info("[Overseer] Phase 4.95: Preemptive retreat before ClearMP ability");
+
+                    var retreatDest = GetPlannedCasterPosition(actions, situation);
+                    if (retreatDest.HasValue)
+                        RecalculateHittableFromDestination(situation, retreatDest.Value);
                 }
             }
 
@@ -794,10 +771,7 @@ namespace CompanionAI_v3.Planning.Plans
             if (!didPlanAoE && remainingAP >= 1f && situation.HasAoEAttacks &&
                 (strategyRecommendsAoE || situation.Enemies.Count >= minEnemiesForAoE))
             {
-                // ★ v3.117.18/19: 이동 후 cast 가 plan 됐으면 destination 기준 검사 (DPS 와 동일 패턴)
-                UnityEngine.Vector3? effPos = (tacticalEval != null && tacticalEval.ShouldMoveFirst && tacticalEval.MoveDestination.HasValue)
-                    ? tacticalEval.MoveDestination
-                    : (UnityEngine.Vector3?)null;
+                UnityEngine.Vector3? effPos = GetPlannedCasterPosition(actions, situation);
 
                 var aoE = PlanAoEAttack(situation, ref remainingAP, effPos);
                 if (aoE != null)
@@ -827,14 +801,13 @@ namespace CompanionAI_v3.Planning.Plans
             bool didPlanAttack = didPlanAoE || didPlanGapCloserPhase49;  // ★ v3.18.0: AoE가 공격으로 인정 | ★ v3.18.16: Phase 4.9 갭클로저 중복 방지
             // ★ v3.8.44: 공격 실패 이유 추적 (이동 Phase에 전달)
             var attackContext = new AttackPhaseContext();
-            // ★ v3.9.28: 이동이 이미 계획됨 → AttackPlanner에 pending move 알림
-            if (CollectionHelper.Any(actions, a => a.Type == ActionType.Move))
-                attackContext.HasPendingMove = true;
             int attacksPlanned = 0;
 
             // ★ v3.19.2: APBudget.CanAfford()로 강제 — TurnEnding + Strategy 예약을 중앙 검증
             while (budget.CanAfford(0, remainingAP) && situation.HasHittableEnemies && attacksPlanned < MAX_ATTACKS_PER_PLAN)
             {
+                // 앞서 뽑힌 공격이 돌진이면 다음 공격은 착지점에서 나간다
+                attackContext.PlannedPosition = GetPlannedCasterPosition(actions, situation);
                 // ★ v3.8.44: attackContext 전달 - 실패 이유 기록
                 var attackAction = PlanAttack(situation, ref remainingAP, attackContext,
                     excludeTargetIds: plannedTargetIds,
@@ -920,7 +893,7 @@ namespace CompanionAI_v3.Planning.Plans
             }
 
             // ★ v3.36.0: Phase 5.8 — 0 AP 공격 소진
-            PlanZeroAPAttacks(actions, situation, plannedAbilityGuids);
+            PlanZeroAPAttacks(actions, situation, plannedAbilityGuids, GetPlannedCasterPosition(actions, situation));
 
             // ══════════════════════════════════════════════════════════════
             // Phase 6: PostAction (Run and Gun 등)
@@ -1033,7 +1006,7 @@ namespace CompanionAI_v3.Planning.Plans
                     if (needsApproach && remainingAP > 0 && situation.NearestEnemy != null
                         && !CombatAPI.IsTargetImmuneToDamage(situation.NearestEnemy, situation.Unit))
                     {
-                        UnityEngine.Vector3? moveDestination = moveAction.Target?.Point;
+                        UnityEngine.Vector3? moveDestination = GetPlannedCasterPosition(actions, situation);
                         var postMoveAttack = PlanPostMoveAttack(situation, situation.NearestEnemy, ref remainingAP, moveDestination);
                         if (postMoveAttack != null)
                         {
