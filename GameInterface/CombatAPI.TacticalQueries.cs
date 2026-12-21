@@ -262,15 +262,15 @@ namespace CompanionAI_v3.GameInterface
         public static bool ShouldRetreat(
             BaseUnitEntity unit,
             RangePreference preference,
-            float nearestEnemyDistance,
-            float minSafeDistance)
+            float nearestEnemyTiles,
+            float minSafeTiles)
         {
             // 원거리 선호가 아니면 후퇴 불필요
             if (preference != RangePreference.PreferRanged)
                 return false;
 
             // 안전 거리 미만이면 후퇴 필요
-            return nearestEnemyDistance < minSafeDistance;
+            return nearestEnemyTiles < minSafeTiles;
         }
 
         #endregion

@@ -188,6 +188,7 @@ namespace CompanionAI_v3.GameInterface
                             {
                                 worstCover = coverType;
                                 anyEvaluated = true;
+                                if (worstCover == LosCalculations.CoverType.None) break;  // 더 나빠질 수 없다
                             }
                         }
                     }

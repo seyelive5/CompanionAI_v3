@@ -623,9 +623,11 @@ namespace CompanionAI_v3.Analysis
                 float turnUrgency = GetTurnUrgencyScore(target, situation.Unit);
                 if (Math.Abs(turnUrgency) > 0.01f)
                 {
-                    score += turnUrgency * weights.TurnUrgency;
+                    float urgencyScore = turnUrgency * weights.TurnUrgency;
+                    if (urgencyScore > 0f) urgencyScore *= evEffectivenessMultiplier;
+                    score += urgencyScore;
                     if (Main.IsDebugEnabled)
-                        Log.Analysis.Debug($"[TargetScorer] {target.CharacterName}: {turnUrgency * weights.TurnUrgency:+0;-0} turn urgency");
+                        Log.Analysis.Debug($"[TargetScorer] {target.CharacterName}: {urgencyScore:+0;-0} turn urgency");
                 }
 
                 // ★ LLM-as-Scorer: ScorerWeights 기반 가중치 적용

@@ -543,7 +543,7 @@ namespace CompanionAI_v3.GameInterface
         /// </summary>
         public class HitChanceInfo
         {
-            /// <summary>★ v3.26.0: 실질 명중률 (BS × (1-Dodge) × (1-Parry), 1-95%)</summary>
+            /// <summary>★ v3.26.0: 실질 명중률 (BS × (1-Dodge) × (1-Parry) × (1-엄폐 차단), 1-95%)</summary>
             public int HitChance { get; set; }
 
             /// <summary>★ v3.26.0: BS 기반 원본 명중률 (dodge/parry 미반영)</summary>
@@ -589,62 +589,7 @@ namespace CompanionAI_v3.GameInterface
         /// <returns>명중률 정보 (null if 계산 실패)</returns>
         public static HitChanceInfo GetHitChance(AbilityData ability, BaseUnitEntity attacker, BaseUnitEntity target)
         {
-            if (ability == null || attacker == null || target == null)
-                return null;
-
-            try
-            {
-                int rawHitChance;
-                float distanceFactor = 1.0f;
-                var coverType = LosCalculations.CoverType.None;
-
-                // ★ v3.6.8: 근접/Scatter 공격은 BS 100% (게임 로직 동일)
-                if (ability.IsMelee || ability.IsScatter)
-                {
-                    rawHitChance = 100;
-                }
-                else
-                {
-                    // RuleCalculateHitChances 트리거
-                    var hitRule = new RuleCalculateHitChances(
-                        attacker, target, ability,
-                        0,  // burstIndex (첫 발)
-                        attacker.Position, target.Position
-                    );
-                    Rulebook.Trigger(hitRule);
-
-                    rawHitChance = hitRule.ResultHitChance;
-                    distanceFactor = hitRule.DistanceFactor;
-                    coverType = hitRule.ResultLos;
-                }
-
-                // ★ v3.26.0: Dodge/Parry 추정 → 실질 명중률 계산
-                int dodgeChance = EstimateDodgeChance(target, attacker, ability);
-                int parryChance = EstimateParryChance(target, attacker, ability);
-                // Helper: CombatAPI.UnitQueries.cs
-                int effectiveHitChance = CalculateEffectiveHitChance(rawHitChance, dodgeChance, parryChance);
-
-                var result = new HitChanceInfo
-                {
-                    HitChance = effectiveHitChance,        // 실질 명중률
-                    RawBSHitChance = rawHitChance,         // 원본 보존
-                    EstimatedDodgeChance = dodgeChance,
-                    EstimatedParryChance = parryChance,
-                    DistanceFactor = distanceFactor,
-                    CoverType = coverType
-                };
-
-                if (Main.IsDebugEnabled)
-                    Log.Engine.Debug($"[CombatAPI] HitChance: {attacker.CharacterName} -> {target.CharacterName}: " +
-                        $"BS={rawHitChance}% dodge={dodgeChance}% parry={parryChance}% → effective={effectiveHitChance}%");
-
-                return result;
-            }
-            catch (Exception ex)
-            {
-                if (Main.IsDebugEnabled) Log.Engine.Error(ex, $"[CombatAPI] GetHitChance error");
-                return null;
-            }
+            return attacker == null ? null : GetHitChanceFromPosition(ability, attacker, attacker.Position, target);
         }
 
         /// <summary>
@@ -665,8 +610,9 @@ namespace CompanionAI_v3.GameInterface
                 float distanceFactor = 1.0f;
                 var coverType = LosCalculations.CoverType.None;
 
-                // ★ v3.6.8: 근접/Scatter 공격은 BS 100%
-                if (ability.IsMelee || ability.IsScatter)
+                int coverChance = 0;
+
+                if (ability.IsMelee)
                 {
                     rawHitChance = 100;
                 }
@@ -680,16 +626,25 @@ namespace CompanionAI_v3.GameInterface
                     );
                     Rulebook.Trigger(hitRule);
 
-                    rawHitChance = hitRule.ResultHitChance;
-                    distanceFactor = hitRule.DistanceFactor;
+                    // 산탄은 거리와 무관하게 명중 판정을 통과하지만 엄폐 판정은 똑같이 받는다.
+                    if (ability.IsScatter)
+                    {
+                        rawHitChance = 100;
+                    }
+                    else
+                    {
+                        rawHitChance = hitRule.ResultHitChance;
+                        distanceFactor = hitRule.DistanceFactor;
+                    }
                     coverType = hitRule.ResultLos;
+                    coverChance = hitRule.ResultCoverHitChanceRule?.ResultChance ?? 0;
                 }
 
                 // ★ v3.26.0: Dodge/Parry 추정 → 실질 명중률
                 int dodgeChance = EstimateDodgeChance(target, attacker, ability);
                 int parryChance = EstimateParryChance(target, attacker, ability);
                 // Helper: CombatAPI.UnitQueries.cs
-                int effectiveHitChance = CalculateEffectiveHitChance(rawHitChance, dodgeChance, parryChance);
+                int effectiveHitChance = CalculateEffectiveHitChance(rawHitChance, dodgeChance, parryChance, coverChance);
 
                 return new HitChanceInfo
                 {

@@ -666,9 +666,7 @@ namespace CompanionAI_v3.Planning.Plans
                             actions.Add(gcAction);
                             didPlanGapCloserPhase49 = true;  // ★ v3.18.16
                             Log.Planning.Info($"[Overseer] Phase 4.9: GapCloser replaces MoveToAttack{(gcPreMove != null ? " (walk+jump)" : "")}");
-                            var landingPos = gcAction.MoveDestination ?? gcAction.Target?.Point;
-                            if (landingPos.HasValue)
-                                RecalculateHittableFromDestination(situation, landingPos.Value);
+                            RecalculateHittableAfterPlannedMove(actions, situation);
                         }
                         else
                         {
@@ -695,9 +693,7 @@ namespace CompanionAI_v3.Planning.Plans
                         actions.Add(gcAction);
                         didPlanGapCloserPhase49 = true;  // ★ v3.18.16
                         Log.Planning.Info($"[Overseer] Phase 4.9: GapCloser as last resort{(gcPreMove != null ? " (walk+jump)" : "")}");
-                        var landingPos = gcAction.MoveDestination ?? gcAction.Target?.Point;
-                        if (landingPos.HasValue)
-                            RecalculateHittableFromDestination(situation, landingPos.Value);
+                        RecalculateHittableAfterPlannedMove(actions, situation);
                     }
                 }
             }
@@ -713,9 +709,7 @@ namespace CompanionAI_v3.Planning.Plans
                     actions.Add(clearMPRetreat);
                     Log.Planning.Info("[Overseer] Phase 4.95: Preemptive retreat before ClearMP ability");
 
-                    var retreatDest = GetPlannedCasterPosition(actions, situation);
-                    if (retreatDest.HasValue)
-                        RecalculateHittableFromDestination(situation, retreatDest.Value);
+                    RecalculateHittableAfterPlannedMove(actions, situation);
                 }
             }
 

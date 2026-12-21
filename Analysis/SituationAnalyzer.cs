@@ -785,7 +785,7 @@ namespace CompanionAI_v3.Analysis
             situation.IsInDanger = CombatAPI.ShouldRetreat(
                 unit,
                 situation.RangePreference,
-                situation.NearestEnemyDistance,
+                situation.NearestEnemyDistanceTiles,
                 situation.MinSafeDistance);
 
             // ★ v3.9.70: 피해를 주는 AoE 구역 감지 (워프 피해, 화염 구역 등)
@@ -1389,7 +1389,7 @@ namespace CompanionAI_v3.Analysis
                 if (situation.IsInDanger)
                 {
                     // 위험 거리 내에 있으면 NeedsReposition 유지하여 후퇴 허용
-                    Log.Analysis.Debug($"[Analyzer] Ranged character in danger (dist={situation.NearestEnemyDistance:F1}m < {situation.MinSafeDistance}m) - allowing reposition for retreat");
+                    Log.Analysis.Debug($"[Analyzer] Ranged character in danger (dist={situation.NearestEnemyDistanceTiles:F1}t < {situation.MinSafeDistance:F1}t) - allowing reposition for retreat");
                 }
                 // 공격 가능 적이 있거나, 이미 이동했거나, MP가 없으면 → 추가 이동 불필요
                 // ★ v3.0.93: MP=0 체크 추가

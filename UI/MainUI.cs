@@ -337,18 +337,10 @@ namespace CompanionAI_v3.UI
 
             if (GUILayout.Button($"<color={UIStyles.Gold}>{L("ResetPerformanceToDefault")}</color>", UIStyles.Button, GUILayout.Width(UIStyles.Sd(234)), GUILayout.Height(CHECKBOX_DRAW_SIZE)))
             {
-                Main.Settings.MaxEnemiesToAnalyze = 8;
                 Main.Settings.MaxPositionsToEvaluate = 25;
                 Main.Settings.MaxClusters = 5;
-                Main.Settings.MaxTilesPerEnemy = 100;
             }
             UIStyles.Space(UIStyles.SpaceLG);
-
-            Main.Settings.MaxEnemiesToAnalyze = DrawSliderSettingIntLarge(
-                L("MaxEnemiesToAnalyze"),
-                L("MaxEnemiesToAnalyzeDesc"),
-                Main.Settings.MaxEnemiesToAnalyze,
-                3, 20);
 
             Main.Settings.MaxPositionsToEvaluate = DrawSliderSettingIntLarge(
                 L("MaxPositionsToEvaluate"),
@@ -361,12 +353,6 @@ namespace CompanionAI_v3.UI
                 L("MaxClustersDesc"),
                 Main.Settings.MaxClusters,
                 2, 10);
-
-            Main.Settings.MaxTilesPerEnemy = DrawSliderSettingIntLarge(
-                L("MaxTilesPerEnemy"),
-                L("MaxTilesPerEnemyDesc"),
-                Main.Settings.MaxTilesPerEnemy,
-                30, 200);
         }
 
         // ═════════════════════════════════════════════════════════
@@ -419,8 +405,6 @@ namespace CompanionAI_v3.UI
             UIStyles.Space(UIStyles.SpaceMD);
 
             Main.Settings.EnableDebugLogging = DrawCheckbox(Main.Settings.EnableDebugLogging, L("EnableDebugLogging"));
-            UIStyles.Space(UIStyles.SpaceSM);
-            Main.Settings.ShowAIThoughts = DrawCheckbox(Main.Settings.ShowAIThoughts, L("ShowAIDecisionLog"));
 
             UIStyles.Space(UIStyles.SpaceMD);
             UIStyles.DrawDivider();

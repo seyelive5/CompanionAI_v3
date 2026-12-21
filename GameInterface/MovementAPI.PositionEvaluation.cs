@@ -50,10 +50,8 @@ namespace CompanionAI_v3.GameInterface
         public static int EvalCacheHits;
         public static int EvalCacheMisses;
 
-        // FindRanged call counter (FindRangedAttackPositionSync cache HIT/MISS 모니터링용 동반 카운터).
-        public static int FindRangedCalls;
 
-        // v3.117.54: FindRangedAttackPositionSync 전체 결과 plan-scope 캐시 (후처리 포함).
+        // RangedPositionSearch 전체 결과 plan-scope 캐시 (후처리 포함).
         // 측정 (v3.117.53): 한 호출당 1.5초, 후처리 80% 차지. dedup cache 가 EvaluateAllPositions 만 잡고
         // 후처리 (LowHPTargetBonus / AoE coverage / HitChance 등) 는 매번 재계산. 결과 전체 캐싱으로 호출 2번 → 1번.
         // Key: 모든 인자 포함 (unit, enemies content, weaponRange, minSafeDistance, predictedMP, role, lastMoveOrigin, situation ref).
@@ -223,11 +221,24 @@ namespace CompanionAI_v3.GameInterface
             }
         }
 
-        /// <summary>Plan-scope dedup cache 무효화. 턴 시작 + caster 이동 후 호출.</summary>
+        /// <summary>
+        /// 위치 탐색 결과만 버린다. 유닛이 움직이지 않는 행동(재장전·버프·치유)도 탄약·AP·피해량을 바꿔
+        /// 자리의 가치를 바꾸지만, 칸별 시야·엄폐 평가는 그대로 쓸 수 있다.
+        /// </summary>
+        public static void ClearPositionResults()
+        {
+            _pendingRangedSearch = null;
+            FindRangedCache.Clear();
+            FindMeleeCache.Clear();
+            FindRetreatCache.Clear();
+        }
+
+        /// <summary>칸별 평가까지 모두 버린다. 턴 시작, 유닛 이동, 적 위치가 바뀔 수 있는 행동 뒤에 호출.</summary>
         public static void ClearEvaluationCache()
         {
+            _pendingRangedSearch = null;
             int beforeSize = _evalCache.Count;
-            if (beforeSize == 0) { _evalCache.Clear(); return; }  // 빈 cache clear 는 로그 skip
+            if (beforeSize + FindRangedCache.Count + FindMeleeCache.Count + FindRetreatCache.Count == 0) return;
             int frame = UnityEngine.Time.frameCount;
             string callers;
             try
@@ -247,13 +258,11 @@ namespace CompanionAI_v3.GameInterface
             Log.Engine.Debug($"[Perf] ClearEvaluationCache: cleared {beforeSize} eval + {FindRangedCache.Count} ranged + {FindMeleeCache.Count} melee + {FindRetreatCache.Count} retreat entries " +
                 $"(rangedH={FindRangedCacheHits} rangedM={FindRangedCacheMisses} meleeH={FindMeleeCacheHits} meleeM={FindMeleeCacheMisses} retreatH={FindRetreatCacheHits} retreatM={FindRetreatCacheMisses}), frame={frame}, callers={callers}");
             _evalCache.Clear();
-            FindRangedCache.Clear();
+            ClearPositionResults();
             FindRangedCacheHits = 0;
             FindRangedCacheMisses = 0;
-            FindMeleeCache.Clear();
             FindMeleeCacheHits = 0;
             FindMeleeCacheMisses = 0;
-            FindRetreatCache.Clear();
             FindRetreatCacheHits = 0;
             FindRetreatCacheMisses = 0;
         }
@@ -469,49 +478,6 @@ namespace CompanionAI_v3.GameInterface
             }
         }
 
-        /// <summary>
-        /// ★ Phase B: 턴 시작 시 무거운 RangedAttackPosition 평가를 미리 (증분) 데우기 위한 EvalState 생성.
-        /// plan 의 FindRangedAttackPositionSync 와 동일 인자(reachableTiles/enemies/weaponRange/minSafe)로
-        /// argKey 일치 → plan 이 cache HIT 으로 즉시 진행. 불일치(R&G 등 MP 변동)면 plan 이 동기 계산(무해 폴백).
-        /// aiCells 빌드는 FindRangedAttackPositionSync(30-99)와 동일 로직 — 변경 시 양쪽 동기화 필요.
-        /// </summary>
-        public static EvalState BeginPrecompute(BaseUnitEntity unit, CompanionAI_v3.Analysis.Situation situation)
-        {
-            if (unit == null || situation == null || situation.Enemies == null || situation.Enemies.Count == 0)
-                return null;
-
-            // 무기 로테이션 시 plan(TacticalOptionEvaluator:360-379)이 weaponRange 를 조정 → argKey 불일치 위험.
-            // precompute 스킵 → 동기 계산 폴백(무해). 비-로테이션 유닛(대부분)만 precompute.
-            if (situation.WeaponRotationAvailable && situation.HasWeaponSwitchBonus && !situation.HasAttackedThisTurn)
-                return null;
-
-            // ★ predictedMP/weaponRange 는 plan(TacticalOptionEvaluator:382, 350-353)과 동일해야 argKey(_evalCache) 일치.
-            float predictedMP = situation.MPBuffExpectedRecovery > 0 ? situation.MPBuffExpectedRecovery : 0f;
-            var tiles = predictedMP > 0
-                ? FindAllReachableTilesWithThreatsSync(unit, predictedMP)
-                : FindAllReachableTilesWithThreatsSync(unit);
-            if (tiles == null || tiles.Count == 0) return null;
-
-            bool avoidHazardZones = !CombatAPI.IsUnitInHazardZone(unit);
-            var aiCells = new Dictionary<GraphNode, WarhammerPathAiCell>();
-            foreach (var kvp in tiles)
-            {
-                var aiCell = kvp.Value;
-                var node = aiCell.Node as CustomGridNodeBase;
-                if (node == null || !aiCell.IsCanStand) continue;
-                if (!BattlefieldGrid.Instance.ValidateNode(unit, node)) continue;
-                if (avoidHazardZones && CombatAPI.IsPositionInHazardZone(node.Vector3Position, unit)) continue;
-                aiCells[kvp.Key] = aiCell;
-            }
-            if (aiCells.Count == 0) return null;
-
-            float weaponRange = situation.BlendedAttackRange > 0
-                ? situation.BlendedAttackRange
-                : situation.WeaponRange.EffectiveRange;
-            if (weaponRange <= 0f) weaponRange = Settings.SC.FallbackWeaponRange;
-            return BeginEvaluateAllPositions(unit, aiCells, situation.Enemies, MovementGoal.RangedAttackPosition, weaponRange, situation.MinSafeDistance);
-        }
-
         public static List<PositionScore> EvaluateAllPositions(
             BaseUnitEntity unit,
             Dictionary<GraphNode, WarhammerPathAiCell> reachableTiles,
@@ -560,7 +526,8 @@ namespace CompanionAI_v3.GameInterface
             float fireEfficiencySum = 0f;
             float nearestEnemyDist = float.MaxValue;
             bool hasAnyLos = false;
-            int hittableFromLos = 0;  // ★ v3.8.78: LOS 기반 hittable count (CountHittable 중복 제거)
+            int hittableFromLos = 0;  // 내가 볼 수 있는 적 수
+            int exposedToCount = 0;   // 나를 볼 수 있는 적 수
             int validEnemyCount = 0;  // ★ v3.9.26: 유효 적 수 (dead/null 제외)
 
             foreach (var enemy in enemies)
@@ -579,18 +546,23 @@ namespace CompanionAI_v3.GameInterface
                 try
                 {
                     long losStart = Stopwatch.GetTimestamp();
-                    var los = LosCalculations.GetWarhammerLos(enemyNode, enemy.SizeRect, node, unit.SizeRect);
+                    // 엄폐는 총알이 도착하는 칸을 기준으로 정해지므로 내가 받는 엄폐와 적이 받는 엄폐가 서로 다르다.
+                    LosCalculations.CoverType myCover =
+                        LosCalculations.GetWarhammerLos(enemyNode, enemy.SizeRect, node, unit.SizeRect);
+                    var shootingNode = LosCalculations.GetBestShootingNode(node, unit.SizeRect, enemyNode, enemy.SizeRect);
+                    LosCalculations.CoverType coverType =
+                        LosCalculations.GetWarhammerLos(shootingNode, unit.SizeRect, enemyNode, enemy.SizeRect);
                     _perfLosTicks += Stopwatch.GetTimestamp() - losStart;
-                    _perfLosCount++;
-                    var coverType = los.CoverType;
+                    _perfLosCount += 2;
 
+                    if (myCover != LosCalculations.CoverType.Invisible) exposedToCount++;
                     if (coverType != LosCalculations.CoverType.Invisible)
                     {
                         hasAnyLos = true;
-                        hittableFromLos++;  // ★ v3.8.78: LOS 있으면 hittable 카운트
+                        hittableFromLos++;
                     }
 
-                    // coverType 기반 fire efficiency 누적 (LOS 대칭 가정 — 벽 기반 cover는 양방향 동일)
+                    // 적이 받는 엄폐로 공격 효율을 누적한다 (게임 AI 의 fireCoverValues 와 같은 값)
                     float fireEff = 0f;
                     switch (coverType)
                     {
@@ -601,10 +573,13 @@ namespace CompanionAI_v3.GameInterface
                     }
                     fireEfficiencySum += fireEff;
 
-                    if (coverType > score.BestCover)
-                        score.BestCover = coverType;
+                    if (myCover > score.BestCover)
+                        score.BestCover = myCover;
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    Log.Engine.Error(ex, $"[MovementAPI] EvaluatePosition: cover check failed for {enemy.CharacterName}");
+                }
             }
 
             // ★ v3.111.1 Phase 6: 공격자 관점 fire efficiency 평균 × 30.
@@ -635,7 +610,6 @@ namespace CompanionAI_v3.GameInterface
             score.EnemyTurnThreatSum = turnThreatSum;
 
             // ★ v3.110.15: ExposureScore — "이 위치를 공격 가능한 적 수"를 페널티화.
-            // hittableFromLos는 대칭 LOS(enemyNode → node) 계산이라 "적→자신 LOS 수"와 동일.
             //
             // 공식: sqrt(exposed) × 10
             //   1명: 10, 3명: 17, 5명: 22, 8명: 28, 10명: 32, 15명: 39, 20명: 45
@@ -645,8 +619,8 @@ namespace CompanionAI_v3.GameInterface
             // sqrt 감쇠로 cap 제거. 많은 적에 노출될수록 더 큰 페널티지만 증가율 감소.
             // Attack score(53 평균, 83 최대)와 균형 — 충분히 유의미하되 공격 기회를 완전히 포기시키진 않음.
             // InfluenceMap threat축의 원래 의도를 게임 API로 정확히 구현 (벽/고저차/엄폐 자동 반영).
-            score.ExposureScore = hittableFromLos > 0
-                ? Mathf.Sqrt(hittableFromLos) * 10f
+            score.ExposureScore = exposedToCount > 0
+                ? Mathf.Sqrt(exposedToCount) * 10f
                 : 0f;
 
             // ★ v3.110.22 Phase 4: StayingAwayScore — 적 이동능력 반영 안전거리.
@@ -733,16 +707,15 @@ namespace CompanionAI_v3.GameInterface
             //   1명→10, 3명→30, 6명→44, 16명→59.
             //   16명 대 1명 비중 128:8 = 16배 → 60:10 = 6배로 축소.
             //   AoE multi-hit 기회는 여전히 선호하되 과도한 독주는 완화.
-            if (hittableFromLos > 0)
-            {
-                int hc = hittableFromLos;
-                float baseBonus = Math.Min(hc, 3) * 10f;
-                float extraBonus = hc > 3 ? (float)Math.Sqrt(hc - 3) * 8f : 0f;
-                score.AttackScore += baseBonus + extraBonus;
-            }
+            score.AttackScore += GetHittableBonus(hittableFromLos);
 
             return score;
         }
+
+        /// <summary>공격 가능한 적 수 보너스. 세 명까지는 고르게, 그 뒤로는 완만하게 늘어난다.</summary>
+        private static float GetHittableBonus(int hittableCount) =>
+            Math.Min(hittableCount, 3) * 10f
+            + (hittableCount > 3 ? (float)Math.Sqrt(hittableCount - 3) * 8f : 0f);
 
         #endregion
     }

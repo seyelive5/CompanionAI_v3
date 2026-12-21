@@ -80,9 +80,9 @@ namespace CompanionAI_v3.Planning.Plans
             // Case 1: 현재 근접 전용 + 적이 먼 거리 + 대체에 원거리 무기
             if (currentSet.HasMeleeWeapon && !currentSet.HasRangedWeapon
                 && altSet.HasRangedWeapon
-                && situation.NearestEnemyDistance > 3f)
+                && situation.NearestEnemyDistanceTiles > 3f)
             {
-                if (Main.IsDebugEnabled) Log.Planning.Debug($"[{RoleName}] ShouldSwitchFirst: melee only, enemy at {situation.NearestEnemyDistance:F1} tiles, alt has ranged");
+                if (Main.IsDebugEnabled) Log.Planning.Debug($"[{RoleName}] ShouldSwitchFirst: melee only, enemy at {situation.NearestEnemyDistanceTiles:F1} tiles, alt has ranged");
                 return true;
             }
 
@@ -105,16 +105,16 @@ namespace CompanionAI_v3.Planning.Plans
                 {
                     float meleeReach = altSet.PrimaryWeaponRange > 0 ? altSet.PrimaryWeaponRange : 2f;
                     float mp = CombatAPI.GetCurrentMP(situation.Unit);
-                    if (situation.NearestEnemyDistance > meleeReach + mp)
+                    if (situation.NearestEnemyDistanceTiles > meleeReach + mp)
                     {
                         if (Main.IsDebugEnabled) Log.Planning.Debug($"[{RoleName}] ShouldSwitchFirst: Case 3 ranged→melee skip — " +
-                            $"enemy at {situation.NearestEnemyDistance:F1} > melee reach {meleeReach:F0} + MP {mp:F1}");
+                            $"enemy at {situation.NearestEnemyDistanceTiles:F1} > melee reach {meleeReach:F0} + MP {mp:F1}");
                         // Case 4로 fall through — altRange 체크에서 재판단
                     }
                     else
                     {
                         if (Main.IsDebugEnabled) Log.Planning.Debug($"[{RoleName}] ShouldSwitchFirst: ranged→melee, enemy reachable " +
-                            $"(dist={situation.NearestEnemyDistance:F1} <= reach {meleeReach:F0} + MP {mp:F1})");
+                            $"(dist={situation.NearestEnemyDistanceTiles:F1} <= reach {meleeReach:F0} + MP {mp:F1})");
                         return true;
                     }
                 }
@@ -130,9 +130,9 @@ namespace CompanionAI_v3.Planning.Plans
             // 대체 무기 사거리가 최근접 적에 도달 가능하면 전환 시도
             // 예: 현재 AoE 화염방사기(아군 안전 차단) → 대체 단일타겟 볼터
             float altRange = altSet.PrimaryWeaponRange;
-            if (altRange > 0 && situation.NearestEnemyDistance <= altRange)
+            if (altRange > 0 && situation.NearestEnemyDistanceTiles <= altRange)
             {
-                if (Main.IsDebugEnabled) Log.Planning.Debug($"[{RoleName}] ShouldSwitchFirst: same type but current unhittable, alt range {altRange:F0} >= enemy dist {situation.NearestEnemyDistance:F1}");
+                if (Main.IsDebugEnabled) Log.Planning.Debug($"[{RoleName}] ShouldSwitchFirst: same type but current unhittable, alt range {altRange:F0} >= enemy dist {situation.NearestEnemyDistanceTiles:F1}");
                 return true;
             }
 
@@ -238,7 +238,7 @@ namespace CompanionAI_v3.Planning.Plans
             var altSet = situation.WeaponSetData[altIdx];
             if (!altSet.HasWeapons) return false;
 
-            float enemyDist = situation.NearestEnemyDistance;
+            float enemyDist = situation.NearestEnemyDistanceTiles;
 
             // 원거리 대체 무기: 사거리 내 확인
             if (altSet.HasRangedWeapon && altSet.PrimaryWeaponRange > 0)

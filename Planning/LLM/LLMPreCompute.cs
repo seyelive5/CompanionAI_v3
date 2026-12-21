@@ -76,9 +76,7 @@ namespace CompanionAI_v3.Planning.LLM
                 _isPreComputing = true;
 
                 // 역할 결정
-                var configuredRole = charSettings.Role;
-                if (configuredRole == AIRole.Auto)
-                    configuredRole = Analysis.RoleDetector.DetectOptimalRole(unit);
+                var configuredRole = Analysis.RoleDetector.GetEffectiveRole(unit);
 
                 // 간이 Situation 생성을 위한 SituationAnalyzer 사용
                 Situation situation = null;

@@ -995,7 +995,7 @@ namespace CompanionAI_v3.Core
 
                 // 스코어링: DPS 역할 + HP 충분
                 float score = 0f;
-                var role = RoleDetector.DetectOptimalRole(sit.Unit);
+                var role = RoleDetector.GetEffectiveRole(sit.Unit);
                 if (role == AIRole.DPS) score += 30f;
                 else if (role == AIRole.Overseer) score += 20f;
                 else if (role == AIRole.Tank) score += 5f;

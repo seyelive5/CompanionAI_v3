@@ -460,9 +460,7 @@ namespace CompanionAI_v3.Planning.Plans
                             actions.Add(gcAction);
                             didPlanAttack = true;  // ★ v3.18.16: Phase 4.9 갭클로저 추적
                             Log.Planning.Info($"[Tank] Phase 4.9: GapCloser replaces MoveToAttack{(gcPreMove != null ? " (walk+jump)" : "")}");
-                            var landingPos = gcAction.MoveDestination ?? gcAction.Target?.Point;
-                            if (landingPos.HasValue)
-                                RecalculateHittableFromDestination(situation, landingPos.Value);
+                            RecalculateHittableAfterPlannedMove(actions, situation);
                         }
                         else
                         {
@@ -489,9 +487,7 @@ namespace CompanionAI_v3.Planning.Plans
                         actions.Add(gcAction);
                         didPlanAttack = true;  // ★ v3.18.16: Phase 4.9 갭클로저 추적
                         Log.Planning.Info($"[Tank] Phase 4.9: GapCloser as last resort{(gcPreMove != null ? " (walk+jump)" : "")}");
-                        var landingPos = gcAction.MoveDestination ?? gcAction.Target?.Point;
-                        if (landingPos.HasValue)
-                            RecalculateHittableFromDestination(situation, landingPos.Value);
+                        RecalculateHittableAfterPlannedMove(actions, situation);
                     }
                 }
             }

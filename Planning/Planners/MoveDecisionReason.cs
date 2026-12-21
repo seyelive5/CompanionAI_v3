@@ -29,7 +29,7 @@ namespace CompanionAI_v3.Planning.Planners
         /// <summary>적이 사거리 내 + 현재 위치에서 실제 공격 가능 → staying put 정당</summary>
         StayingPut_Hittable,
 
-        /// <summary>안전한 공격 위치 탐색 실패 (FindRangedAttackPositionSync returns null)
+        /// <summary>안전한 공격 위치 탐색 실패 (BeginRangedSearch returns null)
         /// AND 사거리 밖 → 접근 시도도 실패 (FindBestApproachPosition도 null)</summary>
         NoSafePositionFound,
 

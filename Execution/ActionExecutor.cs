@@ -351,13 +351,15 @@ namespace CompanionAI_v3.Execution
             // Attack, Debuff 등 적에게 사용하는 능력은 밀치기/이동 효과가 있을 수 있음
             if (action.Type == ActionType.Attack || action.Type == ActionType.Debuff)
             {
+                // 지점을 겨냥한 광역기는 누가 밀려날지 알 수 없으므로 모두 비운다.
                 var cacheTarget = target.Entity as BaseUnitEntity;
-                if (cacheTarget != null)
-                {
-                    CombatCache.InvalidateTarget(cacheTarget);
-                    // target push 가능성 → dedup cache 의 enemies 위치 stale 우려. 안전하게 비움.
-                    MovementAPI.ClearEvaluationCache();
-                }
+                if (cacheTarget != null) CombatCache.InvalidateTarget(cacheTarget);
+                else CombatCache.ClearAll();
+                MovementAPI.ClearEvaluationCache();
+            }
+            else
+            {
+                MovementAPI.ClearPositionResults();
             }
 
             // ★ v3.8.98: GapCloser 캐시 무효화 - 시전자가 이동하므로

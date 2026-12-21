@@ -198,11 +198,7 @@ namespace CompanionAI_v3.Planning.Planners
                 score += hpPercent;
 
                 // DPS 역할 우선 (추가 턴의 가치 극대화)
-                var settings = ModSettings.Instance?.GetOrCreateSettings(ally.UniqueId, ally.CharacterName);
-                var role = settings?.Role ?? AIRole.Auto;
-                if (role == AIRole.Auto)
-                    role = RoleDetector.DetectOptimalRole(ally);
-
+                var role = RoleDetector.GetEffectiveRole(ally);
                 if (role == AIRole.DPS) score += 50f;
                 else if (role == AIRole.Tank) score += 20f;
                 else if (role == AIRole.Support) score += 10f;
@@ -905,7 +901,7 @@ namespace CompanionAI_v3.Planning.Planners
                 float distToTarget = CombatCache.GetDistanceInTiles(situation.Unit, target);
                 float weaponRange = situation.PrimaryAttack != null
                     ? CombatAPI.GetAbilityRangeInTiles(situation.PrimaryAttack) : 1f;
-                float moveRange = CombatAPI.GetCurrentMP(situation.Unit) / CombatAPI.GridCellSize;
+                float moveRange = CombatAPI.GetCurrentMP(situation.Unit);
                 float reachRange = weaponRange + moveRange;
 
                 if (distToTarget > reachRange)
@@ -1113,12 +1109,8 @@ namespace CompanionAI_v3.Planning.Planners
 
             foreach (var ally in allies)
             {
-                var settings = ModSettings.Instance?.GetOrCreateSettings(ally.UniqueId, ally.CharacterName);
-                var role = settings?.Role ?? AIRole.Auto;
-                var rangePreference = settings?.RangePreference ?? RangePreference.Adaptive;
-
-                if (role == AIRole.Auto)
-                    role = RoleDetector.DetectOptimalRole(ally);
+                var role = RoleDetector.GetEffectiveRole(ally);
+                var rangePreference = ModSettings.Instance?.PeekSettings(ally.UniqueId)?.RangePreference ?? RangePreference.Adaptive;
 
                 if (role == AIRole.Tank || (role == AIRole.DPS && rangePreference == RangePreference.PreferMelee))
                     tankOrMelee.Add(ally);
@@ -1487,7 +1479,7 @@ namespace CompanionAI_v3.Planning.Planners
                 {
                     score += 20f;
                     // 적이 사거리 밖이면 MP 회복이 더 가치 높음
-                    if (situation.NearestEnemyDistance > situation.CurrentMP + 2f)
+                    if (situation.NearestEnemyDistanceTiles > situation.CurrentMP + 2f)
                         score += 30f;
                 }
 

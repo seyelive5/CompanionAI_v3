@@ -42,13 +42,6 @@ namespace CompanionAI_v3.Settings
                 { Language.Japanese, "デバッグログを有効化" },
                 { Language.Chinese, "启用调试日志" }
             },
-            ["ShowAIDecisionLog"] = new() {
-                { Language.English, "Show AI Decision Log" },
-                { Language.Korean, "AI 결정 로그 표시" },
-                { Language.Russian, "Показать журнал решений ИИ" },
-                { Language.Japanese, "AI判断ログを表示" },
-                { Language.Chinese, "显示AI决策日志" }
-            },
             ["EnableAISpeech"] = new() {
                 { Language.English, "Enable AI Speech Bubbles" },
                 { Language.Korean, "AI 대사 말풍선 활성화" },
@@ -543,20 +536,6 @@ namespace CompanionAI_v3.Settings
                 { Language.Japanese, "⚠️ 低い値 = 速いが不正確なAI。高い値 = 賢いが遅い。" },
                 { Language.Chinese, "⚠️ 较低的值 = 更快但AI不太精确。较高的值 = 更智能但更慢。" }
             },
-            ["MaxEnemiesToAnalyze"] = new() {
-                { Language.English, "Max Enemies to Analyze" },
-                { Language.Korean, "최대 분석 적 수" },
-                { Language.Russian, "Макс. анализируемых врагов" },
-                { Language.Japanese, "最大分析敵数" },
-                { Language.Chinese, "最大分析敌人数" }
-            },
-            ["MaxEnemiesToAnalyzeDesc"] = new() {
-                { Language.English, "How many enemies to evaluate when predicting threats.\nMore = accurate threat prediction, but slower.\n(Affects: Movement safety, retreat decisions)" },
-                { Language.Korean, "위협 예측 시 분석할 최대 적 수.\n많을수록 위협 예측이 정확하지만 느려집니다.\n(영향: 이동 안전성, 후퇴 결정)" },
-                { Language.Russian, "Сколько врагов анализировать при прогнозе угроз.\nБольше = точнее прогноз, но медленнее.\n(Влияет: безопасность движения, решения об отступлении)" },
-                { Language.Japanese, "脅威予測時に分析する最大敵数。\n多いほど脅威予測が正確ですが遅くなります。\n（影響: 移動安全性、撤退判断）" },
-                { Language.Chinese, "预测威胁时分析的最大敌人数。\n越多=威胁预测越准确，但更慢。\n（影响：移动安全性、撤退决策）" }
-            },
             ["MaxPositionsToEvaluate"] = new() {
                 { Language.English, "Max Positions to Evaluate" },
                 { Language.Korean, "최대 평가 위치 수" },
@@ -584,20 +563,6 @@ namespace CompanionAI_v3.Settings
                 { Language.Russian, "Сколько групп врагов отслеживать для AOE возможностей.\nБольше = находит больше шансов для AOE, но медленнее.\n(Влияет: решения по AOE способностям)" },
                 { Language.Japanese, "AOE機会のために追跡する敵グループ数。\n多いほどAOE機会を多く発見しますが遅くなります。\n（影響: AOE能力の判断）" },
                 { Language.Chinese, "追踪AOE机会的最大敌方群组数。\n越多=发现更多AOE机会，但更慢。\n（影响：AOE技能决策）" }
-            },
-            ["MaxTilesPerEnemy"] = new() {
-                { Language.English, "Max Tiles per Enemy" },
-                { Language.Korean, "적당 최대 타일 수" },
-                { Language.Russian, "Макс. тайлов на врага" },
-                { Language.Japanese, "敵あたり最大タイル数" },
-                { Language.Chinese, "每个敌人最大格数" }
-            },
-            ["MaxTilesPerEnemyDesc"] = new() {
-                { Language.English, "Movement tiles to analyze per enemy for threat prediction.\nMore = precise threat zones, but slower.\n(Affects: Predictive movement, safe positioning)" },
-                { Language.Korean, "적 위협 예측을 위해 분석할 이동 타일 수.\n많을수록 위협 구역 예측이 정밀하지만 느려집니다.\n(영향: 예측적 이동, 안전 위치 선정)" },
-                { Language.Russian, "Тайлы движения для анализа на врага при прогнозе угроз.\nБольше = точнее зоны угроз, но медленнее.\n(Влияет: предиктивное движение, безопасное позиционирование)" },
-                { Language.Japanese, "脅威予測のために敵ごとに分析する移動タイル数。\n多いほど脅威ゾーンが精密ですが遅くなります。\n（影響: 予測移動、安全な位置取り）" },
-                { Language.Chinese, "每个敌人用于威胁预测的移动格数。\n越多=威胁区域越精确，但更慢。\n（影响：预测移动、安全定位）" }
             },
             ["ResetPerformanceToDefault"] = new() {
                 { Language.English, "Reset Performance to Default" },

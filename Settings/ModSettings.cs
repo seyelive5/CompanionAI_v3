@@ -54,7 +54,6 @@ namespace CompanionAI_v3.Settings
         public RangePreference RangePreference { get; set; } = RangePreference.Adaptive;
 
         // Combat behavior
-        public bool UseBuffsBeforeAttack { get; set; } = true;
         public bool FinishLowHPEnemies { get; set; } = true;
         public bool AvoidFriendlyFire { get; set; } = true;
 
@@ -62,16 +61,10 @@ namespace CompanionAI_v3.Settings
         //   이전: per-character 설정 (기본 2). ClusterDetector의 전역 설정과 중복/충돌.
         //   현재: AIConfig.AoEConfig.MinClusterSize 단일 소스.
 
-        // Movement behavior
-        public bool AllowRetreat { get; set; } = true;
-        public bool SeekCover { get; set; } = true;
-
         // ★ v3.110.11: MinSafeDistance 삭제 — WeaponRangeProfile에서 무기 특성 기반 자동 계산.
         //   이전: 기본값 7m가 Cone 무기 봉쇄, 단발 저격기엔 과도. 사용자 튜닝 불가능한 값.
         //   현재: EffectiveRange × 0.3 자동 계산 (근접 0, Cone r=7→2.1, 볼터 15→4.5).
 
-        // Resource management
-        public bool ConserveAmmo { get; set; } = false;
         public int HealAtHPPercent { get; set; } = 50;
 
         // ★ v3.2.30: 킬 시뮬레이터 토글 (다중 능력 조합으로 확정 킬 탐색)
@@ -356,7 +349,6 @@ namespace CompanionAI_v3.Settings
         private static bool _loadFailed = false;
 
         public bool EnableDebugLogging { get; set; } = false;
-        public bool ShowAIThoughts { get; set; } = false;
 
         /// <summary>★ v3.9.32: AI 대사 (BarkPlayer 말풍선) 표시 여부</summary>
         public bool EnableAISpeech { get; set; } = true;
@@ -428,11 +420,6 @@ namespace CompanionAI_v3.Settings
 
         #region ★ v3.5.20: Performance Settings (Global)
 
-        /// <summary>
-        /// 위협 예측 시 분석할 최대 적 수
-        /// 높을수록 정확하지만 느림
-        /// </summary>
-        public int MaxEnemiesToAnalyze { get; set; } = 8;
 
         /// <summary>
         /// AOE 최적 위치 탐색 시 체크할 최대 위치 수
@@ -446,18 +433,23 @@ namespace CompanionAI_v3.Settings
         /// </summary>
         public int MaxClusters { get; set; } = 5;
 
-        /// <summary>
-        /// 적 위협 예측을 위해 분석할 이동 타일 수
-        /// 높을수록 위협 구역 정밀, 느림
-        /// </summary>
-        public int MaxTilesPerEnemy { get; set; } = 100;
-
         #endregion
 
         public CharacterSettings DefaultSettings { get; set; } = new CharacterSettings();
 
         /// <summary>
-        /// ★ v3.5.89: 캐릭터 설정 가져오기 (PerSaveSettings 사용 - 세이브별 저장)
+        /// 캐릭터 설정을 읽기만 한다. 저장된 항목이 없으면 새로 만들지 않고 기본 설정을 돌려준다 (적·NPC 항목 누적 방지).
+        /// </summary>
+        public CharacterSettings PeekSettings(string characterId)
+        {
+            return !string.IsNullOrEmpty(characterId)
+                && PerSaveSettings.Instance.CharacterSettings.TryGetValue(characterId, out var settings)
+                ? settings
+                : DefaultSettings;
+        }
+
+        /// <summary>
+        /// 캐릭터 설정 가져오기 (PerSaveSettings 사용 - 세이브별 저장)
         /// </summary>
         public CharacterSettings GetOrCreateSettings(string characterId, string characterName = null)
         {
@@ -475,12 +467,8 @@ namespace CompanionAI_v3.Settings
                     EnableCustomAI = DefaultSettings.EnableCustomAI,
                     Role = DefaultSettings.Role,
                     RangePreference = DefaultSettings.RangePreference,
-                    UseBuffsBeforeAttack = DefaultSettings.UseBuffsBeforeAttack,
                     FinishLowHPEnemies = DefaultSettings.FinishLowHPEnemies,
                     AvoidFriendlyFire = DefaultSettings.AvoidFriendlyFire,
-                    AllowRetreat = DefaultSettings.AllowRetreat,
-                    SeekCover = DefaultSettings.SeekCover,
-                    ConserveAmmo = DefaultSettings.ConserveAmmo,
                     HealAtHPPercent = DefaultSettings.HealAtHPPercent,
                     UseKillSimulator = DefaultSettings.UseKillSimulator,
                     UseAoEOptimization = DefaultSettings.UseAoEOptimization,

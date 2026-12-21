@@ -41,6 +41,13 @@ namespace CompanionAI_v3.Analysis
                 => $"Tank={Tank}, DPS={DPS}, Support={Support}, Overseer={Overseer}";
         }
 
+        /// <summary>사용자가 정한 역할. Auto 면 능력을 보고 감지한다.</summary>
+        public static AIRole GetEffectiveRole(BaseUnitEntity unit)
+        {
+            var configured = unit == null ? AIRole.Auto : ModSettings.Instance?.PeekSettings(unit.UniqueId)?.Role ?? AIRole.Auto;
+            return configured == AIRole.Auto ? DetectOptimalRole(unit) : configured;
+        }
+
         /// <summary>
         /// 캐릭터의 능력을 분석하여 최적 역할 감지
         /// </summary>

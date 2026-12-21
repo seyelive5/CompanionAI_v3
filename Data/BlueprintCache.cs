@@ -2,6 +2,7 @@ using Kingmaker.Blueprints;
 using Kingmaker.UnitLogic.Abilities;
 using Kingmaker.UnitLogic.Abilities.Blueprints;
 using Kingmaker.UnitLogic.Abilities.Components;
+using Kingmaker.UnitLogic.Mechanics.Actions;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -75,6 +76,9 @@ namespace CompanionAI_v3.Data
             // ★ v3.8.88: ControlledScatter — 산탄 레이가 아군을 자동 회피
             public bool ControlledScatter { get; set; }
 
+            /// <summary>게임이 AoETargets(적/아군/모두) 구분을 실제 적중에 적용하는 전달 방식인가.</summary>
+            public bool AppliesAoETargetFilter { get; set; }
+
             // 타겟팅
             public bool CanTargetPoint { get; set; }
             public bool CanTargetSelf { get; set; }
@@ -117,6 +121,25 @@ namespace CompanionAI_v3.Data
         // ========================================
         // 능력 분석 및 캐시
         // ========================================
+
+        /// <summary>
+        /// 무기 공격 패턴은 투사체가 퍼지며 맞히는 방식(AbilityAoEPatternAttack.SpreadWithProjectile)일 때만 대상 구분을
+        /// 무시한다. 바닥에 구역을 남기는 능력은 구역이 누구를 해치는지 여기서 알 수 없으므로 적용되지 않는다고 본다.
+        /// </summary>
+        private static bool AppliesTargetFilter(BlueprintAbility bp)
+        {
+            if (bp.GetComponent<WarhammerAreaEffectSimultaneousWithAttack>() != null) return false;
+            foreach (var element in bp.ElementsArray)
+                if (element is ContextActionSpawnAreaEffect) return false;
+
+            var delivery = bp.GetComponent<WarhammerAbilityAttackDelivery>();
+            if (delivery != null)
+                return delivery.IsPattern
+                    && (bp.IsCustomProjectileDistribution || !delivery.IsRanged || !delivery.PatternSpreadWithProjectile);
+
+            return bp.GetComponent<AbilityTargetsInPattern>() != null
+                || bp.GetComponent<AbilityTargetsInPatternTrail>() != null;
+        }
 
         /// <summary>
         /// AbilityData를 분석하고 캐시에 추가
@@ -184,6 +207,7 @@ namespace CompanionAI_v3.Data
 
                     // ★ v3.8.88: ControlledScatter 캐싱
                     ControlledScatter = bp.GetComponent<WarhammerAbilityAttackDelivery>()?.ControlledScatter ?? false,
+                    AppliesAoETargetFilter = AppliesTargetFilter(bp),
 
                     // 타겟팅
                     CanTargetPoint = bp.CanTargetPoint,

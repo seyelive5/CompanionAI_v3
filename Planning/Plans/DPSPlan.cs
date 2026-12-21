@@ -157,9 +157,7 @@ namespace CompanionAI_v3.Planning.Plans
                             Log.Planning.Info($"[DPS] Phase 1.6: GapCloser replaces MoveToAttack{(gcPreMove != null ? " (walk+jump)" : "")}");
 
                             // 착지점에서 HittableEnemies 재계산
-                            var landingPos = gcAction.MoveDestination ?? gcAction.Target?.Point;
-                            if (landingPos.HasValue)
-                                RecalculateHittableFromDestination(situation, landingPos.Value);
+                            RecalculateHittableAfterPlannedMove(actions, situation);
                         }
                         else
                         {
@@ -184,9 +182,7 @@ namespace CompanionAI_v3.Planning.Plans
                         actions.Add(gcAction);
                         Log.Planning.Info($"[DPS] Phase 1.6: GapCloser as last resort{(gcPreMove != null ? " (walk+jump)" : "")}");
 
-                        var landingPos = gcAction.MoveDestination ?? gcAction.Target?.Point;
-                        if (landingPos.HasValue)
-                            RecalculateHittableFromDestination(situation, landingPos.Value);
+                        RecalculateHittableAfterPlannedMove(actions, situation);
                     }
                 }
 
@@ -739,9 +735,7 @@ namespace CompanionAI_v3.Planning.Plans
                     actions.Add(clearMPRetreat);
                     Log.Planning.Info("[DPS] Phase 4.9: Preemptive retreat before ClearMP ability");
 
-                    var retreatDest = GetPlannedCasterPosition(actions, situation);
-                    if (retreatDest.HasValue)
-                        RecalculateHittableFromDestination(situation, retreatDest.Value);
+                    RecalculateHittableAfterPlannedMove(actions, situation);
                 }
             }
 

@@ -64,7 +64,7 @@ namespace CompanionAI_v3.Analysis
                 float baseVuln = 0.5f + (1f - hpPercent / 100f) * 0.5f;
 
                 // Role + MaxHP 분류 (per-Compute 1회 호출, 캐시 불필요 — 5 ally 만 있음)
-                AIRole role = RoleDetector.DetectOptimalRole(ally);
+                AIRole role = RoleDetector.GetEffectiveRole(ally);
                 int maxHP = CombatAPI.GetActualMaxHP(ally);
 
                 float roleMultiplier = 1.0f;

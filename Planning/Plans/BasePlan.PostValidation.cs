@@ -143,6 +143,14 @@ namespace CompanionAI_v3.Planning.Plans
             return planned;
         }
 
+        /// <summary>지금까지 계획한 이동을 마친 자리에서 공격 가능한 적을 다시 계산한다.</summary>
+        protected void RecalculateHittableAfterPlannedMove(List<PlannedAction> actions, Situation situation)
+        {
+            var destination = GetPlannedCasterPosition(actions, situation);
+            if (destination.HasValue)
+                RecalculateHittableFromDestination(situation, destination.Value);
+        }
+
         /// <summary>
         /// ★ v3.8.68: 공격 전 버프 여부 판별
         /// </summary>

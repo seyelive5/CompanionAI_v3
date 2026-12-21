@@ -521,9 +521,11 @@ namespace CompanionAI_v3.GameInterface
         /// </summary>
         public static bool IsAttackSafeForTargetFromPosition(
             AbilityData ability, Vector3 fromPosition, BaseUnitEntity unit,
-            BaseUnitEntity target, List<BaseUnitEntity> allies)
+            BaseUnitEntity target, List<BaseUnitEntity> allies,
+            Kingmaker.UnitLogic.Abilities.Components.Patterns.OrientedPatternData? knownPattern = null, bool logBlocked = true)
         {
-            return AoESafetyChecker.IsAoESafeForUnitTargetFromPosition(ability, fromPosition, unit, target, allies);
+            return AoESafetyChecker.IsAoESafeForUnitTargetFromPosition(
+                ability, fromPosition, unit, target, allies, knownPattern, logBlocked);
         }
 
         #endregion

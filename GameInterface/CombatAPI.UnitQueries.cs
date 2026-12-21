@@ -692,13 +692,15 @@ namespace CompanionAI_v3.GameInterface
         }
 
         /// <summary>
-        /// 실질 명중률 계산 (BS × (1-Dodge) × (1-Parry))
+        /// 실질 명중률 계산 (BS × (1-Dodge) × (1-Parry) × (1-Cover)).
+        /// 게임은 명중 판정과 별도로 엄폐물이 대신 맞는지를 굴린다 (RulePerformAttackRoll).
         /// </summary>
-        private static int CalculateEffectiveHitChance(int rawHitChance, int dodgeChance, int parryChance)
+        private static int CalculateEffectiveHitChance(int rawHitChance, int dodgeChance, int parryChance, int coverChance)
         {
             float effective = rawHitChance / 100f;
             effective *= (1f - dodgeChance / 100f);
             effective *= (1f - parryChance / 100f);
+            effective *= (1f - coverChance / 100f);
             return Math.Max(1, Math.Min(95, (int)(effective * 100f)));
         }
 

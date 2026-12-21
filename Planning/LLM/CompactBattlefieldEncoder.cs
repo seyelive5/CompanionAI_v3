@@ -143,7 +143,7 @@ namespace CompanionAI_v3.Planning.LLM
                 string aName = ShortenName(ally.CharacterName ?? "Ally");
                 float aHP = CombatAPI.GetHPPercent(ally);
                 float aDist = CombatAPI.GetDistanceInTiles(unit, ally);
-                AIRole aRole = RoleDetector.DetectOptimalRole(ally);
+                AIRole aRole = RoleDetector.GetEffectiveRole(ally);
 
                 _sb.Append(aName)
                    .Append(',').Append(AbbreviateRole(aRole))

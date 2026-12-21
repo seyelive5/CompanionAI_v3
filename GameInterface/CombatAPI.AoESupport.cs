@@ -97,6 +97,20 @@ namespace CompanionAI_v3.GameInterface
         }
 
         /// <summary>
+        /// 패턴 안에 있어도 아군은 맞지 않는 광역기인가. 대상 구분을 알 수 없으면 false (아군도 맞는다고 본다).
+        /// 산탄·연사와 투사체가 퍼지는 패턴은 대상 구분이 적으로 적혀 있어도 게임이 아군까지 맞힌다.
+        /// </summary>
+        public static bool HitsOnlyEnemies(AbilityData ability)
+        {
+            if (ability?.Blueprint == null || IsScatterAttack(ability) || IsBurstAttack(ability)) return false;
+            if (BlueprintCache.GetOrCache(ability)?.AppliesAoETargetFilter != true) return false;
+
+            // 장착한 탄에 따라 패턴이 바뀌는 무기가 있어 블루프린트보다 현재 패턴 설정을 먼저 본다.
+            var targets = ability.GetPatternSettings()?.Targets ?? ability.Blueprint.AoETargets;
+            return targets == Kingmaker.UnitLogic.Abilities.Components.TargetType.Enemy;
+        }
+
+        /// <summary>
         /// ★ v3.5.74: Point 타겟 능력인지 확인 (게임 API 우선)
         /// 게임 네이티브 IsAOE 먼저 체크 + 기존 로직 폴백
         /// </summary>
@@ -573,33 +587,35 @@ namespace CompanionAI_v3.GameInterface
                 if (ability == null || enemies == null || enemies.Count == 0)
                     return 0;
 
-                var pattern = GetAffectedNodes(ability, targetPosition, casterPosition);
-                if (pattern.IsEmpty) return 0;
-
-                // ★ v3.9.10: new HashSet<> 제거 → 정적 풀 재사용
-                _sharedUnitSet.Clear();
-                for (int i = 0; i < enemies.Count; i++)
-                    _sharedUnitSet.Add(enemies[i]);
-
-                // ★ v3.9.22: Remove로 중복 방지 — 대형 유닛(4x4)이 여러 타일 점유 시 1회만 카운트
-                int count = 0;
-                foreach (var node in pattern.Nodes)
-                {
-                    if (node.TryGetUnit(out var unit) &&
-                        unit is BaseUnitEntity baseUnit &&
-                        _sharedUnitSet.Remove(baseUnit))
-                    {
-                        count++;
-                    }
-                }
-
-                return count;
+                return CountEnemiesInPattern(GetAffectedNodes(ability, targetPosition, casterPosition), enemies);
             }
             catch (Exception ex)
             {
                 if (Main.IsDebugEnabled) Log.Engine.Error(ex, $"[CombatAPI] CountEnemiesInPattern error");
                 return 0;
             }
+        }
+
+        /// <summary>이미 구한 패턴 안의 적 수. 여러 칸을 차지하는 유닛도 한 번만 센다.</summary>
+        public static int CountEnemiesInPattern(OrientedPatternData pattern, List<BaseUnitEntity> enemies)
+        {
+            if (pattern.IsEmpty) return 0;
+
+            _sharedUnitSet.Clear();
+            for (int i = 0; i < enemies.Count; i++)
+                _sharedUnitSet.Add(enemies[i]);
+
+            int count = 0;
+            foreach (var node in pattern.Nodes)
+            {
+                if (node.TryGetUnit(out var unit) &&
+                    unit is BaseUnitEntity baseUnit &&
+                    _sharedUnitSet.Remove(baseUnit))
+                {
+                    count++;
+                }
+            }
+            return count;
         }
 
         /// <summary>
@@ -686,6 +702,7 @@ namespace CompanionAI_v3.GameInterface
             try
             {
                 if (ability == null) return false;
+                if (HitsOnlyEnemies(ability)) allies = null;
 
                 var pattern = GetAffectedNodes(ability, targetPosition, casterPosition);
                 if (pattern.IsEmpty) return false;
@@ -863,6 +880,7 @@ namespace CompanionAI_v3.GameInterface
             try
             {
                 if (ability == null) return (0, 0, 0);
+                if (HitsOnlyEnemies(ability)) allies = null;
 
                 var pattern = GetAffectedNodes(ability, targetPosition, casterPosition);
                 if (pattern.IsEmpty) return (0, 0, 0);

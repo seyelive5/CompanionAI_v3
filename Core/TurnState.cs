@@ -189,8 +189,8 @@ namespace CompanionAI_v3.Core
         /// </summary>
         public ComputePhase CurrentComputePhase { get; set; } = ComputePhase.Ready;
 
-        /// <summary>★ Phase B: PrecomputePositions 의 증분 평가 상태 (null=미시작/완료).</summary>
-        public CompanionAI_v3.GameInterface.MovementAPI.EvalState PrecomputeState { get; set; }
+        /// <summary>여러 프레임에 나눠 진행 중인 위치 탐색 (null = 시작 전이거나 끝남).</summary>
+        public CompanionAI_v3.GameInterface.MovementAPI.RangedPositionSearch PrecomputeState { get; set; }
 
         /// <summary>★ Phase B: precompute 경과 프레임 (타임아웃 가드).</summary>
         public int PrecomputeFrames { get; set; }

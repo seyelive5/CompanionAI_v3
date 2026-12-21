@@ -59,7 +59,7 @@ namespace CompanionAI_v3.GameInterface
             {
                 Vector3 casterPos = casterPosition ?? caster.Position;
                 float casterDist = CombatAPI.MetersToTiles(Vector3.Distance(targetPosition, casterPos));
-                if (casterDist <= aoERadius)
+                if (casterDist <= aoERadius && !CombatAPI.HitsOnlyEnemies(ability))
                 {
                     score.IsSafe = false;
                     score.Score = float.MinValue;
@@ -90,9 +90,11 @@ namespace CompanionAI_v3.GameInterface
                 }
             }
 
+            bool hitsOnlyEnemies = caster != null && CombatAPI.HitsOnlyEnemies(ability);
             foreach (var unit in allUnits)
             {
                 if (unit == null || !unit.IsConscious) continue;
+                if (hitsOnlyEnemies && !caster.IsEnemy(unit)) continue;
 
                 bool inRange;
                 if (nativePatternReady)
@@ -354,6 +356,7 @@ namespace CompanionAI_v3.GameInterface
             if (aoERadius <= 0) return true;
 
             if (allies == null) return true;
+            if (CombatAPI.HitsOnlyEnemies(ability)) return true;
 
             // ★ v3.5.76: 설정에서 최대 허용 수 로드
             var aoeConfig = AIConfig.GetAoEConfig();
@@ -438,7 +441,9 @@ namespace CompanionAI_v3.GameInterface
             Vector3 fromPosition,
             BaseUnitEntity casterEntity,
             BaseUnitEntity target,
-            List<BaseUnitEntity> allies)
+            List<BaseUnitEntity> allies,
+            OrientedPatternData? knownPattern = null,  // 호출자가 이미 구한 패턴이 있으면 다시 계산하지 않는다
+            bool logBlocked = true)
         {
             // ★ v3.8.64: AvoidFriendlyFire 설정 반영
             try
@@ -477,6 +482,8 @@ namespace CompanionAI_v3.GameInterface
                 return IsChainAbilitySafeForTarget(ability, target, casterEntity, allies);
             }
 
+            if (CombatAPI.HitsOnlyEnemies(ability)) return true;
+
             // ★ v3.8.65: 게임 검증 — 스캐터 레이 사거리 제한
             int scatterRange = hasScatterDanger ? CombatAPI.GetAbilityRangeInTiles(ability) : 0;
             if (allies == null) return true;
@@ -510,7 +517,7 @@ namespace CompanionAI_v3.GameInterface
                         float perpDist = Vector3.Cross(fireDirNorm, toAlly).magnitude;
                         if (perpDist < halfWidthMeters)
                         {
-                            if (Main.IsDebugEnabled)
+                            if (logBlocked && Main.IsDebugEnabled)
                                 Log.Engine.Debug($"[AoESafety][Scatter] Line-of-fire unsafe: {ability.Name} {casterEntity.CharacterName}→{target.CharacterName}, ally {ally.CharacterName} perpDist={CombatAPI.MetersToTiles(perpDist):F1}t");
                             return false;
                         }
@@ -537,7 +544,7 @@ namespace CompanionAI_v3.GameInterface
             {
                 try
                 {
-                    nativePattern = CombatAPI.GetAffectedNodes(ability, target.Position, fromPosition);
+                    nativePattern = knownPattern ?? CombatAPI.GetAffectedNodes(ability, target.Position, fromPosition);
                     nativePatternReady = !nativePattern.IsEmpty;
                 }
                 catch (Exception ex)
@@ -629,7 +636,7 @@ namespace CompanionAI_v3.GameInterface
                         if (playerPartyAlliesInRange > effectiveMaxAllies)
                         {
                             string checkType = aoERadius > 0 ? $"radius={aoERadius:F1}" : "scatter";
-                            if (Main.IsDebugEnabled) Log.Engine.Debug($"[AOE] Unit-target safety: {ability.Name} -> {target.CharacterName} blocked ({checkType}, allies={playerPartyAlliesInRange} > max={effectiveMaxAllies})");
+                            if (logBlocked && Main.IsDebugEnabled) Log.Engine.Debug($"[AOE] Unit-target safety: {ability.Name} -> {target.CharacterName} blocked ({checkType}, allies={playerPartyAlliesInRange} > max={effectiveMaxAllies})");
                             return false;
                         }
                     }
@@ -639,7 +646,7 @@ namespace CompanionAI_v3.GameInterface
             }
 
             // ★ v3.30.0: AoE 안전 허용 시 진단 로깅 — 아군이 범위 내 있지만 허용된 경우 추적
-            if (Main.IsDebugEnabled && playerPartyAlliesInRange > 0)
+            if (logBlocked && Main.IsDebugEnabled && playerPartyAlliesInRange > 0)
             {
                 int effectiveMaxAllies = (aoERadius <= 0 && hasScatterDanger) ? 0 : aoeConfig.MaxPlayerAlliesHit;
                 Log.Engine.Debug($"[AOE] Safety ALLOWED: {ability.Name} -> {target.CharacterName} " +
@@ -1141,9 +1148,11 @@ namespace CompanionAI_v3.GameInterface
                 }
             }
 
+            bool hitsOnlyEnemies = caster != null && CombatAPI.HitsOnlyEnemies(ability);
             foreach (var unit in allUnits)
             {
                 if (unit == null || !unit.IsConscious) continue;
+                if (hitsOnlyEnemies && !caster.IsEnemy(unit)) continue;
 
                 bool inRange;
                 if (nativePatternReady)
@@ -1288,9 +1297,11 @@ namespace CompanionAI_v3.GameInterface
                 }
             }
 
+            bool hitsOnlyEnemies = caster != null && CombatAPI.HitsOnlyEnemies(ability);
             foreach (var unit in allUnits)
             {
                 if (unit == null || !unit.IsConscious) continue;
+                if (hitsOnlyEnemies && !caster.IsEnemy(unit)) continue;
 
                 bool inRange;
                 if (nativePatternReady)

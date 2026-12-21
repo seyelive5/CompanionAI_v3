@@ -803,7 +803,7 @@ namespace CompanionAI_v3.Planning.Planners
                 // ★ v3.2.00: influenceMap 전달
                 // ★ v3.2.25: role 전달 (Frontline 점수)
                 // ★ v3.4.00: predictiveMap 전달 (적 이동 예측)
-                var bestPosition = MovementAPI.FindRangedAttackPositionSync(
+                var bestPosition = MovementAPI.BeginRangedSearch(
                     unit,
                     situation.Enemies,
                     weaponRange,
@@ -812,7 +812,7 @@ namespace CompanionAI_v3.Planning.Planners
                     role,
                     situation.LastMoveOrigin,  // ★ v3.74.2: 진동 방지
                     situation                  // Phase 4-full: AllyProtectionBonus 계산 위해 전달
-                );
+                ).Complete();
 
                 // ★ v3.8.47: HittableEnemyCount가 0이면 유효한 공격 위치가 아님
                 // 넓은 맵에서 LOS-only 폴백으로 현재 위치 근처가 반환되면
@@ -826,7 +826,7 @@ namespace CompanionAI_v3.Planning.Planners
                 if (bestPosition == null)
                 {
                     // ★ v3.8.45: 원거리 캐릭터 접근 폴백 안전 체크
-                    // FindRangedAttackPositionSync가 null = 안전한 공격 위치 없음
+                    // 원거리 위치 탐색 결과가 null = 안전한 공격 위치 없음
                     // Case 1: 적이 사거리 내 → 안전 위치 없으니 이동하지 않음 (접근은 악화)
                     // Case 2: 적이 사거리 밖 → 접근하되 MinSafeDistance 이내로는 접근 금지
                     if (situation.PrefersRanged)
@@ -1363,7 +1363,7 @@ namespace CompanionAI_v3.Planning.Planners
         /// - PlanPostActionSafeRetreat: "Already safe" 가드 있음 (NearestEnemyDist >= MinSafe면 거부)
         /// - PlanTacticalReposition: "Already safe" 가드 없음 (공격 불가 = 최대한 안전하게)
         ///
-        /// FindRetreatPositionSync 사용 (FindRangedAttackPositionSync 아님!):
+        /// FindRetreatPositionSync 사용 (원거리 공격 위치 탐색이 아님!):
         /// - 적에게서 최대한 멀어지되, 무기 사거리(weaponRange-1) 내 유지
         /// - 후퇴 방향 보너스 + 엄폐 보너스 + 위협 점수
         /// - 적에게 절대 접근하지 않음
@@ -1398,8 +1398,7 @@ namespace CompanionAI_v3.Planning.Planners
             //   이동력이 낮은 유닛은 상한이 자연히 작아져 과도한 후퇴도 함께 막힌다.
             float returnableMP = CombatAPI.GetNextTurnMP(unit);
             if (returnableMP <= 0f) returnableMP = remainingMP;
-            float returnableTiles = returnableMP / CombatAPI.GridCellSize;
-            maxSafeDistance = Math.Max(maxSafeDistance, weaponRange + returnableTiles);
+            maxSafeDistance = Math.Max(maxSafeDistance, weaponRange + returnableMP);
 
             AIRole role = situation.CharacterSettings?.Role ?? AIRole.Auto;
 

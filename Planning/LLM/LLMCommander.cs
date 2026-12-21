@@ -310,9 +310,7 @@ namespace CompanionAI_v3.Planning.LLM
                 if (sit?.Unit == null) continue;
 
                 string name = sit.Unit.CharacterName;
-                var role = sit.CharacterSettings?.Role ?? AIRole.Auto;
-                if (role == AIRole.Auto)
-                    role = (AIRole)Analysis.RoleDetector.DetectOptimalRole(sit.Unit);
+                var role = Analysis.RoleDetector.GetEffectiveRole(sit.Unit);
 
                 string roleAbbr;
                 switch (role)

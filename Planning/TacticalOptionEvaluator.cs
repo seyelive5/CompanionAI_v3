@@ -272,7 +272,68 @@ namespace CompanionAI_v3.Planning
         #region Option B: MoveToAttack
 
         /// <summary>
-        /// 이동 후 공격 - FindRangedAttackPositionSync / FindMeleeAttackPositionSync 사용
+        /// 전략 평가에 필요한 원거리 위치 탐색을 미리 시작한다 (여러 프레임에 나눠 계산하기 위함).
+        /// 이동 후 공격을 평가하지 않거나 근접 위치를 찾는 상황이면 null.
+        /// </summary>
+        public static MovementAPI.RangedPositionSearch BeginPrecompute(Situation situation)
+        {
+            if (situation?.Unit == null || !ShouldEvaluate(situation)) return null;
+            if (!CanMoveThisTurn(situation) || UsesMeleePositioning(situation)) return null;
+            return BeginRangedSearch(situation);
+        }
+
+        private static bool CanMoveThisTurn(Situation situation) => situation.CanMove && situation.CurrentMP > 0;
+
+        private static bool UsesMeleePositioning(Situation situation) =>
+            !situation.PrefersRanged && situation.NearestEnemy != null
+            && !CombatAPI.IsTargetImmuneToDamage(situation.NearestEnemy, situation.Unit);
+
+        /// <summary>
+        /// 여기서 고른 이동은 계획의 앞쪽에서 바로 실행된다. MP 회복 능력을 쓰고 움직이는 계획은 이동 단계(Phase 8)가
+        /// 따로 세우므로 지금 가진 MP 로 갈 수 있는 곳만 찾는다.
+        /// </summary>
+        private static MovementAPI.RangedPositionSearch BeginRangedSearch(Situation situation)
+        {
+            return MovementAPI.BeginRangedSearch(
+                situation.Unit,
+                situation.Enemies,
+                GetPositioningRange(situation),
+                situation.MinSafeDistance,
+                0f,
+                situation.CharacterSettings?.Role ?? AIRole.Auto,
+                situation.LastMoveOrigin,
+                situation);
+        }
+
+        /// <summary>
+        /// 자리를 고를 때 기준이 되는 사거리. 무제한 사거리 능력은 BlendedAttackRange 에서 빠져 있다.
+        /// 공격 전에 같은 종류의 짧은 무기로 바꿔 추가 공격을 할 수 있으면 짧은 쪽에 맞춘다.
+        /// </summary>
+        private static float GetPositioningRange(Situation situation)
+        {
+            float range = situation.BlendedAttackRange > 0
+                ? situation.BlendedAttackRange
+                : situation.WeaponRange.EffectiveRange;
+            if (range <= 0f) range = SC.FallbackWeaponRange;
+
+            if (!situation.WeaponRotationAvailable || !situation.HasWeaponSwitchBonus
+                || situation.WeaponSetData == null || situation.HasAttackedThisTurn) return range;
+
+            int current = situation.CurrentWeaponSetIndex;
+            int alternate = current == 0 ? 1 : 0;
+            if (current >= situation.WeaponSetData.Length || alternate >= situation.WeaponSetData.Length) return range;
+
+            var currentSet = situation.WeaponSetData[current];
+            var alternateSet = situation.WeaponSetData[alternate];
+            bool sameType = (currentSet.HasRangedWeapon && alternateSet.HasRangedWeapon)
+                || (currentSet.HasMeleeWeapon && alternateSet.HasMeleeWeapon);
+            return sameType && alternateSet.PrimaryWeaponRange > 0
+                ? Math.Min(range, alternateSet.PrimaryWeaponRange)
+                : range;
+        }
+
+        /// <summary>
+        /// 이동 후 공격 - BeginRangedSearch / FindMeleeAttackPositionSync 사용
         /// ★ v3.8.98: 근접 유닛은 FindMeleeAttackPositionSync로 적 인접 위치 탐색
         /// Viable: 이동 가능 + 목적지에서 공격 가능한 적 > 0
         /// </summary>
@@ -287,9 +348,7 @@ namespace CompanionAI_v3.Planning
             // 이동 불가 → non-viable
             // ★ v3.20.1: && → || 수정 — CanMove=false (구속) OR MP=0 중 하나라도 충족 시 비활성
             // 기존 &&: 둘 다 true여야 비활성 → CanMove=false+MP=1인 구속 유닛도 MoveToAttack 시도 버그
-            // ★ v3.34.0: MPBuffAbility가 있으면 MP=0이어도 확장 MP로 이동 가능
-            float extendedMP = situation.CurrentMP + situation.MPBuffExpectedRecovery;
-            if (!situation.CanMove || (situation.CurrentMP <= 0 && extendedMP <= 0))
+            if (!CanMoveThisTurn(situation))
             {
                 option.IsViable = false;
                 option.Score = -1000f;
@@ -311,18 +370,15 @@ namespace CompanionAI_v3.Planning
 
             // ★ v3.8.98: 근접 유닛은 FindMeleeAttackPositionSync 사용
             // ★ v3.40.8: 면역 적에게 이동 공격 방지
-            if (!situation.PrefersRanged && situation.NearestEnemy != null
-                && !CombatAPI.IsTargetImmuneToDamage(situation.NearestEnemy, unit))
+            if (UsesMeleePositioning(situation))
             {
                 float meleeRange = GetMeleeRange(unit);
 
-                // ★ v3.34.0: MPBuffAbility가 있으면 확장 MP로 도달 범위 확대
-                float meleeExtraMP = situation.MPBuffExpectedRecovery > 0 ? situation.MPBuffExpectedRecovery : 0f;
                 bestPosition = MovementAPI.FindMeleeAttackPositionSync(
                     unit,
                     situation.NearestEnemy,
                     meleeRange,
-                    meleeExtraMP,  // ★ v3.34.0: MP 버프 예상 회복량 반영
+                    0f,  // 지금 가진 MP
                     role,
                     null,  // meleeAoEAbility
                     situation.Enemies,
@@ -345,53 +401,7 @@ namespace CompanionAI_v3.Planning
             }
             else
             {
-                // ★ v3.9.56: BlendedAttackRange 사용 (모든 유한 사거리 스킬 고려)
-                // 무제한 사거리 스킬은 제외되어 포지셔닝에 영향 안 줌
-                float weaponRange = situation.BlendedAttackRange > 0
-                    ? situation.BlendedAttackRange
-                    : situation.WeaponRange.EffectiveRange;
-                if (weaponRange <= 0f) weaponRange = Settings.SC.FallbackWeaponRange;  // 안전 폴백
-
-                // ★ v3.9.74: 무기 로테이션 시 짧은 사거리 무기 기준 포지셔닝
-                // ★ v3.9.78: 동일 타입(원거리+원거리)에만 적용 — 혼합(원거리+근접) 시 현재 무기 사거리 유지
-                // ★ v3.9.88: HasWeaponSwitchBonus 조건 추가 — 보너스 공격 없으면 양쪽 무기 고려 불필요
-                //   PrimaryHandAbilityGroup 공유 쿨다운 때문에 전환만으로는 추가 공격 불가
-                // ★ v3.9.92: 공격 전에만 사거리 조정 (공격 후엔 전환할 이유 없음)
-                if (situation.WeaponRotationAvailable && situation.HasWeaponSwitchBonus && situation.WeaponSetData != null
-                    && !situation.HasAttackedThisTurn)
-                {
-                    int currentIdx = situation.CurrentWeaponSetIndex;
-                    int altIdx = currentIdx == 0 ? 1 : 0;
-                    if (altIdx < situation.WeaponSetData.Length && currentIdx < situation.WeaponSetData.Length)
-                    {
-                        var currentSet = situation.WeaponSetData[currentIdx];
-                        var altSet = situation.WeaponSetData[altIdx];
-                        float altRange = altSet.PrimaryWeaponRange;
-
-                        bool bothRanged = currentSet.HasRangedWeapon && altSet.HasRangedWeapon;
-                        bool bothMelee = currentSet.HasMeleeWeapon && altSet.HasMeleeWeapon;
-                        if ((bothRanged || bothMelee) && altRange > 0 && altRange < weaponRange)
-                        {
-                            if (Main.IsDebugEnabled) Log.Planning.Debug($"[TacticalEval] MoveToAttack range: {weaponRange:F1} → {altRange:F0} (same-type rotation: shorter weapon)");
-                            weaponRange = altRange;
-                        }
-                    }
-                }
-
-                // ★ v3.34.0: MPBuffAbility가 있으면 확장 MP로 도달 범위 확대
-                float rangedExtraMP = situation.MPBuffExpectedRecovery > 0 ? situation.MPBuffExpectedRecovery : 0f;
-                bestPosition = MovementAPI.FindRangedAttackPositionSync(
-                    unit,
-                    situation.Enemies,
-                    weaponRange,
-                    situation.MinSafeDistance,
-                    rangedExtraMP,  // ★ v3.34.0: MP 버프 예상 회복량 반영
-                    role,
-                    situation.LastMoveOrigin,  // v3.117.57: ApplyTacticalStrategy 가 MoveDestination 을 직접 사용 →
-                                               //   v3.74.2 oscillation guard 가 Phase 5.9 경로에서도 적용되도록 통일.
-                                               //   부수 효과: FindRanged whole-result cache 가 MovementPlanner 와 같은 key 로 hit.
-                    situation  // Phase 4-full: AllyProtectionBonus 계산 위해 전달
-                );
+                bestPosition = BeginRangedSearch(situation).Complete();
             }
 
             if (bestPosition == null || bestPosition.HittableEnemyCount == 0)

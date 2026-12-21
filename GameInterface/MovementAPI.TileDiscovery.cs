@@ -130,55 +130,10 @@ namespace CompanionAI_v3.GameInterface
                 // ★ 게임 AI와 동일: 먼저 위협 데이터 수집
                 var threatsDict = AiBrainHelper.GatherThreatsData(unit);
 
-                // ★ AI용 패스파인딩 호출 (비동기 → 동기 변환)
-                // 참고: 이 호출은 AI 턴 처리 중이므로 블로킹해도 안전
-                var task = TurnBasedPathfindingService.Instance.FindAllReachableTiles_Delayed_Task(
-                    agent,
-                    unit.Position,
-                    (int)ap,
-                    threatsDict
-                );
-
-                // ★ v3.8.80: 타임아웃 100ms로 축소 (기존 200ms)
-                // 대규모 맵에서 AI 패스파인더가 거의 항상 타임아웃 → Player 폴백 사용
-                // 100ms로도 소-중규모 맵 성공 여지 유지, 대규모 맵 100ms 절약
-                if (!task.Wait(100))
-                {
-                    if (Main.IsDebugEnabled) Log.Engine.Debug($"[MovementAPI] {unit.CharacterName}: AI pathfinding timeout, falling back to player version");
-                    // ★ v3.9.42: 폴백 시에도 위협 데이터 보존 (threatsDict 활용)
-                    var fallback = ConvertToAiCells(FindAllReachableTilesSync(unit, maxAP), threatsDict);
-                    CacheAiTiles(unitId, ap, currentTurn, fallback);
-                    return fallback;
-                }
-
-                var tiles = task.Result;
-                if (tiles == null || tiles.Count == 0)
-                {
-                    if (Main.IsDebugEnabled) Log.Engine.Debug($"[MovementAPI] {unit.CharacterName}: AI pathfinding returned null/empty, falling back");
-                    var fallback = ConvertToAiCells(FindAllReachableTilesSync(unit, maxAP), threatsDict);
-                    CacheAiTiles(unitId, ap, currentTurn, fallback);
-                    return fallback;
-                }
-
-                // ★ v3.8.78: 2-슬롯 LRU 캐시 저장
+                // 게임의 AI 경로탐색은 완료를 다음 게임 스텝의 메인 스레드에서 알려 주므로 여기서 기다리면 끝나지 않는다.
+                // 바로 계산되는 플레이어 경로에 칸별 위협 데이터를 입혀 쓴다.
+                var tiles = ConvertToAiCells(FindAllReachableTilesSync(unit, maxAP), threatsDict);
                 CacheAiTiles(unitId, ap, currentTurn, tiles);
-
-                // ★ 디버그: 경로 위협 데이터 샘플 출력 (첫 호출에서만)
-                int threatsFound = 0;
-                foreach (var kvp in tiles)
-                {
-                    var cell = kvp.Value;
-                    if (cell.ProvokedAttacks > 0 || cell.EnteredAoE > 0 || cell.StepsInsideDamagingAoE > 0)
-                    {
-                        threatsFound++;
-                        if (threatsFound <= 3)  // 최대 3개만 로깅
-                        {
-                            if (Main.IsDebugEnabled) Log.Engine.Debug($"[MovementAPI] ThreatData: Node({cell.Position.x:F1},{cell.Position.z:F1}) AoO={cell.ProvokedAttacks}, AoE={cell.EnteredAoE}, DmgAoE={cell.StepsInsideDamagingAoE}");
-                        }
-                    }
-                }
-
-                Log.Engine.Info($"[MovementAPI] {unit.CharacterName}: AI pathfinding found {tiles.Count} tiles, {threatsFound} with threats");
                 return tiles;
             }
             catch (Exception ex)

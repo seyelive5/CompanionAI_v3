@@ -47,7 +47,7 @@ namespace CompanionAI_v3.Planning.LLM
         private static void AppendUnitLine(Situation situation)
         {
             string name = situation.Unit.CharacterName ?? "Unit";
-            AIRole role = RoleDetector.DetectOptimalRole(situation.Unit);
+            AIRole role = RoleDetector.GetEffectiveRole(situation.Unit);
             string roleName = role.ToString();
 
             _sb.Append("**Unit:** ").Append(name)
@@ -110,7 +110,7 @@ namespace CompanionAI_v3.Planning.LLM
                 string aName = ally.CharacterName ?? "Ally";
                 float aHP = CombatAPI.GetHPPercent(ally);
                 float aDist = CombatAPI.GetDistanceInTiles(situation.Unit, ally);
-                AIRole aRole = RoleDetector.DetectOptimalRole(ally);
+                AIRole aRole = RoleDetector.GetEffectiveRole(ally);
 
                 _sb.Append(aName).Append(" (").Append(aRole.ToString())
                    .Append(", HP:").Append(aHP.ToString("F0")).Append('%')

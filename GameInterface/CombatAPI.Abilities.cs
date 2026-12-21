@@ -505,8 +505,6 @@ namespace CompanionAI_v3.GameInterface
                 var enemies = GetEnemies(unit);
                 if (enemies.Count == 0) return false;
 
-                float movableTiles = remainingMP / GridCellSize;  // MP를 타일로 변환
-
                 foreach (var attack in zeroAPAttacks)
                 {
                     int rangeTiles = GetAbilityRangeInTiles(attack);
@@ -516,17 +514,17 @@ namespace CompanionAI_v3.GameInterface
                         float distTiles = GetDistanceInTiles(unit, enemy);
 
                         // 현재 위치에서 사거리 내이거나, 이동하면 도달 가능
-                        if (distTiles <= rangeTiles + movableTiles)
+                        if (distTiles <= rangeTiles + remainingMP)  // MP 1 = 1칸
                         {
                             if (Main.IsDebugEnabled) Log.Engine.Debug(
                                 $"[CombatAPI] 0AP attack {attack.Name} can reach {enemy.CharacterName} " +
-                                $"(dist={distTiles:F1}, range={rangeTiles}, movable={movableTiles:F1})");
+                                $"(dist={distTiles:F1}, range={rangeTiles}, movable={remainingMP:F1})");
                             return true;
                         }
                     }
                 }
 
-                Log.Engine.Info($"[CombatAPI] No 0AP attack can reach any enemy (MP={remainingMP:F1}, movable={movableTiles:F1} tiles)");
+                Log.Engine.Info($"[CombatAPI] No 0AP attack can reach any enemy (MP={remainingMP:F1})");
             }
             catch (Exception ex)
             {

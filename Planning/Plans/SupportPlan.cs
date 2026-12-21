@@ -101,7 +101,7 @@ namespace CompanionAI_v3.Planning.Plans
             }
 
             var woundedAlly = TeamBlackboard.Instance.GetMostWoundedAlly();
-            if (woundedAlly == null || CombatCache.GetHPPercent(woundedAlly) >= 80f)
+            if (woundedAlly == null || CombatCache.GetHPPercent(woundedAlly) >= healThreshold)
             {
                 woundedAlly = FindWoundedAlly(situation, healThreshold);  // Confidence 기반 임계값
             }

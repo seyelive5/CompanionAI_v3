@@ -129,7 +129,7 @@ namespace CompanionAI_v3.Diagnostics
                 // H=전체(DangerousAoE 포함), NH=일반공격 hittable (TacticalEval 기준)
                 // NH=0이면 AttackFromCurrent 비활성 → MoveToAttack이 낮은 점수로 선택되는 이유 설명
                 _currentTurn.Phases.Add(
-                    $"Situation: Nearest={nearest}@{situation.NearestEnemyDistance:F1}t" +
+                    $"Situation: Nearest={nearest}@{situation.NearestEnemyDistanceTiles:F1}t" +
                     $" Best={bestTarget} CanKill={situation.CanKillBestTarget}" +
                     $" H={situation.HittableEnemies?.Count ?? 0} NH={situation.NormalHittableCount}" +
                     $" Tactic={TeamBlackboard.Instance.CurrentTactic}");

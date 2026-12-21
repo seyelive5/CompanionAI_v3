@@ -165,16 +165,21 @@ namespace CompanionAI_v3.GameInterface
             var score = EvaluatePosition(unit, node, stubCell, enemies, MovementGoal.RangedAttackPosition, targetDistance, minSafeDistance);
             if (score == null) return null;
 
-            // 후처리 enrichment — FindRangedAttackPositionSync 의 score loop 와 동일.
+            // 후처리 enrichment — RangedPositionSearch.ApplyAttackScores 의 이동과 무관한 항목과 동일.
             // 경로 관련 (PathRiskScore, OscillationPenalty) 은 이동 없으므로 0 유지.
             score.ThreatScore += CalculateThreatScore(unit, score.Node);
             score.AllyClusterPenalty = CalculateAllyClusterPenalty(score.Position, unit);
-            ApplyBlackboardScores(score, score.Position, role);
 
             // 명중률 보너스 — 같은 함수 사용 (현재 위치에서 적들 향한 hit chance).
             var primaryAttack = CombatAPI.FindAnyAttackAbility(unit, CombatAPI.GetRangePreference(unit));
             if (primaryAttack == null)
                 primaryAttack = CombatAPI.FindAnyAttackAbility(unit, CombatAPI.GetRangePreference(unit), includeDangerousAoE: true);
+
+            // 옮겨 갈 자리와 같은 기준으로 비교하려면 여기도 실제 공격 가능 수를 써야 한다.
+            ReplaceVisibleWithHittable(score, unit, enemies, primaryAttack,
+                CanHurtAllies(primaryAttack) ? CombatAPI.GetAllies(unit) : null);
+            ApplyBlackboardScores(score, score.Position, role);
+
             bool isScatter = CombatAPI.IsScatterAttack(primaryAttack);
             bool isMelee = primaryAttack?.IsMelee ?? false;
             score.HitChanceBonus = CalculateHitChanceBonus(score.Position, enemies, weaponRange, isScatter, isMelee, unit, primaryAttack);

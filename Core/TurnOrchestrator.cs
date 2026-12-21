@@ -230,7 +230,10 @@ namespace CompanionAI_v3.Core
             turnState.PendingSituation = situation;
             turnState.PrecomputeState = null;
             turnState.PrecomputeFrames = 0;
-            turnState.CurrentComputePhase = Settings.SC.EnableFrameSpreadEval
+
+            // 세워 둔 계획을 그대로 이어 간다면 새 자리를 찾을 필요가 없다.
+            bool continuesPlan = turnState.Plan != null && !turnState.Plan.IsComplete && !turnState.Plan.NeedsReplan(situation);
+            turnState.CurrentComputePhase = Settings.SC.EnableFrameSpreadEval && !continuesPlan
                 ? ComputePhase.PrecomputePositions
                 : ComputePhase.WaitingForPlan;
 
@@ -241,17 +244,17 @@ namespace CompanionAI_v3.Core
         /// <summary>
         /// ★ Phase B: 무거운 위치 평가(RangedAttackPosition)를 여러 프레임에 분산 — 첫턴 freeze 방지.
         /// 매 프레임 시간예산(SC.FrameSpreadBudgetMs)만큼 계산, 미완이면 Waiting(게임 렌더링 계속).
-        /// 완료/타임아웃 시 WaitingForPlan 으로 전환 → plan 은 warm 캐시 HIT 으로 즉시 진행.
+        /// 완료/타임아웃 시 WaitingForPlan 으로 전환 → plan 은 캐시된 결과를 쓰거나 남은 만큼만 이어서 계산한다.
         /// 결과는 동기 계산과 동일(타일별 독립) — 결정 로직 무변경, 타이밍만 분산.
         /// </summary>
         private ExecutionResult PrecomputePhase(BaseUnitEntity unit, string unitId, string unitName, TurnState turnState)
         {
-            // 첫 진입: precompute eval 빌드 (null 이면 적/타일 없음 → 바로 plan 진행)
-            if (turnState.PrecomputeState == null && turnState.PrecomputeFrames == 0)
-                turnState.PrecomputeState = GameInterface.MovementAPI.BeginPrecompute(unit, turnState.PendingSituation);
+            // 첫 진입이거나, 도중에 누군가 움직여 캐시와 함께 버려진 탐색이면 새로 시작한다.
+            if (turnState.PrecomputeFrames == 0 || turnState.PrecomputeState?.IsDiscarded == true)
+                turnState.PrecomputeState = Planning.TacticalOptionEvaluator.BeginPrecompute(turnState.PendingSituation);
 
             bool done = turnState.PrecomputeState == null
-                || GameInterface.MovementAPI.EvaluateAllPositionsIncrementalStep(turnState.PrecomputeState, Settings.SC.FrameSpreadBudgetMs);
+                || turnState.PrecomputeState.Step(Settings.SC.FrameSpreadBudgetMs);
 
             turnState.PrecomputeFrames++;
 
@@ -413,18 +416,6 @@ namespace CompanionAI_v3.Core
         }
 
         /// <summary>
-        /// ★ Phase 3: 유닛의 유효 역할 결정 (TurnPlanner의 패턴과 동일)
-        /// Auto 모드면 RoleDetector로 감지, 아니면 설정된 역할 반환
-        /// </summary>
-        private AIRole GetEffectiveRole(BaseUnitEntity unit, Situation situation)
-        {
-            var configuredRole = situation.CharacterSettings?.Role ?? AIRole.Auto;
-            if (configuredRole == AIRole.Auto)
-                return Analysis.RoleDetector.DetectOptimalRole(unit);
-            return configuredRole;
-        }
-
-        /// <summary>
         /// ★ LLM-as-Scorer + Judge 흐름 처리.
         /// Phase 1: LLMScorer 코루틴 시작 → Waiting
         /// Phase 2: Scorer 응답 대기 → Waiting
@@ -527,7 +518,7 @@ namespace CompanionAI_v3.Core
             // ══════════════════════════════════════════════════
             if (!_scorerStarted && !_judgeStarted && !LLMJudge.IsJudging && !LLMScorer.IsScoring)
             {
-                var scorerRole = GetEffectiveRole(unit, situation);
+                var scorerRole = Analysis.RoleDetector.GetEffectiveRole(unit);
                 int enemyCount = situation.Enemies?.Count ?? 0;
 
                 // ★ v3.82.0: Pre-computed 결과 확인 (적 턴 동안 미리 계산)
@@ -615,7 +606,7 @@ namespace CompanionAI_v3.Core
                 turnState.APAtLastPlanStart = currentGameAP;
 
                 // 후보 플랜 생성 (동기) — ScorerWeights 전달
-                var role = GetEffectiveRole(unit, situation);
+                var role = Analysis.RoleDetector.GetEffectiveRole(unit);
                 var weights = _pendingWeights ?? new ScorerWeights();
                 Log.Engine.Info($"[LLM Scorer] {unitName}: Weights={weights} ({LLMScorer.LastScorerTimeMs}ms)");
 
@@ -739,7 +730,7 @@ namespace CompanionAI_v3.Core
                     // 블렌딩된 가중치로 최종 플랜 생성
                     var blendedCandidates = CandidatePlanGenerator.Generate(
                         situation, turnState, _planner,
-                        GetEffectiveRole(unit, situation), blendedWeights, 1);
+                        Analysis.RoleDetector.GetEffectiveRole(unit), blendedWeights, 1);
 
                     if (blendedCandidates != null && blendedCandidates.Count > 0)
                     {
@@ -780,7 +771,7 @@ namespace CompanionAI_v3.Core
 
                 // LLMCombatPanel: 결과 표시
                 {
-                    var panelRole = GetEffectiveRole(unit, situation);
+                    var panelRole = Analysis.RoleDetector.GetEffectiveRole(unit);
                     string archetypeTag = shouldBlend ? "AI Blended" : "AI";
                     float totalTimeSec = (LLMScorer.LastScorerTimeMs + LLMJudge.LastJudgeTimeMs) / 1000f;
                     UI.LLMCombatPanel.ShowResult(unitName, panelRole.ToString(),
@@ -811,7 +802,7 @@ namespace CompanionAI_v3.Core
                 // ★ v3.82.0: Training data context 저장 (v3.84.0: opt-in via Debug tab)
                 if (Main.Settings.EnableTrainingDataCollection)
                 {
-                    var trainRole = GetEffectiveRole(unit, situation);
+                    var trainRole = Analysis.RoleDetector.GetEffectiveRole(unit);
                     StoreTrainingContext(turnState, unit, situation, trainRole.ToString(), _pendingWeights, finalSummary);
                 }
 
@@ -1609,11 +1600,11 @@ namespace CompanionAI_v3.Core
         /// <summary>중단 전에 세운 계획과 분석을 버리고 다음 처리에서 새로 세우게 한다.</summary>
         private void DiscardStalePlan(TurnState state)
         {
-            if (state.CurrentComputePhase == ComputePhase.WaitingForPlan)
-            {
-                state.CurrentComputePhase = ComputePhase.Ready;
-                state.PendingSituation = null;
-            }
+            // 위치 탐색 중이었든 계획 직전이었든, 중단 전의 상황 분석으로 이어 가지 않는다.
+            state.CurrentComputePhase = ComputePhase.Ready;
+            state.PendingSituation = null;
+            state.PrecomputeState = null;
+            state.PrecomputeFrames = 0;
 
             if (state.Plan == null || state.Plan.IsComplete) return;
             CaptureStrategicContextOnReplan(state);
@@ -1771,6 +1762,7 @@ namespace CompanionAI_v3.Core
             CombatReportCollector.Instance.OnCombatEnd("Victory");
             _turnStates.Clear();
             _suspendedTurnStates.Clear();
+            ClearTurnCaches();
             _currentUnitId = null;
             _lastProcessedRound = -1;  // ★ v3.5.00: 라운드 추적 초기화
             Planning.TurnPlanner.ClearDetectedRolesCache();  // ★ v3.1.15: 역할 감지 캐시 정리

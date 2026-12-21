@@ -81,9 +81,9 @@ namespace CompanionAI_v3.Planning.Planners
             BaseUnitEntity unit, AbilityData attack, BaseUnitEntity target,
             CustomGridNodeBase plannedNode, out string detail)
         {
-            // IsRestricted 는 "지금 서 있는 자리가 위협 범위인가"도 포함한다. 이유가 그것뿐이면 이동으로 풀리므로
+            // IsRestricted 는 지금 서 있는 자리의 위협 범위와 구역 효과도 포함한다. 이유가 그것뿐이면 이동으로 풀리므로
             // 목적지 기준으로 다시 판정하고, 다른 제한이 걸려 있으면 게임 판정을 그대로 따른다.
-            if (attack.IsRestricted && !CombatAPI.IsRestrictedOnlyByThreat(attack))
+            if (attack.IsRestricted && !CombatAPI.IsRestrictedOnlyByPosition(attack))
             {
                 detail = "restricted";
                 return false;
@@ -91,6 +91,11 @@ namespace CompanionAI_v3.Planning.Planners
             if (CombatAPI.IsBlockedWhenThreatened(attack) && CombatAPI.CountThreatsAtNode(unit, plannedNode) > 0)
             {
                 detail = "planned position is threatened";
+                return false;
+            }
+            if (CombatAPI.IsBlockedByAreaEffect(attack, plannedNode))
+            {
+                detail = "area effect at planned position";
                 return false;
             }
 
@@ -128,6 +133,8 @@ namespace CompanionAI_v3.Planning.Planners
                     return AttackBlockReason.PatternTooShort;
                 }
             }
+
+            if (CombatAPI.HitsOnlyEnemies(attack)) return AttackBlockReason.None;
 
             var aoeConfig = AIConfig.GetAoEConfig();
             float radius = CombatAPI.GetAoERadius(attack);

@@ -147,13 +147,29 @@ namespace CompanionAI_v3.GameInterface
         }
 
         /// <summary>
-        /// 지금 IsRestricted 인 이유가 "현재 자리가 위협 범위"뿐인가 — 즉 안전한 곳으로 옮기면 쓸 수 있는가.
+        /// 이 칸의 구역 효과 때문에 능력을 쓸 수 없는가 (게임 IsRestricted 의 구역 검사와 같은 조건).
+        /// </summary>
+        public static bool IsBlockedByAreaEffect(AbilityData ability, CustomGridNodeBase node)
+        {
+            var blueprint = ability?.Blueprint;
+            if (blueprint == null || node == null) return false;
+
+            if (blueprint.IsWeaponAbility ? AreaEffectsController.CheckCantAttackEffect(node)
+                                          : AreaEffectsController.CheckConcussionEffect(node)) return true;
+            return blueprint.IsPsykerAbility && AreaEffectsController.CheckInertWarpEffect(node);
+        }
+
+        /// <summary>
+        /// 지금 IsRestricted 인 이유가 서 있는 자리(위협 범위, 구역 효과)뿐인가 — 즉 자리를 옮기면 쓸 수 있는가.
         /// 게임은 이유를 구분해 주지 않으므로 나머지 제한을 직접 확인하고, 확인할 수 없는 경우는 false 로 본다.
         /// </summary>
-        public static bool IsRestrictedOnlyByThreat(AbilityData ability)
+        public static bool IsRestrictedOnlyByPosition(AbilityData ability)
         {
             if (!(ability?.Caster is BaseUnitEntity caster)) return false;
-            if (!IsBlockedWhenThreatened(ability) || caster.CombatState?.IsEngaged != true) return false;
+
+            bool threatened = IsBlockedWhenThreatened(ability) && caster.CombatState?.IsEngaged == true;
+            if (!threatened && !IsBlockedByAreaEffect(ability, (CustomGridNodeBase)(Pathfinding.GraphNode)caster.CurrentNode))
+                return false;
 
             // 추가 턴에는 별도의 능력 제한이 걸릴 수 있고 모드에서 읽을 수 없다.
             if (IsExtraTurn(caster)) return false;
@@ -170,6 +186,7 @@ namespace CompanionAI_v3.GameInterface
                     if (!restriction.IsAbilityRestrictionPassed(ability)) return false;
                 }
                 if (!ability.HasRequiredParams || ability.Fact?.Active == false) return false;
+                if (GetForbiddingBuffs(caster).Count > 0) return false;
 
                 return !caster.Facts
                     .GetComponents<Kingmaker.UnitLogic.Buffs.Components.WarhammerAbilityRestriction>(
@@ -177,9 +194,31 @@ namespace CompanionAI_v3.GameInterface
             }
             catch (Exception ex)
             {
-                Log.Engine.Error(ex, $"[CombatAPI] IsRestrictedOnlyByThreat failed for {ability.Name}");
+                Log.Engine.Error(ex, $"[CombatAPI] IsRestrictedOnlyByPosition failed for {ability.Name}");
                 return false;
             }
+        }
+
+        /// <summary>
+        /// 능력 사용을 금지하는 버프 목록. 게임의 UnitPartForbiddenAbilities 는 모드에서 참조할 수 없어
+        /// 그 항목을 등록하는 컴포넌트를 가진 버프를 찾는다 (어느 능력을 막는지는 알 수 없다).
+        /// </summary>
+        private static List<string> GetForbiddingBuffs(BaseUnitEntity caster)
+        {
+            var result = new List<string>();
+            if (caster.Buffs == null) return result;
+
+            foreach (var buff in caster.Buffs.RawFacts)
+            {
+                if (buff.Blueprint?.ComponentsArray == null) continue;
+                foreach (var component in buff.Blueprint.ComponentsArray)
+                {
+                    string name = component.GetType().Name;
+                    if (name == "AbilityGroupLimitation" || name == "AbilitySourceLimitation" || name == "TargetLimitation")
+                        result.Add($"{buff.Name} ({name})");
+                }
+            }
+            return result;
         }
 
         /// <summary>
@@ -262,24 +301,8 @@ namespace CompanionAI_v3.GameInterface
                 {
                     try
                     {
-                        var buffs = unitCaster.Buffs;
-                        if (buffs != null)
-                        {
-                            foreach (var buff in buffs.RawFacts)
-                            {
-                                if (buff.Blueprint?.ComponentsArray == null) continue;
-                                foreach (var comp in buff.Blueprint.ComponentsArray)
-                                {
-                                    string compName = comp.GetType().Name;
-                                    if (compName == "AbilityGroupLimitation" ||
-                                        compName == "AbilitySourceLimitation" ||
-                                        compName == "TargetLimitation")
-                                    {
-                                        reasons.Add($"ForbiddenAbility: {buff.Name} ({compName})");
-                                    }
-                                }
-                            }
-                        }
+                        foreach (var forbidding in GetForbiddingBuffs(unitCaster))
+                            reasons.Add($"ForbiddenAbility: {forbidding}");
                     }
                     catch { }
                 }
@@ -436,7 +459,9 @@ namespace CompanionAI_v3.GameInterface
             List<BaseUnitEntity> enemies,
             AbilityData primaryAttack = null,
             List<BaseUnitEntity> allies = null,  // ★ v3.8.70: scatter safety용
-            float maxRangeOverride = 0f)  // ★ v3.9.86: 무기 로테이션용 사거리 오버라이드
+            float maxRangeOverride = 0f,  // ★ v3.9.86: 무기 로테이션용 사거리 오버라이드
+            List<BaseUnitEntity> hittableEnemies = null,  // 공격 가능한 적을 담아 돌려줄 목록
+            bool logBlocked = true)
         {
             if (unit == null || fromNode == null || enemies == null || enemies.Count == 0)
                 return 0;
@@ -504,9 +529,10 @@ namespace CompanionAI_v3.GameInterface
                     if (allies != null)
                     {
                         if (!CombatHelpers.IsAttackSafeForTargetFromPosition(
-                            primaryAttack, fromNode.Vector3Position, unit, enemy, allies))
+                            primaryAttack, fromNode.Vector3Position, unit, enemy, allies, logBlocked: logBlocked))
                             continue;
                     }
+                    hittableEnemies?.Add(enemy);
                     count++;
                     continue;  // 다음 적으로
                 }
@@ -545,9 +571,10 @@ namespace CompanionAI_v3.GameInterface
                     if (allies != null)
                     {
                         if (!CombatHelpers.IsAttackSafeForTargetFromPosition(
-                            primaryAttack, fromNode.Vector3Position, unit, enemy, allies))
+                            primaryAttack, fromNode.Vector3Position, unit, enemy, allies, logBlocked: logBlocked))
                             continue;
                     }
+                    hittableEnemies?.Add(enemy);
                     count++;
                 }
             }
