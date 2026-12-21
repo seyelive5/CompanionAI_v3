@@ -67,7 +67,7 @@ namespace CompanionAI_v3.GameInterface
                 var agent = unit.View?.MovementAgent;
                 if (agent == null) return new Dictionary<GraphNode, WarhammerPathPlayerCell>();
 
-                var tiles = PathfindingService.Instance.FindAllReachableTiles_Blocking(
+                var tiles = TurnBasedPathfindingService.Instance.FindAllReachableTiles_Blocking(
                     agent,
                     unit.Position,
                     ap,
@@ -132,7 +132,7 @@ namespace CompanionAI_v3.GameInterface
 
                 // ★ AI용 패스파인딩 호출 (비동기 → 동기 변환)
                 // 참고: 이 호출은 AI 턴 처리 중이므로 블로킹해도 안전
-                var task = PathfindingService.Instance.FindAllReachableTiles_Delayed_Task(
+                var task = TurnBasedPathfindingService.Instance.FindAllReachableTiles_Delayed_Task(
                     agent,
                     unit.Position,
                     (int)ap,

@@ -309,8 +309,8 @@ namespace CompanionAI_v3.Analysis
                 Log.Analysis.Debug($"[Analyzer] Threat: {enemiesTargetingAllies} enemies targeting {alliesUnderThreat} allies");
             }
 
-            // ★ v3.8.90: 적 오버워치 구역 감지
-            // PartOverwatch.Contains(unit)는 유닛의 모든 점유 노드를 확인 (대형 유닛 지원)
+            // 적 오버워치 구역 감지. PartOverwatch.Contains 는 구역(AreaEffectEntity)이 살아 있을 때만 true 이고
+            // 유닛의 모든 점유 노드를 확인한다 (대형 유닛 지원).
             try
             {
                 int overwatchCount = 0;
@@ -318,7 +318,7 @@ namespace CompanionAI_v3.Analysis
                 {
                     if (enemy == null || enemy.LifeState.IsDead) continue;
                     var ow = enemy.GetOptional<PartOverwatch>();
-                    if (ow != null && !ow.IsStopped && ow.Contains(unit))
+                    if (ow != null && ow.Contains(unit))
                     {
                         overwatchCount++;
                     }
@@ -328,7 +328,10 @@ namespace CompanionAI_v3.Analysis
                 if (overwatchCount > 0 && Main.IsDebugEnabled)
                     Log.Analysis.Debug($"[Analyzer] {unit.CharacterName}: In {overwatchCount} enemy overwatch zone(s)");
             }
-            catch { }
+            catch (Exception ex)
+            {
+                Log.Analysis.Error(ex, "[Analyzer] Enemy overwatch zone detection failed");
+            }
         }
 
         private void AnalyzeTargets(Situation situation, BaseUnitEntity unit)
@@ -876,7 +879,8 @@ namespace CompanionAI_v3.Analysis
                 switch (timing)
                 {
                     case AbilityTiming.Reload:
-                        if (situation.ReloadAbility == null)
+                        // 벨트 채우기는 무기 탄약(CurrentAmmo)을 채우지 않으므로 단일 재장전 슬롯을 차지하면 안 된다.
+                        if (situation.ReloadAbility == null && !CombatAPI.IsGrenadeBeltReload(ability))
                             situation.ReloadAbility = ability;
                         break;
 

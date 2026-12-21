@@ -36,20 +36,16 @@ namespace CompanionAI_v3.GameInterface
                     if (Main.IsDebugEnabled) Log.Engine.Debug($"[MovementAPI] Node has {threats.aooUnits.Count} AoO threats");
                 }
 
-                // ★ v3.8.88: TryFindThreats는 overwatchUnits를 안 채움 - PartOverwatch 직접 체크
+                // TryFindThreats 는 overwatchUnits 를 채우지 않으므로 PartOverwatch 를 직접 확인한다.
+                // 오버워치 구역은 피해를 주는 로직이 없는 AreaEffect 라 아래 aes 위협과 중복 집계되지 않는다.
                 try
                 {
                     int overwatchCount = 0;
                     foreach (var enemyInfo in unit.CombatGroup.Memory.Enemies)
                     {
                         var ow = enemyInfo.Unit?.GetOptional<PartOverwatch>();
-                        if (ow != null && !ow.IsStopped && ow.OverwatchArea != null)
-                        {
-                            foreach (var owNode in ow.OverwatchArea)
-                            {
-                                if (owNode == node) { overwatchCount++; break; }
-                            }
-                        }
+                        if (ow != null && ow.OverwatchArea.Contains(node))
+                            overwatchCount++;
                     }
                     if (overwatchCount > 0)
                     {
@@ -57,7 +53,11 @@ namespace CompanionAI_v3.GameInterface
                         if (Main.IsDebugEnabled) Log.Engine.Debug($"[MovementAPI] Node has {overwatchCount} Overwatch threats (direct check)");
                     }
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    // 타일마다 호출되는 경로라 디버그일 때만 기록한다 (바깥 catch 와 같은 기준).
+                    if (Main.IsDebugEnabled) Log.Engine.Error(ex, "[MovementAPI] Overwatch threat check failed");
+                }
 
                 // AoE 위협 (화염, 독가스 등)
                 if (threats.aes != null && threats.aes.Count > 0)

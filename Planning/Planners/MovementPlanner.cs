@@ -344,7 +344,7 @@ namespace CompanionAI_v3.Planning.Planners
                             var agent = situation.Unit.View?.AgentASP;
                             if (agent != null)
                             {
-                                var chargePath = PathfindingService.Instance.FindPathChargeTB_Blocking(
+                                var chargePath = TurnBasedPathfindingService.Instance.FindPathChargeTB_Blocking(
                                     agent,
                                     situation.Unit.Position,
                                     candidateTarget.Position,

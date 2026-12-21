@@ -223,6 +223,10 @@ namespace CompanionAI_v3.GameInterface
         [HarmonyPriority(Priority.High)]
         public static void UpdateBehaviourTree_Postfix(PartUnitBrain __instance)
         {
+            // 게임이 트리를 새로 만들었으므로 캐시는 무효다. 제어 대상이 아닐 때(매혹 등) 바뀐 트리를
+            // 남겨 두면, 제어가 돌아온 뒤에도 Tick_Prefix 가 교체를 건너뛰어 네이티브 트리가 턴을 끝낸다.
+            _lastKnownTree.Remove(__instance);
+
             try
             {
                 // Owner 확인
@@ -712,7 +716,7 @@ namespace CompanionAI_v3.GameInterface
                     {
                         try
                         {
-                            var fullPath = PathfindingService.Instance.FindPathTB_Blocking(
+                            var fullPath = TurnBasedPathfindingService.Instance.FindPathTB_Blocking(
                                 agent, destination, limitRangeByActionPoints: false,
                                 ignoreThreateningAreaCost: true);
 

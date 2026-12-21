@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
 using Kingmaker;
+using Kingmaker.Blueprints;                      // GetComponent<T>
 using Kingmaker.EntitySystem.Entities;
 using Kingmaker.GameCommands;  // ★ v3.9.72: SwitchHandEquipment 확장 메서드
 using Kingmaker.Items;
 using Kingmaker.UnitLogic.Abilities;
+using Kingmaker.UnitLogic.FactLogic;            // WeaponReloadLogic
 using CompanionAI_v3.Settings;
 using CompanionAI_v3.Logging;
 
@@ -52,6 +54,12 @@ namespace CompanionAI_v3.GameInterface
                 if (Main.IsDebugEnabled) Log.Engine.Error(ex, $"[CombatAPI] HasMeleeWeapon failed for {unit?.CharacterName}");
                 return false;
             }
+        }
+
+        /// <summary>무기 탄약이 아니라 퀵슬롯에 수류탄을 채우는 유탄발사기용 재장전인지.</summary>
+        public static bool IsGrenadeBeltReload(AbilityData ability)
+        {
+            return ability?.Blueprint?.GetComponent<WeaponReloadLogic>()?.ReloadsGrenadeBelt == true;
         }
 
         public static bool NeedsReloadAnyRanged(BaseUnitEntity unit)

@@ -1383,7 +1383,7 @@ namespace CompanionAI_v3.GameInterface
 
                 // ── Step 2: 신선한 A* 경로 계산 ──
                 // ignoreThreateningAreaCost=true → 근접 위협/AoE 비용 무시 (순수 최단 경로)
-                var fullPath = PathfindingService.Instance.FindPathTB_Blocking(
+                var fullPath = TurnBasedPathfindingService.Instance.FindPathTB_Blocking(
                     agent, targetPos, limitRangeByActionPoints: false,
                     ignoreThreateningAreaCost: true);
 

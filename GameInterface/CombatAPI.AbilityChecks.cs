@@ -626,6 +626,15 @@ namespace CompanionAI_v3.GameInterface
         }
 
         /// <summary>
+        /// AI 가 스스로 쓰지 않고 플레이어에게 맡기는 능력 — 낮은 Momentum 에서 열리는 Insanity 계열.
+        /// 아군까지 공격하거나 전투 끝까지 페널티가 남는데, AP 0 · 자기 대상이라 자동 분류로는 공짜 버프로 보인다.
+        /// </summary>
+        private static bool IsReservedForPlayer(AbilityData ability)
+        {
+            return ability.Blueprint?.IsInsanity == true;
+        }
+
+        /// <summary>
         /// ★ v3.0.17: 능력이 사용 가능한지 상세 확인 (v2.2에서 포팅)
         /// GetUnavailabilityReasons()로 실제 사용 불가 이유 확인
         /// ★ v3.1.11: 보너스 사용(런 앤 건 등) 처리 추가
@@ -637,6 +646,13 @@ namespace CompanionAI_v3.GameInterface
             if (ability == null)
             {
                 reasons.Add("Null ability");
+                return false;
+            }
+
+            // 수집 · 계획 · replan · 실행이 모두 이 함수를 거치므로 정책 차단은 여기 한 곳에 둔다.
+            if (IsReservedForPlayer(ability))
+            {
+                reasons.Add("Insanity ability (player decision)");
                 return false;
             }
 
@@ -657,7 +673,7 @@ namespace CompanionAI_v3.GameInterface
                 // yield 기반 IEnumerable — 단일 pass 로 모든 판정 플래그를 동시에 계산.
                 // 빈 경우(능력 사용 가능 = 대부분)는 무할당; 이유가 있을 때만 list materialize.
                 bool onlyOnCooldown = true;
-                bool onlyUltimateRoundLimit = true;
+                bool onlyDesperateMeasureRoundLimit = true;
                 List<AbilityData.UnavailabilityReasonType> unavailabilityReasons = null;
                 foreach (var r in ability.GetUnavailabilityReasons())
                 {
@@ -668,8 +684,8 @@ namespace CompanionAI_v3.GameInterface
                     if (r != AbilityData.UnavailabilityReasonType.IsOnCooldown &&
                         r != AbilityData.UnavailabilityReasonType.IsOnCooldownUntilEndOfCombat)
                         onlyOnCooldown = false;
-                    if (r != AbilityData.UnavailabilityReasonType.IsUltimateAbilityUsedThisRound)
-                        onlyUltimateRoundLimit = false;
+                    if (r != AbilityData.UnavailabilityReasonType.IsDesperateMeasureUsedThisRound)
+                        onlyDesperateMeasureRoundLimit = false;
                 }
 
                 if (unavailabilityReasons != null)
@@ -683,9 +699,9 @@ namespace CompanionAI_v3.GameInterface
                         return true;
                     }
 
-                    // ★ v3.8.37: WarhammerFreeUltimateBuff가 있으면 IsUltimateAbilityUsedThisRound 무시
-                    // 잠재력 초월(SoulMarkHope4) 버프는 궁극기 라운드 제한을 우회해야 함
-                    if (onlyUltimateRoundLimit)
+                    // 이번 라운드에 누군가 DesperateMeasure 를 쓰면 게임은 모든 궁극기에 이 사유를 붙인다.
+                    // 잠재력 초월(SoulMarkHope4)의 WarhammerFreeUltimateBuff 보유자는 이 제한을 우회한다.
+                    if (onlyDesperateMeasureRoundLimit)
                     {
                         var caster = ability.Caster;
                         if (caster != null && caster.Facts.HasComponent<WarhammerFreeUltimateBuff>(null))

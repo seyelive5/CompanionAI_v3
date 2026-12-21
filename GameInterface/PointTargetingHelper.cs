@@ -375,7 +375,7 @@ namespace CompanionAI_v3.GameInterface
             try
             {
                 // ★ 게임의 실제 Charge 패스파인딩 사용
-                var chargePath = PathfindingService.Instance
+                var chargePath = TurnBasedPathfindingService.Instance
                     .FindPathChargeTB_Blocking(agent, p1Pos, p2Pos, true, null);
 
                 if (chargePath?.path == null || chargePath.path.Count == 0)
@@ -998,7 +998,7 @@ namespace CompanionAI_v3.GameInterface
                     try
                     {
                         // Eagle 현재 위치에서 Point1(적 위치)로 돌진 경로
-                        var chargePath = PathfindingService.Instance
+                        var chargePath = TurnBasedPathfindingService.Instance
                             .FindPathChargeTB_Blocking(eagleAgent, eaglePos, p1, true, null);
                         bool hasValidPath = chargePath?.path != null && chargePath.path.Count > 0;
 
@@ -1011,7 +1011,7 @@ namespace CompanionAI_v3.GameInterface
 
                         // ★ v3.7.60: Point1 → Point2 착륙 경로 검증 (적을 통과함!)
                         // Eagle은 P1→P2 이동 중 적을 타격하므로 적 통과 필요
-                        var landingPath = PathfindingService.Instance
+                        var landingPath = TurnBasedPathfindingService.Instance
                             .FindPathChargeTB_Blocking(eagleAgent, p1, p2, true, null);  // true = 적 통과 가능
                         bool hasLandingPath = landingPath?.path != null && landingPath.path.Count > 0;
 

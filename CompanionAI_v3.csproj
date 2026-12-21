@@ -83,6 +83,11 @@
       <HintPath>$(ManagedPath)\Kingmaker.UnitLogic.Enums.dll</HintPath>
       <Private>False</Private>
     </Reference>
+    <!-- PsychicPower (사이킥 Major/Minor 등급) -->
+    <Reference Include="Kingmaker.Controllers.Enums">
+      <HintPath>$(ManagedPath)\Kingmaker.Controllers.Enums.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
     <!-- ★ v3.9.20: StatType 접근용 (버프 공격/방어 자동 분류) -->
     <Reference Include="Kingmaker.EntitySystem.Stats.Base">
       <HintPath>$(ManagedPath)\Kingmaker.EntitySystem.Stats.Base.dll</HintPath>

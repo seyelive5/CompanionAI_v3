@@ -111,9 +111,10 @@ namespace CompanionAI_v3.Data
 
             { "98f4a31b68e446ad9c63411c7b349146", new AbilityInfo("98f4a31b68e446ad9c63411c7b349146", "Reload", AbilityTiming.Reload, flags: AbilityFlags.IsReloadAbility) },
             { "b1704fc05eeb406ba23158061e765cac", new AbilityInfo("b1704fc05eeb406ba23158061e765cac", "Reload_NoAoO", AbilityTiming.Reload, flags: AbilityFlags.IsReloadAbility) },
-            { "121068f8b70641458b24b3edc31f9132", new AbilityInfo("121068f8b70641458b24b3edc31f9132", "Reload_Plasma", AbilityTiming.Reload, flags: AbilityFlags.IsReloadAbility) },
             { "1e3a9caa44f04f7696ad5bd4ec4056a3", new AbilityInfo("1e3a9caa44f04f7696ad5bd4ec4056a3", "Reload_Kellermoph", AbilityTiming.Reload, flags: AbilityFlags.IsReloadAbility) },
             { "1cedb5f0cf104f57a88f91168e4c0df8", new AbilityInfo("1cedb5f0cf104f57a88f91168e4c0df8", "Reload_PostCombat", AbilityTiming.Reload, flags: AbilityFlags.IsReloadAbility) },
+            // 유탄발사기 벨트 채우기(DLC). CanTargetFriends+Helpful 이라 미등록이면 버프로 분류되어 AP 를 낭비한다.
+            { "7767f0193b9144fba8c26a3a9fdf20cd", new AbilityInfo("7767f0193b9144fba8c26a3a9fdf20cd", "Reload_GrenadeBelt", AbilityTiming.Reload, flags: AbilityFlags.IsReloadAbility) },
             { "afb34784b5f742b980cb0a3d46c9abe3", new AbilityInfo("afb34784b5f742b980cb0a3d46c9abe3", "WeaponReload", AbilityTiming.Reload, flags: AbilityFlags.IsReloadAbility) },
 
             // ========================================
@@ -292,13 +293,6 @@ namespace CompanionAI_v3.Data
 
             // ★ v3.0.32: Warrior - 숙적 (Sworn Enemy) - 마킹 스킬 (데미지 없음, 보너스 부여만)
             { "4696f02da13b4596b941bb950d945a05", new AbilityInfo("4696f02da13b4596b941bb950d945a05", "SwornEnemy", AbilityTiming.Marker, flags: AbilityFlags.EnemyTarget) },
-
-            // Assassin - 처형 표식 (Extermination Mark) - 마킹 스킬 (데미지 없음, ApplyBuff×4)
-            // 블루프린트 실측: CanTargetEnemies=true/EffectOnEnemy=None/DealDamage=0 → 미등록 시
-            // AutoDetect 가 "0뎀 공격"으로 오분류(사장). 다른 마크와 동일하게 Marker/EnemyTarget 등록.
-            { "0fab919b33634efcbd04f8ff99b7958d", new AbilityInfo("0fab919b33634efcbd04f8ff99b7958d", "ExterminationMark", AbilityTiming.Marker, flags: AbilityFlags.EnemyTarget) },
-            // New 변형 (CompanionAI_AllAbilities.txt 로드 변형 3종 중 부여 관례상 현행 버전 후보) — 동일 등록.
-            { "542f7f3cab6a41a6859da3ba9c984168", new AbilityInfo("542f7f3cab6a41a6859da3ba9c984168", "ExterminationMark_New", AbilityTiming.Marker, flags: AbilityFlags.EnemyTarget) },
 
             // ========================================
             // ★ v3.0.33: Warrior 추가 스킬

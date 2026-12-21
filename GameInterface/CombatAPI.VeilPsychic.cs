@@ -1,5 +1,6 @@
 using System;
 using Kingmaker;
+using Kingmaker.Controllers.Enums;
 using Kingmaker.UnitLogic.Abilities;
 using Kingmaker.UnitLogic.Abilities.Blueprints;
 using CompanionAI_v3.Logging;
@@ -51,7 +52,8 @@ namespace CompanionAI_v3.GameInterface
             if (ability == null) return false;
             try
             {
-                return ability.Blueprint?.AbilityParamsSource == WarhammerAbilityParamsSource.PsychicPower;
+                // AbilityParamsSource 는 [Flags] 라 등호 비교는 "Weapon, PsychicPower" 같은 복합 능력을 놓친다.
+                return ability.Blueprint?.IsPsykerAbility == true;
             }
             catch (Exception ex)
             {
@@ -61,16 +63,15 @@ namespace CompanionAI_v3.GameInterface
         }
 
         /// <summary>
-        /// ★ v3.6.0: Major 사이킥 (Veil +3 이상) 여부
-        /// Major: Perils of Warp 발생 가능, 더 강력한 효과
+        /// Major 사이킥 여부. 게임의 Perils of Warp 판정(RuleCalculatePsychicPhenomenaEffect)과 같은 기준으로,
+        /// 시전자의 등급 변경 특성(OverrideAbilityPsychicPowerLevel)까지 반영된다.
         /// </summary>
         public static bool IsMajorPsychicAbility(AbilityData ability)
         {
             if (ability == null) return false;
             try
             {
-                var bp = ability.Blueprint;
-                return bp != null && IsPsychicAbility(ability) && bp.VeilThicknessPointsToAdd >= 3;
+                return IsPsychicAbility(ability) && ability.PsychicPowerLevel == PsychicPower.Major;
             }
             catch (Exception ex)
             {
@@ -80,34 +81,15 @@ namespace CompanionAI_v3.GameInterface
         }
 
         /// <summary>
-        /// ★ v3.6.0: Minor 사이킥 (Veil +1~2) 여부
-        /// </summary>
-        public static bool IsMinorPsychicAbility(AbilityData ability)
-        {
-            if (ability == null) return false;
-            try
-            {
-                var bp = ability.Blueprint;
-                if (bp == null || !IsPsychicAbility(ability)) return false;
-                int veilAdd = bp.VeilThicknessPointsToAdd;
-                return veilAdd > 0 && veilAdd < 3;
-            }
-            catch (Exception ex)
-            {
-                if (Main.IsDebugEnabled) Log.Engine.Error(ex, $"[CombatAPI] IsMinorPsychicAbility failed for {ability?.Name}");
-                return false;
-            }
-        }
-
-        /// <summary>
-        /// ★ v3.6.0: 사이킥 사용 시 Veil 증가량 (음수 = Veil 감소 스킬)
+        /// 사이킥 사용 시 예상 Veil 증가량. 시전자 특성(ChangeVeilDamage)이 반영되며 음수면 Veil 이 줄어든다.
+        /// isPrediction: true 는 확률형 특성의 주사위를 굴리지 않는다 — 조회가 게임 난수를 소모하면 안 된다.
         /// </summary>
         public static int GetVeilIncrease(AbilityData ability)
         {
             if (ability == null || !IsPsychicAbility(ability)) return 0;
             try
             {
-                return ability.Blueprint?.VeilThicknessPointsToAdd ?? 0;
+                return ability.GetVeilThicknessPointsToAdd(isPrediction: true);
             }
             // ★ v3.13.0: 안전한 기본값 — 3 (Major psychic 수준 → 사용 억제)
             catch (Exception ex)
@@ -118,20 +100,12 @@ namespace CompanionAI_v3.GameInterface
         }
 
         /// <summary>
-        /// ★ v3.6.0: Veil을 낮추는 스킬인지 확인
-        /// </summary>
-        public static bool IsVeilReducingAbility(AbilityData ability)
-        {
-            return GetVeilIncrease(ability) < 0;
-        }
-
-        /// <summary>
-        /// ★ v3.6.0: 사이킥 안전 등급 평가
+        /// 사이킥 안전 등급 평가
         ///
         /// 로직:
-        /// - Veil 감소 스킬: 항상 Safe (위험 상황에서 오히려 도움)
-        /// - Major (Veil +3): 현재 Veil >= 15면 Blocked, 예상 >= 15면 Dangerous
-        /// - Minor (Veil +1~2): 예상 Veil >= 20이면 Dangerous
+        /// - Veil 을 줄이는 Minor: 항상 Safe (위험 상황에서 오히려 도움)
+        /// - Major: 현재 Veil >= 15면 Blocked, 예상 >= 15면 Dangerous
+        /// - Minor: 예상 Veil >= 20이면 Dangerous
         /// - Veil >= 10: Caution (경고만)
         /// </summary>
         public static PsychicSafetyLevel EvaluatePsychicSafety(AbilityData ability)
@@ -142,14 +116,15 @@ namespace CompanionAI_v3.GameInterface
             int currentVeil = GetVeilThickness();
             int veilIncrease = GetVeilIncrease(ability);
 
-            // Veil 감소 스킬은 항상 허용 (위험할수록 필요!)
-            if (veilIncrease < 0)
+            bool isMajor = IsMajorPsychicAbility(ability);
+
+            // 특성으로 증가량이 음수가 되어도 Major 의 Perils 판정은 그대로이므로 Minor 만 무조건 허용한다.
+            if (veilIncrease < 0 && !isMajor)
                 return PsychicSafetyLevel.Safe;
 
             int projectedVeil = currentVeil + veilIncrease;
 
-            // Major 사이킥 (Veil +3+)
-            if (IsMajorPsychicAbility(ability))
+            if (isMajor)
             {
                 // 이미 위험 수준이면 차단 (Perils of Warp 위험)
                 if (currentVeil >= VEIL_DANGER_THRESHOLD)
@@ -163,7 +138,6 @@ namespace CompanionAI_v3.GameInterface
                 if (currentVeil >= VEIL_WARNING_THRESHOLD)
                     return PsychicSafetyLevel.Caution;
             }
-            // Minor 사이킥 (Veil +1~2)
             else
             {
                 // 최대치 초과 예상시만 위험

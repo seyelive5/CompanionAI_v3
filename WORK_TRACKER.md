@@ -673,3 +673,31 @@ Round 2 started. Combat kills=1, ...     ← 라운드 1 전체에서 킬 1개, 
 - [ ] **재검증**: 4라운드 이상 전투에서 ① `Combat kills=` 가 실제 처치 수와 맞는지 ② `Momentum=` 이
       1.00 에 조기 포화하지 않는지 ③ `DmgRatio` 가 라운드마다 진동하는지 ④ 힐 능력 보유자를
       Support 로 지정해 수동 조종 빈사 아군을 힐 대상으로 잡는지
+
+### 28. 2026-12 DLC 게임 업데이트 호환 (v3.125.0) — ⚠️ 인게임 검증 대기
+
+**제보**: GitHub 이슈 #2 (2026-12-10) — 새 DLC 이후 모드가 제어하는 캐릭터가 턴을 그냥 넘긴다.
+
+**원인 (확정 — 바이너리 참조 대조)**: v3.124.2 DLL 이 새 `Code.dll` 에 없는 멤버 6개를 참조한다
+(`PathfindingService.FindPathTB_Blocking` / `FindPathChargeTB_Blocking` / `FindAllReachableTiles_Blocking` / `FindAllReachableTiles_Delayed_Task`,
+`PartOverwatch.IsStopped`, `BlueprintAbility.VeilThicknessPointsToAdd`). 계획 중 예외가 나면
+`TurnOrchestrator.ProcessTurn` 의 바깥 catch 가 `EndTurn("Exception: …")` 을 돌려주므로 턴 넘김이 된다.
+
+- [x] 턴제 경로탐색 9곳 → `TurnBasedPathfindingService` (서명·본문 동일, 돌진 경로 캐시만 시뮬레이션/미리보기로 분리됨)
+- [x] `PartOverwatch` — 구역이 `AreaEffectEntity` 가 됨. `IsStopped` 조건 제거(`Contains` 가 살아 있는 구역만 true), 무음 `catch { }` 2곳에 로그
+- [x] Veil — 증가량은 `AbilityData.GetVeilThicknessPointsToAdd(isPrediction: true)`(시전자 특성 반영, 난수 미소모), Major 판정은 `PsychicPowerLevel`. 특성으로 증가량이 음수가 된 Major 가 Blocked 를 우회하지 않게 함
+- [x] `IsPsychicAbility` — `[Flags]` 를 등호로 비교해 복합 사이킥 능력 6개를 놓치던 것 수정 (`IsPsykerAbility`)
+- [x] 궁극기 라운드 제한 — `IsDesperateMeasureUsedThisRound`. 이제 HeroicAct 사용은 이 제한을 걸지 않는다
+- [x] **Insanity 자동 사용 차단** — DLC 신규 능력 21개. AP 0 · 자기 대상이라 `PreAttackBuff` 로 자동 분류되지만 아군 공격·전투 종료까지 가는 페널티가 있다. `IsAbilityAvailable` 한 곳에서 차단 (수집·replan·실행 공통)
+- [x] 유탄발사기 벨트 재장전(`7767f019…`) 을 `Reload` 로 등록 — 미등록 상태에서는 아군 버프로 오분류. 무기 탄약을 채우지 않으므로 `situation.ReloadAbility` 슬롯에서는 제외
+- [x] **GUID 재사용 3건 정리** — 게임이 삭제한 능력의 GUID 를 다른 능력에 다시 쓴다. `Reload_Plasma`(→ 증강 팔 공격 `Augment_Arm_04_Attack_Enemy_Ability`), `ExterminationMark`(→ 테스트 능력), `ExterminationMark_New`(→ `Grenade_Demoralizing_Ability`) 등록 제거
+- [x] 비헤이비어 트리 캐시 — 제어 대상이 아닌 동안 게임이 트리를 다시 만들면(매혹·두뇌 교체) 캐시가 남아 네이티브 트리가 턴을 끝내던 것 수정 (`UpdateBehaviourTree_Postfix` 에서 무효화)
+- [x] 정적 검증: 새 빌드의 미해결 게임 참조 0 / Harmony 대상 시그니처 동일 / 모드 GUID 301개를 `Bundles/cheatdata.json` 과 이름까지 대조 (`scripts/check-blueprint-guids.js`; `7767f019…` 의 CHANGED 표시는 정상 — 옛 덤프에서는 독침이었음)
+
+- [ ] **인게임 검증**: ① 로드 시 Harmony 오류 없음 ② AI 동료가 이동·공격·버프를 실행하고 로그에 `Critical error` / `MissingMethodException` 0건 ③ 갭클로저·Overseer 사역마 돌진 1회 이상 ④ 사이커 턴의 `[Veil]` 로그 수치가 게임 툴팁과 일치 ⑤ Momentum 이 낮을 때 Insanity 를 AI 가 쓰지 않음 ⑥ 매혹 등에서 풀려난 동료가 다음 턴에 정상 행동
+
+**후속 후보(미착수)**: 유탄발사기 본격 지원 — 벨트가 비었을 때 재장전 판단(`NeedsReloadAnyRanged` 는 `CurrentAmmo` 만 봄), 벨트 수류탄에 따라 바뀌는 사격 패턴(`AbilityAoEPatternFromGrenadeOnBelt`).
+
+**후속 후보(기존 결함, 이번 업데이트와 무관)**: ① `FindAllReachableTiles_Delayed_Task` 는 다음 스텝에 완료되는데 메인 스레드에서 `Wait(100)` 하므로 마지막 로그 기준 7회 중 7회 타임아웃 — 매번 100ms 정지 후 폴백 ② 끼어들기 턴(`IInterruptTurnStartHandler`) 미구독 — 같은 라운드에 두 번 끼어들면 이전 턴 상태·캐시를 재사용 ③ 위치 의존 시전 제한(Blade Dance 계열: 적 인접 필요)은 이동 전 계획에서 제외됨 ④ `CanUseAbilityOn` 의 실패 사유가 LoS·면역도 `OutOfRange` 로 기록됨(로그 표시만)
+
+**별건**: AbilityDatabase 의 GUID 13개는 현재 게임에도 이전 덤프에도 없는 죽은 항목 (RunAndGun·FinestHour·Overwatch·Medikit 계열 등). 동작 영향은 없으나 정리 대상.

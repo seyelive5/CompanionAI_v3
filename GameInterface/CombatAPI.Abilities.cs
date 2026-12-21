@@ -8,7 +8,7 @@ using Kingmaker.EntitySystem;                     // EntityFact
 using Kingmaker.Mechanics.Damage;                 // DamageExtension.Contains
 using Kingmaker.EntitySystem.Entities;            // BaseUnitEntity
 using Kingmaker.Enums;                            // WeaponFamily
-using Kingmaker.Pathfinding;                      // PathfindingService
+using Kingmaker.Pathfinding;                      // TurnBasedPathfindingService
 using Kingmaker.UnitLogic.Abilities;              // AbilityData
 using Kingmaker.UnitLogic.Abilities.Components.CasterCheckers; // WarhammerAbilityManageResources
 using Kingmaker.UnitLogic.Buffs.Components;       // WarhammerFreeUltimateBuff
@@ -622,7 +622,7 @@ namespace CompanionAI_v3.GameInterface
                 }
 
                 // 게임의 Charge 경로 계산 API 사용
-                var path = PathfindingService.Instance.FindPathChargeTB_Blocking(
+                var path = TurnBasedPathfindingService.Instance.FindPathChargeTB_Blocking(
                     agent,
                     unit.Position,
                     targetPosition,
