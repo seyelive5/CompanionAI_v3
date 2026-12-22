@@ -424,7 +424,7 @@ namespace CompanionAI_v3.Planning.Plans
 
                     // ★ v3.0.98: MP 회복 능력 예측 (Blueprint에서 직접 읽어옴)
                     float expectedMP = AbilityDatabase.GetExpectedMPRecovery(postAction.Ability);
-                    if (expectedMP > 0)
+                    if (expectedMP > 0 && !situation.MovementBlocked)
                     {
                         remainingMP += expectedMP;
                         Log.Planning.Info($"[Support] Phase 7: {postAction.Ability.Name} will restore ~{expectedMP:F0} MP (predicted MP={remainingMP:F1})");

@@ -104,7 +104,7 @@ namespace CompanionAI_v3.Planning.Plans
                 if (currentIsRangedOnly && altSet.HasMeleeWeapon)
                 {
                     float meleeReach = altSet.PrimaryWeaponRange > 0 ? altSet.PrimaryWeaponRange : 2f;
-                    float mp = CombatAPI.GetCurrentMP(situation.Unit);
+                    float mp = situation.CurrentMP;
                     if (situation.NearestEnemyDistanceTiles > meleeReach + mp)
                     {
                         if (Main.IsDebugEnabled) Log.Planning.Debug($"[{RoleName}] ShouldSwitchFirst: Case 3 ranged→melee skip — " +
@@ -258,7 +258,7 @@ namespace CompanionAI_v3.Planning.Plans
             }
 
             // MP 남으면 전환 후 이동 가능 → 도달 가능으로 간주
-            float currentMP = CombatAPI.GetCurrentMP(situation.Unit);
+            float currentMP = situation.CurrentMP;
             if (currentMP > 0)
             {
                 if (Main.IsDebugEnabled) Log.Planning.Debug($"[{RoleName}] CanAlternateWeaponReach: MP={currentMP:F1} remaining, can move after switch");

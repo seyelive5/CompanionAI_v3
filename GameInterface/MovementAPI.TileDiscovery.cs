@@ -57,7 +57,8 @@ namespace CompanionAI_v3.GameInterface
             BaseUnitEntity unit,
             float? maxAP = null)
         {
-            if (unit == null) return new Dictionary<GraphNode, WarhammerPathPlayerCell>();
+            // 경로 계산 자체는 묶인 유닛에게도 칸을 돌려주지만, 게임은 실제 이동 단계에서 거부한다.
+            if (unit == null || !CombatAPI.CanMove(unit)) return new Dictionary<GraphNode, WarhammerPathPlayerCell>();
 
             try
             {
@@ -98,7 +99,7 @@ namespace CompanionAI_v3.GameInterface
             BaseUnitEntity unit,
             float? maxAP = null)
         {
-            if (unit == null) return new Dictionary<GraphNode, WarhammerPathAiCell>();
+            if (unit == null || !CombatAPI.CanMove(unit)) return new Dictionary<GraphNode, WarhammerPathAiCell>();
 
             try
             {

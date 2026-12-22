@@ -32,6 +32,9 @@ namespace CompanionAI_v3.GameInterface
             public int AlliesHit { get; set; }
             public bool IsSafe { get; set; }
             public List<BaseUnitEntity> AffectedUnits { get; set; } = new List<BaseUnitEntity>();
+
+            /// <summary>이 평가가 겨냥한 적. 방향이 바뀌면 맞는 유닛도 달라지므로 시전 대상은 반드시 이 유닛이어야 한다.</summary>
+            public BaseUnitEntity PrimaryTarget { get; set; }
         }
 
         /// <summary>
@@ -454,6 +457,24 @@ namespace CompanionAI_v3.GameInterface
             }
             catch { }
 
+            if (!IsImpactSafe(ability, fromPosition, casterEntity, target, allies, knownPattern, logBlocked)) return false;
+
+            // 무기 공격을 대신 실행하는 능력(현상금 청구 등)은 실제로 나가는 무기 공격도 따로 본다.
+            // 근접 공격을 싣는 능력은 순간이동 뒤에 베는 것이라 지금 자리 기준으로 판정할 수 없다.
+            var delivered = CombatAPI.FindDeliveredWeaponAttack(ability, casterEntity);
+            return delivered == null || delivered.IsMelee
+                || IsImpactSafe(delivered, fromPosition, casterEntity, target, allies, null, logBlocked);
+        }
+
+        private static bool IsImpactSafe(
+            AbilityData ability,
+            Vector3 fromPosition,
+            BaseUnitEntity casterEntity,
+            BaseUnitEntity target,
+            List<BaseUnitEntity> allies,
+            OrientedPatternData? knownPattern,
+            bool logBlocked)
+        {
             // AOE 반경 결정: GetAoERadius → GetPatternInfo 폴백
             float aoERadius = CombatAPI.GetAoERadius(ability);
             if (aoERadius <= 0)
@@ -477,7 +498,8 @@ namespace CompanionAI_v3.GameInterface
             bool isBurstForGate = CombatAPI.IsBurstAttack(ability);
             if (aoERadius <= 0 && !hasScatterDanger && !isBurstForGate)
             {
-                return IsChainAbilitySafeForTarget(ability, target, casterEntity, allies);
+                return IsShotLineSafe(ability, fromPosition, casterEntity, target, allies, logBlocked)
+                    && IsChainAbilitySafeForTarget(ability, target, casterEntity, allies);
             }
 
             if (CombatAPI.HitsOnlyEnemies(ability)) return true;
@@ -652,6 +674,19 @@ namespace CompanionAI_v3.GameInterface
             }
 
             return true;
+        }
+
+        private static bool IsShotLineSafe(
+            AbilityData ability, Vector3 fromPosition, BaseUnitEntity caster, BaseUnitEntity target,
+            List<BaseUnitEntity> allies, bool logBlocked)
+        {
+            if (caster == null || target == null || caster.IsPlayerEnemy) return true;
+
+            int behind = ShotLine.CountAlliesBehindTarget(ability, fromPosition, caster, target, allies);
+            if (behind <= AIConfig.GetAoEConfig().MaxPlayerAlliesHit) return true;
+            if (logBlocked && Main.IsDebugEnabled)
+                Log.Engine.Debug($"[AoESafety] Shot line unsafe: {ability.Name} -> {target.CharacterName}, {behind} allies behind target");
+            return false;
         }
 
         #region Chain Ability Safety (v3.9.24)
@@ -1114,7 +1149,8 @@ namespace CompanionAI_v3.GameInterface
         {
             var score = new AoEScore
             {
-                Position = primaryTarget.Position,  // 주 타겟 위치 저장 (타겟팅용)
+                Position = primaryTarget.Position,
+                PrimaryTarget = primaryTarget,
                 IsSafe = true
             };
 
@@ -1267,6 +1303,7 @@ namespace CompanionAI_v3.GameInterface
             var score = new AoEScore
             {
                 Position = primaryTarget.Position,
+                PrimaryTarget = primaryTarget,
                 IsSafe = true
             };
 

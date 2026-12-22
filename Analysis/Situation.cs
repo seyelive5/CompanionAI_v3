@@ -31,6 +31,12 @@ namespace CompanionAI_v3.Analysis
         /// <summary>이동 가능 여부</summary>
         public bool CanMove { get; set; }
 
+        /// <summary>
+        /// 이동력과 상관없이 움직일 수 없는 상태 (묶임, 또는 이번 턴 이동 설정이 거듭 실패).
+        /// 이때 CurrentMP 는 0 이고, 이동력을 되찾는 능력을 써도 움직일 수 없다.
+        /// </summary>
+        public bool MovementBlocked { get; set; }
+
         /// <summary>행동 가능 여부</summary>
         public bool CanAct { get; set; }
 
@@ -435,6 +441,7 @@ namespace CompanionAI_v3.Analysis
             CurrentAP = 0f;
             CurrentMP = 0f;
             CanMove = false;
+            MovementBlocked = false;
             CanAct = false;
             IsExtraTurn = false;           // ★ v3.111.8
 

@@ -1000,7 +1000,7 @@ namespace CompanionAI_v3.Planning.Plans
                     // ★ v3.0.98: MP 회복 능력 예측 (Blueprint에서 직접 읽어옴)
                     // 이 능력이 MP를 회복해줌을 예측해서 Phase 8 이동 가능하게 함
                     float expectedMP = AbilityDatabase.GetExpectedMPRecovery(postAction.Ability);
-                    if (expectedMP > 0)
+                    if (expectedMP > 0 && !situation.MovementBlocked)
                     {
                         remainingMP += expectedMP;
                         Log.Planning.Info($"[DPS] Phase 6: {postAction.Ability.Name} will restore ~{expectedMP:F0} MP (predicted MP={remainingMP:F1})");

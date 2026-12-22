@@ -93,6 +93,22 @@
       <HintPath>$(ManagedPath)\Kingmaker.EntitySystem.Stats.Base.dll</HintPath>
       <Private>False</Private>
     </Reference>
+    <Reference Include="ContextData">
+      <HintPath>$(ManagedPath)\ContextData.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="StatefulRandom">
+      <HintPath>$(ManagedPath)\StatefulRandom.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="Utility.DotNetExtensions">
+      <HintPath>$(ManagedPath)\Utility.DotNetExtensions.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="Kingmaker.UI.Models.Tooltip.Base">
+      <HintPath>$(ManagedPath)\Kingmaker.UI.Models.Tooltip.Base.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
     <Reference Include="StateHasher">
       <HintPath>$(ManagedPath)\StateHasher.dll</HintPath>
       <Private>False</Private>

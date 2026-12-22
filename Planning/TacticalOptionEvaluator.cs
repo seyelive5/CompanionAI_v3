@@ -515,7 +515,7 @@ namespace CompanionAI_v3.Planning
             // 공격 후 MP가 회복되므로 현재 MP=0이어도 후퇴 가능
             bool hasPostActionMPRecovery = false;
             float mpRecoveryBonus = 0f;
-            if (situation.AvailableBuffs != null)
+            if (situation.AvailableBuffs != null && !situation.MovementBlocked)
             {
                 for (int i = 0; i < situation.AvailableBuffs.Count; i++)
                 {

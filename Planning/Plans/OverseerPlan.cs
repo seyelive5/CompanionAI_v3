@@ -377,7 +377,7 @@ namespace CompanionAI_v3.Planning.Plans
 
                     // MP 회복 예측
                     float expectedMP = AbilityDatabase.GetExpectedMPRecovery(postAction.Ability);
-                    if (expectedMP > 0)
+                    if (expectedMP > 0 && !situation.MovementBlocked)
                     {
                         remainingMP += expectedMP;
                         Log.Planning.Info($"[Overseer] Phase 6: {postAction.Ability.Name} will restore ~{expectedMP:F0} MP");

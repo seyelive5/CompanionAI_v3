@@ -141,11 +141,11 @@ namespace CompanionAI_v3.Analysis
             // ★ v3.0.10: Commands.Empty 체크로 게임 상태가 완전히 업데이트된 후 분석됨
             // 따라서 게임 API 값을 직접 사용 (TurnState 값은 참조용)
             situation.CurrentAP = CombatAPI.GetCurrentAP(unit);
-            situation.CurrentMP = CombatAPI.GetCurrentMP(unit);
-            // MovementBlockedThisTurn: 이동 설정 실패 반복 후 이번 턴 이동 계획 차단 (TurnOrchestrator.NotifyMoveSetupFailed).
-            //   플래너는 CanMove 로 이동 여부를 판단하므로 여기서 미러해 제자리 플랜을 유도한다.
-            situation.CanMove = situation.CurrentMP > 0 && CombatAPI.CanMove(unit)
-                && !(turnState?.MovementBlockedThisTurn ?? false);
+            // 묶인 유닛에게도 게임은 이동력을 그대로 남겨 둔다. 쓸 수 없는 이동력이므로 플래너에게는 0 으로 보인다.
+            // MovementBlockedThisTurn 은 이동 설정이 거듭 실패한 턴이다 (TurnOrchestrator.NotifyMoveSetupFailed).
+            situation.MovementBlocked = !CombatAPI.CanMove(unit) || (turnState?.MovementBlockedThisTurn ?? false);
+            situation.CurrentMP = situation.MovementBlocked ? 0f : CombatAPI.GetCurrentMP(unit);
+            situation.CanMove = situation.CurrentMP > 0;
             situation.CanAct = CombatAPI.CanAct(unit);
 
             // ★ v3.111.12: Canonical API 기반 ExtraTurn 감지.
@@ -866,7 +866,9 @@ namespace CompanionAI_v3.Analysis
                         break;
 
                     case AbilityTiming.PostFirstAction:
-                        // ★ v3.34.0: 모든 PostFirstAction 스킬을 수집 (RunAndGun은 호환성 유지)
+                        // 움직일 수 없으면 이동력만 되찾는 능력은 AP 낭비다. AP 도 돌려주는 능력은 남긴다.
+                        if (situation.MovementBlocked && CombatAPI.GetAbilityMPRecovery(ability) > 0f
+                            && !AbilityFacts.Of(ability).Has(AbilityFact.SelfAP)) break;
                         situation.PostFirstActionAbilities.Add(ability);
                         if (AbilityDatabase.IsRunAndGun(ability) && situation.RunAndGunAbility == null)
                         {

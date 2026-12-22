@@ -628,9 +628,7 @@ namespace CompanionAI_v3.Planning.Planners
 
                     if (bestResult == null || !bestResult.IsSafe) continue;
 
-                    var primaryTarget = bestResult.AffectedUnits
-                        .FirstOrDefault(u => situation.Unit.CombatGroup.IsEnemy(u));
-
+                    var primaryTarget = bestResult.PrimaryTarget;
                     if (primaryTarget == null) continue;
 
                     bool isDangerousAoENoUnitTarget = AbilityDatabase.IsDangerousAoE(ability)
@@ -1057,6 +1055,7 @@ namespace CompanionAI_v3.Planning.Planners
                             aoEResult = new AoESafetyChecker.AoEScore
                             {
                                 Position = bestUnitTarget.Position,
+                                PrimaryTarget = bestUnitTarget,
                                 EnemiesHit = bestUnitTargetHits,
                                 IsSafe = true,
                                 Score = bestUnitTargetHits * 100f
@@ -1084,53 +1083,12 @@ namespace CompanionAI_v3.Planning.Planners
                                 $"AoE after reposition on {aoEResult.EnemiesHit} enemies",
                                 abilityCost);
                         }
-                        else if (isDirectional)
-                        {
-                            // 방향성: AffectedUnits에서 적 타겟 선택
-                            var primaryTarget = aoEResult.AffectedUnits?.Find(
-                                u => u != null && unit.CombatGroup.IsEnemy(u));
-                            if (primaryTarget != null)
-                            {
-                                bestAoEAction = PlannedAction.Attack(
-                                    aoeAbility, primaryTarget,
-                                    $"Directional AoE after reposition on {aoEResult.EnemiesHit} enemies",
-                                    abilityCost);
-                            }
-                            else
-                            {
-                                bestAoEAction = null; // 타겟 찾지 못함
-                            }
-                        }
                         else
                         {
-                            // Unit-targeted AoE
-                            var targetEntity = aoEResult.AffectedUnits?.Find(
-                                u => u != null && unit.CombatGroup.IsEnemy(u));
-                            if (targetEntity == null)
-                            {
-                                // AoEScore.Position에 저장된 적 위치로 가장 가까운 적 찾기
-                                foreach (var enemy in situation.Enemies)
-                                {
-                                    if (enemy != null && enemy.IsConscious &&
-                                        UnityEngine.Vector3.Distance(enemy.Position, aoEResult.Position) < 0.5f)
-                                    {
-                                        targetEntity = enemy;
-                                        break;
-                                    }
-                                }
-                            }
-
-                            if (targetEntity != null)
-                            {
-                                bestAoEAction = PlannedAction.Attack(
-                                    aoeAbility, targetEntity,
-                                    $"Unit AoE after reposition on {aoEResult.EnemiesHit} enemies",
-                                    abilityCost);
-                            }
-                            else
-                            {
-                                bestAoEAction = null;
-                            }
+                            bestAoEAction = aoEResult.PrimaryTarget == null ? null : PlannedAction.Attack(
+                                aoeAbility, aoEResult.PrimaryTarget,
+                                $"AoE after reposition on {aoEResult.EnemiesHit} enemies",
+                                abilityCost);
                         }
                     }
                 }

@@ -903,7 +903,7 @@ namespace CompanionAI_v3.Planning.Planners
                 float distToTarget = CombatCache.GetDistanceInTiles(situation.Unit, target);
                 float weaponRange = situation.PrimaryAttack != null
                     ? CombatAPI.GetAbilityRangeInTiles(situation.PrimaryAttack) : 1f;
-                float moveRange = CombatAPI.GetCurrentMP(situation.Unit);
+                float moveRange = situation.CurrentMP;
                 float reachRange = weaponRange + moveRange;
 
                 if (distToTarget > reachRange)

@@ -152,7 +152,7 @@ namespace CompanionAI_v3.GameInterface
         /// 게임의 피해 예측은 이런 능력의 전달 단계 안쪽을 보지 않아 0 을 돌려준다.
         /// 무기를 고르는 규칙은 ContextActionAttackWithFirstWeaponAbility.GetAbility 와 같다.
         /// </summary>
-        private static AbilityData FindDeliveredWeaponAttack(AbilityData ability, BaseUnitEntity caster)
+        internal static AbilityData FindDeliveredWeaponAttack(AbilityData ability, BaseUnitEntity caster)
         {
             var elements = ability.Blueprint?.ElementsArray;
             if (elements == null) return null;
@@ -160,11 +160,17 @@ namespace CompanionAI_v3.GameInterface
             foreach (var element in elements)
             {
                 if (!(element is ContextActionAttackWithFirstWeaponAbility attack)) continue;
-                var weapon = attack.useSecondWeapon ? caster.GetSecondaryHandWeapon() : caster.GetFirstWeapon();
-                var delivered = (weapon?.Shield?.Abilities ?? weapon?.Abilities)?.FirstOrDefault()?.Data;
+                var delivered = GetFirstWeaponAttack(caster, attack.useSecondWeapon);
                 if (delivered != null && delivered.Blueprint != ability.Blueprint) return delivered;
             }
             return null;
+        }
+
+        /// <summary>그 손에 든 무기의 첫 번째 공격.</summary>
+        private static AbilityData GetFirstWeaponAttack(BaseUnitEntity unit, bool secondHand)
+        {
+            var weapon = secondHand ? unit.GetSecondaryHandWeapon() : unit.GetFirstWeapon();
+            return (weapon?.Shield?.Abilities ?? weapon?.Abilities)?.FirstOrDefault()?.Data;
         }
 
         /// <summary>
