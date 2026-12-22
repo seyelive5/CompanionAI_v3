@@ -38,7 +38,6 @@ namespace CompanionAI_v3.Analysis
         // ── ScoreBuff ──
         private const float BUFF_BASE_SCORE = 50f;
         private const float ULTIMATE_BUFF_BONUS = 500f;
-        private const float NON_ULTIMATE_PENALTY = 1000f;
         private const float HEROIC_MANY_ENEMIES_BONUS = 30f;
         private const float HEROIC_FEW_ENEMIES_PENALTY = 10f;
         private const float RIGHTEOUS_FURY_BONUS = 20f;
@@ -160,27 +159,8 @@ namespace CompanionAI_v3.Analysis
 
             float score = BUFF_BASE_SCORE;
 
-            // ★ v3.8.40: 잠재력 초월(FreeUltimateBuff) 활성 시 궁극기 상세 점수 시스템
-            bool hasFreeUltimateBuff = CombatAPI.HasFreeUltimateBuff(situation.Unit);
-            bool isUltimate = CombatAPI.IsUltimateAbility(buff);
-
-            if (hasFreeUltimateBuff)
-            {
-                if (isUltimate)
-                {
-                    // 궁극기 기본 보너스 (추가 턴은 궁극기 사용을 위한 것)
-                    score += ULTIMATE_BUFF_BONUS;
-
-                    // ★ v3.8.40: 상세 분류 기반 점수
-                    score += ScoreUltimateByType(buff, situation);
-                }
-                else
-                {
-                    // 궁극기가 아님 = 큰 감점 (WarhammerAbilityRestriction으로 제한될 것)
-                    score -= NON_ULTIMATE_PENALTY;
-                    Log.Analysis.Debug($"[UtilityScorer] {buff.Name}: Non-ultimate during FreeUltimate turn - skipped");
-                }
-            }
+            bool isFreeUltimate = CombatAPI.IsUltimateAbility(buff) && CombatAPI.HasFreeUltimateBuff(situation.Unit);
+            if (isFreeUltimate) score += ULTIMATE_BUFF_BONUS + ScoreUltimateByType(buff, situation);
 
             // ★ v3.1.30: AP 효율 Response Curve 적용
             float cost = CombatAPI.GetAbilityAPCost(buff);
@@ -217,8 +197,8 @@ namespace CompanionAI_v3.Analysis
                     break;
 
                 case AbilityTiming.HeroicAct:
-                    // ★ v3.1.10: 사용 가능한 공격이 없으면 사용 불가
-                    bool hasAttacksForHeroic = situation.AvailableAttacks != null && situation.AvailableAttacks.Count > 0;
+                    // 쓸 수 있는 공격이 없으면 의미가 없다. 단 잠재력 초월은 궁극기 외의 공격을 모두 막으므로 예외다.
+                    bool hasAttacksForHeroic = isFreeUltimate || situation.AvailableAttacks != null && situation.AvailableAttacks.Count > 0;
                     if (!hasAttacksForHeroic)
                     {
                         score = SCORE_IMPOSSIBLE;

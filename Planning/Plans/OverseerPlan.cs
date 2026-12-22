@@ -130,7 +130,7 @@ namespace CompanionAI_v3.Planning.Plans
             // ══════════════════════════════════════════════════════════════
             // ★ v3.18.16: Phase 4.9 갭클로저 추적 → Phase 5.6 중복 방지
             bool didPlanGapCloserPhase49 = false;
-            TacticalEvaluation tacticalEval = EvaluateTacticalOptions(situation);
+            TacticalEvaluation tacticalEval = EvaluateTacticalOptions(actions, situation);
             if (tacticalEval != null && tacticalEval.WasEvaluated)
             {
                 bool shouldMoveBeforeAttack;
@@ -191,7 +191,7 @@ namespace CompanionAI_v3.Planning.Plans
             bool hasMoveInPlanOverseer = CollectionHelper.Any(actions, a => a.Type == ActionType.Move);
             if (!hasMoveInPlanOverseer)
             {
-                var clearMPRetreat = PlanPreemptiveRetreatForClearMPAbility(situation, ref remainingMP);
+                var clearMPRetreat = PlanPreemptiveRetreatForClearMPAbility(actions, situation, ref remainingMP);
                 if (clearMPRetreat != null)
                 {
                     actions.Add(clearMPRetreat);
@@ -323,6 +323,7 @@ namespace CompanionAI_v3.Planning.Plans
 
             // ★ v3.8.72: Hittable mismatch 사후 보정
             HandleHittableMismatch(situation, didPlanAttack, attackContext);
+            if (LeavesNoMP(actions, situation)) remainingMP = 0f;
 
             // ══════════════════════════════════════════════════════════════
             // ★ v3.18.0: Phase 5.6 — GapCloser 폴백 (근접 오버시어)

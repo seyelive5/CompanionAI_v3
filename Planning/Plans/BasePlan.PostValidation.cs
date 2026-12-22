@@ -32,6 +32,7 @@ namespace CompanionAI_v3.Planning.Plans
             ref bool didPlanAttack,
             ref float remainingAP)
         {
+            RemoveMovesWithoutMP(actions, situation);
             RemoveBuffsLostByMoving(actions, ref remainingAP);
 
             // 행동은 순서대로 실행되므로, 각 공격은 "그 시점에 서 있을 자리"에서 검증한다.
@@ -104,6 +105,36 @@ namespace CompanionAI_v3.Planning.Plans
                     boost, situation.Unit, $"Boost {actions[index].Ability.Name}", cost));
                 remainingAP -= cost;
                 Log.Planning.Info($"[{RoleName}] Boost {boost.Name} before {actions[index + 1].Ability.Name}");
+            }
+        }
+
+        /// <summary>
+        /// 계획한 행동을 마치면 MP 가 남지 않는가. MP 를 비우는 능력 뒤에는 회복 능력이 없는 한 움직일 수 없다.
+        /// </summary>
+        protected static bool LeavesNoMP(List<PlannedAction> actions, Situation situation)
+        {
+            bool spent = false;
+            foreach (var action in actions) spent = LeavesNoMP(action, situation, spent);
+            return spent;
+        }
+
+        private static bool LeavesNoMP(PlannedAction action, Situation situation, bool spentBefore)
+        {
+            if (action.Ability == null) return spentBefore;
+            if (CombatAPI.AbilityClearsMPAfterUse(action.Ability, situation.Unit)) return true;
+            return spentBefore && AbilityDatabase.GetExpectedMPRecovery(action.Ability) <= 0f;
+        }
+
+        private void RemoveMovesWithoutMP(List<PlannedAction> actions, Situation situation)
+        {
+            bool spent = false;
+            for (int i = 0; i < actions.Count; i++)
+            {
+                spent = LeavesNoMP(actions[i], situation, spent);
+                if (!spent || actions[i].Type != ActionType.Move) continue;
+
+                Log.Planning.Info($"[{RoleName}] Removed a move ({actions[i].Reason}): an earlier ability leaves no MP");
+                actions.RemoveAt(i--);
             }
         }
 
@@ -217,9 +248,9 @@ namespace CompanionAI_v3.Planning.Plans
         /// ★ v3.8.76: 전략 옵션 평가 (공격-이동 조합 선택)
         /// Emergency/Reload Phase 이후, 공격/이동 Phase 전에 호출
         /// </summary>
-        protected TacticalEvaluation EvaluateTacticalOptions(Situation situation)
+        protected TacticalEvaluation EvaluateTacticalOptions(List<PlannedAction> actions, Situation situation)
         {
-            if (!TacticalOptionEvaluator.ShouldEvaluate(situation))
+            if (LeavesNoMP(actions, situation) || !TacticalOptionEvaluator.ShouldEvaluate(situation))
                 return null;
 
             bool needsRetreat = ShouldRetreat(situation);

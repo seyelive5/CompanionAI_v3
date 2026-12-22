@@ -309,7 +309,7 @@ namespace CompanionAI_v3.Planning.Plans
             // 공격 전에 안전 위치로 이동해야 함 (BasePlan.PlanPreemptiveRetreatForClearMPAbility 활성화)
             if (!actions.Any(a => a.Type == ActionType.Move))
             {
-                var clearMPRetreat = PlanPreemptiveRetreatForClearMPAbility(situation, ref remainingMP);
+                var clearMPRetreat = PlanPreemptiveRetreatForClearMPAbility(actions, situation, ref remainingMP);
                 if (clearMPRetreat != null)
                 {
                     actions.Add(clearMPRetreat);
@@ -336,7 +336,7 @@ namespace CompanionAI_v3.Planning.Plans
             TacticalEvaluation tacticalEval = null;
             if (!alreadyMoved)
             {
-                tacticalEval = EvaluateTacticalOptions(situation);
+                tacticalEval = EvaluateTacticalOptions(actions, situation);
                 if (tacticalEval != null && tacticalEval.WasEvaluated)
                 {
                     bool shouldMoveBeforeAttack;
@@ -408,6 +408,7 @@ namespace CompanionAI_v3.Planning.Plans
 
             // ★ v3.8.72: Hittable mismatch 사후 보정
             HandleHittableMismatch(situation, didPlanAttack, attackContext);
+            if (LeavesNoMP(actions, situation)) remainingMP = 0f;
 
             // ★ v3.36.0: Phase 6.5 — 0 AP 공격 소진
             if (PlanZeroAPAttacks(actions, situation, plannedAbilityGuids, GetPlannedCasterPosition(actions, situation)))

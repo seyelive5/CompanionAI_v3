@@ -77,15 +77,22 @@ namespace CompanionAI_v3.Planning.Planners
             ? CombatAPI.GetEffectiveAPCost(Situation.PrimaryAttack)
             : _postMoveReserve;
 
-        /// <summary>이 차례에 쓸 때의 AP. 과충전 할인은 남은 중첩만큼만 되므로 계획에 이미 넣은 명령이 쓴 몫을 뺀다.</summary>
+        /// <summary>
+        /// 이 차례에 쓸 때의 AP. 게임이 알려 주는 비용에는 지금 걸린 할인이 들어 있지만, 할인은 명령을 내릴 때마다
+        /// 소모되므로(과충전은 중첩 하나, 나머지는 전부) 계획에 이미 넣은 명령이 쓴 몫을 되돌려 계산한다.
+        /// </summary>
         public float CostOf(AbilityData ability)
         {
             float cost = CombatAPI.GetEffectiveAPCost(ability);
-            int discounts = CombatAPI.GetBuffRank(Master, FamiliarAbilities.OverchargeBuff);
-            if (discounts == 0 || !FamiliarAbilities.IsDiscountedByOvercharge(ability)) return cost;
+            if (CombatAPI.HasBonusUsage(ability) || !FamiliarAbilities.IsDiscountedByOvercharge(ability)) return cost;
 
             int used = CollectionHelper.CountWhere(PlannedAbilities, FamiliarAbilities.IsDiscountedByOvercharge);
-            return used < discounts ? cost : Math.Max(cost, Math.Min(cost + 1f, ability.Blueprint.ActionPointCost));
+            if (used == 0) return cost;
+
+            int overcharge = CombatAPI.GetBuffRank(Master, FamiliarAbilities.OverchargeBuff);
+            bool singleUse = CollectionHelper.Any(FamiliarAbilities.SingleUseDiscountBuffs, b => CombatAPI.GetBuffRank(Master, b) > 0);
+            if (!singleUse && (overcharge == 0 || overcharge > used)) return cost;
+            return Math.Max(cost, ability.Blueprint.ActionPointCost - (overcharge > used ? 1f : 0f));
         }
 
         private List<AbilityData> PlannedAbilities

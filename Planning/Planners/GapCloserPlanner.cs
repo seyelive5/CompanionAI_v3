@@ -289,7 +289,8 @@ namespace CompanionAI_v3.Planning.Planners
         {
             int range = CombatAPI.GetAbilityRangeInTiles(ability);
             float distance = CombatCache.GetDistanceInTiles(situation.Unit, target);
-            if (distance > range + remainingMP + 1) return null;
+            // 이미 닿는 거리인데 못 쓰는 능력은 걸어가도 그대로다 (구역 안에서만 쓰는 무제한 거리 이동 등).
+            if (distance <= range || distance > range + remainingMP + 1) return null;
 
             var role = situation.CharacterSettings?.Role ?? AIRole.Auto;
             var walk = MovementAPI.FindMeleeAttackPositionSync(

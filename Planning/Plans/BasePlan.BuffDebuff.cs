@@ -81,9 +81,6 @@ namespace CompanionAI_v3.Planning.Plans
         protected PlannedAction PlanDefensiveBuff(Situation situation, ref float remainingAP)
             => BuffPlanner.PlanDefensiveBuff(situation, ref remainingAP, RoleName, _plannedBuffGuids);
 
-        protected PlannedAction PlanPositionalBuff(Situation situation, ref float remainingAP, HashSet<string> usedBuffGuids = null)
-            => BuffPlanner.PlanPositionalBuff(situation, ref remainingAP, usedBuffGuids ?? _plannedBuffGuids, RoleName);
-
         protected PlannedAction PlanStratagem(Situation situation, ref float remainingAP)
             => BuffPlanner.PlanStratagem(situation, ref remainingAP, RoleName);
 

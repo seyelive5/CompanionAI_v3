@@ -336,10 +336,16 @@ namespace CompanionAI_v3.Planning.Plans
                     return CreatePlanWithSnapshot(actions, TurnPriority.Critical,
                         $"{RoleName} ultimate (Transcend Potential)", situation);
                 }
-                Log.Planning.Info($"[{RoleName}] Ultimate failed during Transcend Potential - ending turn");
-                actions.Add(PlannedAction.EndTurn($"{RoleName} no ultimate available"));
-                return CreatePlanWithSnapshot(actions, TurnPriority.EndTurn,
-                    $"{RoleName} ultimate failed (Transcend Potential)", situation);
+
+                var approach = UltimateTargeting.PlanApproach(situation, RoleName);
+                if (approach != null)
+                {
+                    actions.Add(approach);
+                    return CreatePlanWithSnapshot(actions, TurnPriority.MoveAndAttack,
+                        $"{RoleName} approach for a free ultimate", situation);
+                }
+                // 쓸 궁극기가 없다고 턴을 버리지 않는다. 남은 이동이나 다른 능력은 평소대로 계획한다.
+                Log.Planning.Info($"[{RoleName}] No free ultimate usable - planning the turn normally");
             }
 
             // Phase 0.5: AoE Evacuation
@@ -464,7 +470,8 @@ namespace CompanionAI_v3.Planning.Plans
             int positionalBuffCount = 0;
             while (positionalBuffCount < MAX_POSITIONAL_BUFFS && remainingAP >= 1f)
             {
-                var positionalBuffAction = PlanPositionalBuff(situation, ref remainingAP, usedBuffGuids);
+                var positionalBuffAction = BuffPlanner.PlanPositionalBuff(
+                    actions, situation, ref remainingAP, usedBuffGuids, RoleName);
                 if (positionalBuffAction == null) break;
                 actions.Add(positionalBuffAction);
                 positionalBuffCount++;

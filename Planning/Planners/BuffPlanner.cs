@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Kingmaker;
 using Kingmaker.EntitySystem.Entities;
+using Kingmaker.Pathfinding;
 using Kingmaker.UnitLogic.Abilities;
 using Kingmaker.UnitLogic.Abilities.Blueprints;
 using Kingmaker.UnitLogic.Mechanics.Actions;
@@ -121,7 +122,7 @@ namespace CompanionAI_v3.Planning.Planners
             switch (targetType)
             {
                 case CombatAPI.UltimateTargetType.ImmediateAttack:
-                    var bestEnemy = situation.BestTarget ?? situation.NearestEnemy;
+                    var bestEnemy = UltimateTargeting.FindTarget(ability, situation);
                     if (bestEnemy != null) { target = new TargetWrapper(bestEnemy); targetDesc = bestEnemy.CharacterName; }
                     break;
 
@@ -982,7 +983,8 @@ namespace CompanionAI_v3.Planning.Planners
         /// - 각 능력의 실제 AOE 반경 사용
         /// - 역할 그룹별 최적 커버리지 위치 계산
         /// </summary>
-        public static PlannedAction PlanPositionalBuff(Situation situation, ref float remainingAP, HashSet<string> usedBuffGuids, string roleName)
+        public static PlannedAction PlanPositionalBuff(
+            List<PlannedAction> actions, Situation situation, ref float remainingAP, HashSet<string> usedBuffGuids, string roleName)
         {
             var positionalBuffs = situation.AvailablePositionalBuffs;
             if (positionalBuffs == null || positionalBuffs.Count == 0) return null;
@@ -995,6 +997,7 @@ namespace CompanionAI_v3.Planning.Planners
 
             // ★ v3.5.93: 역할별 아군 분류 (미리 한 번만 수행)
             var roleGroups = ClassifyAlliesByRole(allies);
+            var plannedZoneCells = CollectPlannedZoneCells(actions, situation.Unit);
 
             foreach (var buff in positionalBuffs)
             {
@@ -1064,39 +1067,31 @@ namespace CompanionAI_v3.Planning.Planners
 
                 if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] {buff.Name} ({zoneType}): radius={aoERadius:F1}m, targetGroup={targetGroup.Count} units");
 
-                // 겹침 체크 및 대체 위치 찾기
-                Vector3 targetPosition = preferredPosition;
-                if (CombatAPI.IsStrategistZoneAbility(buff))
+                var position = CombatAPI.FindZonePosition(
+                    buff, preferredPosition, plannedZoneCells, Mathf.CeilToInt(aoERadius * 2f));
+                if (position.HasValue)
                 {
-                    if (CombatAPI.IsPositionTooCloseToExistingZones(preferredPosition, aoERadius))
-                    {
-                        var nonOverlappingPos = CombatAPI.FindNonOverlappingZonePosition(buff, preferredPosition, aoERadius * 2f);
-                        if (nonOverlappingPos.HasValue)
-                        {
-                            targetPosition = nonOverlappingPos.Value;
-                            Log.Planning.Info($"[{roleName}] PositionalBuff: {buff.Name} adjusted position to avoid overlap");
-                        }
-                        else
-                        {
-                            if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] PositionalBuff: {buff.Name} skipped - no non-overlapping position found");
-                            usedBuffGuids?.Add(buffGuid);
-                            continue;
-                        }
-                    }
-                }
-
-                var target = new TargetWrapper(targetPosition);
-                string reason;
-                if (CombatAPI.CanUseAbilityOn(buff, target, out reason))
-                {
+                    var targetPosition = position.Value;
                     remainingAP -= cost;
                     usedBuffGuids?.Add(buffGuid);
                     Log.Planning.Info($"[{roleName}] PositionalBuff: {buff.Name} ({zoneType}, r={aoERadius:F1}m) at ({targetPosition.x:F1}, {targetPosition.z:F1})");
                     return PlannedAction.PositionalBuff(buff, targetPosition, $"{zoneType} zone", cost);
                 }
+                usedBuffGuids?.Add(buffGuid);  // 놓을 자리가 없다. 이번 계획에서 다시 찾지 않는다.
             }
 
             return null;
+        }
+
+        private static HashSet<CustomGridNodeBase> CollectPlannedZoneCells(List<PlannedAction> actions, BaseUnitEntity caster)
+        {
+            var cells = new HashSet<CustomGridNodeBase>();
+            foreach (var action in actions)
+            {
+                if (action.Target == null || !CombatAPI.IsStrategistZoneAbility(action.Ability)) continue;
+                cells.UnionWith(CombatAPI.GetAffectedNodes(action.Ability, action.Target.Point, caster.Position).Nodes);
+            }
+            return cells;
         }
 
         /// <summary>

@@ -9,7 +9,8 @@ using Kingmaker.UnitLogic;  // ★ v3.7.89: AOO API (GetEngagedByUnits 확장 �
 using Kingmaker.UnitLogic.Abilities;
 using Kingmaker.UnitLogic.Abilities.Blueprints;  // BlueprintAbility.UsingInThreateningAreaType
 using Kingmaker.UnitLogic.Mechanics.Actions;  // ★ v3.0.98: WarhammerContextActionRestoreActionPoints
-using Kingmaker.UnitLogic.Parts;               // ★ v3.5.22: UnitPartSpringAttack
+using Kingmaker.UnitLogic.Parts;
+using Kingmaker.Utility;
 using UnityEngine;
 using CompanionAI_v3.Data;      // BlueprintCache
 using CompanionAI_v3.Settings;  // RangePreference
@@ -525,31 +526,6 @@ namespace CompanionAI_v3.GameInterface
         #region Strategist Zones (v3.5.23)
 
         /// <summary>
-        /// ★ v3.5.23: 기존 전략가 구역들의 위치 가져오기
-        /// </summary>
-        public static List<(Vector3 position, string type)> GetExistingStrategistZones()
-        {
-            var zones = new List<(Vector3, string)>();
-
-            try
-            {
-                foreach (var areaEffect in Game.Instance.State.AreaEffects)
-                {
-                    if (areaEffect?.Blueprint?.IsStrategistAbility != true) continue;
-
-                    var zoneType = areaEffect.Blueprint.TacticsAreaEffectType.ToString();
-                    zones.Add((areaEffect.Position, zoneType));
-                }
-            }
-            catch (Exception ex)
-            {
-                if (Main.IsDebugEnabled) Log.Engine.Error(ex, $"[CombatAPI] GetExistingStrategistZones error");
-            }
-
-            return zones;
-        }
-
-        /// <summary>
         /// ★ v3.5.23: 전략가 구역 능력인지 확인
         /// </summary>
         public static bool IsStrategistZoneAbility(AbilityData ability)
@@ -568,87 +544,25 @@ namespace CompanionAI_v3.GameInterface
         }
 
         /// <summary>
-        /// ★ v3.5.23: 기존 전략가 구역과 너무 가까운지 확인 (거리 기반)
-        /// 정확한 패턴 겹침 체크는 게임이 하므로, 여기서는 거리 기반으로 대략적 체크
+        /// 구역을 놓을 수 있는, 원하는 자리에서 가장 가까운 칸. 게임은 전략가 구역끼리 한 칸도 겹치지 못하게 한다.
+        /// 이미 깔린 구역은 게임의 대상 검사가 걸러 주고, 이번 계획에서 먼저 놓을 구역의 칸은 plannedCells 로 받는다.
         /// </summary>
-        public static bool IsPositionTooCloseToExistingZones(Vector3 position, float minDistance = 6f)
+        public static Vector3? FindZonePosition(
+            AbilityData ability, Vector3 preferred, HashSet<CustomGridNodeBase> plannedCells, int searchRadius)
         {
-            try
-            {
-                var existingZones = GetExistingStrategistZones();
-                foreach (var zone in existingZones)
-                {
-                    if (Vector3.Distance(position, zone.position) < minDistance)
-                    {
-                        return true;
-                    }
-                }
-                return false;
-            }
-            catch (Exception ex)
-            {
-                if (Main.IsDebugEnabled) Log.Engine.Error(ex, $"[CombatAPI] IsPositionTooCloseToExistingZones error");
-                return false;
-            }
+            if (CanPlaceZone(ability, preferred, plannedCells)) return preferred;
+            if (!IsStrategistZoneAbility(ability) || !(preferred.GetNearestNodeXZ() is CustomGridNodeBase center)) return null;
+
+            foreach (var node in GridAreaHelper.GetNodesSpiralAround(center, default, searchRadius))
+                if (node != null && node.Walkable && CanPlaceZone(ability, node.Vector3Position, plannedCells))
+                    return node.Vector3Position;
+            return null;
         }
 
-        /// <summary>
-        /// ★ v3.5.23: 전략가 구역의 겹치지 않는 위치 찾기 (거리 기반)
-        /// </summary>
-        public static Vector3? FindNonOverlappingZonePosition(AbilityData ability, Vector3 preferredPosition, float searchRadius = 10f)
-        {
-            if (ability == null) return null;
-
-            try
-            {
-                // 전략가 구역이 아니면 그냥 선호 위치 반환
-                if (!IsStrategistZoneAbility(ability)) return preferredPosition;
-
-                // 기존 구역과 거리 체크
-                if (!IsPositionTooCloseToExistingZones(preferredPosition, 6f))
-                {
-                    return preferredPosition;
-                }
-
-                // 겹치면 주변에서 겹치지 않는 위치 탐색
-                var existingZones = GetExistingStrategistZones();
-                if (existingZones.Count == 0) return preferredPosition;
-
-                // 기존 구역들의 평균 중심에서 멀어지는 방향으로 오프셋
-                Vector3 avgCenter = Vector3.zero;
-                foreach (var zone in existingZones)
-                {
-                    avgCenter += zone.position;
-                }
-                avgCenter /= existingZones.Count;
-
-                Vector3 offsetDir = (preferredPosition - avgCenter).normalized;
-                if (offsetDir.magnitude < 0.1f)
-                {
-                    offsetDir = Vector3.forward;
-                }
-
-                // 점진적으로 거리를 늘려가며 겹치지 않는 위치 찾기
-                for (float offset = 3f; offset <= searchRadius; offset += 1.5f)
-                {
-                    Vector3 testPos = preferredPosition + offsetDir * offset;
-                    if (!IsPositionTooCloseToExistingZones(testPos, 6f))
-                    {
-                        Log.Engine.Info($"[CombatAPI] Found non-overlapping position at offset {offset:F1}m");
-                        return testPos;
-                    }
-                }
-
-                // 찾지 못하면 null
-                if (Main.IsDebugEnabled) Log.Engine.Debug($"[CombatAPI] Could not find non-overlapping position for {ability.Name}");
-                return null;
-            }
-            catch (Exception ex)
-            {
-                if (Main.IsDebugEnabled) Log.Engine.Error(ex, $"[CombatAPI] FindNonOverlappingZonePosition error");
-                return null;
-            }
-        }
+        private static bool CanPlaceZone(AbilityData ability, Vector3 position, HashSet<CustomGridNodeBase> plannedCells)
+            => (plannedCells.Count == 0 || !IsStrategistZoneAbility(ability)
+                || !GetAffectedNodes(ability, position, ability.Caster.Position).Nodes.Any(plannedCells.Contains))
+               && CanUseAbilityOn(ability, new TargetWrapper(position), out _);
 
         #endregion
     }

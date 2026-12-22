@@ -105,6 +105,14 @@ namespace CompanionAI_v3.Data
 
         /// <summary>과충전 효과. 중첩마다 이 무리의 능력 하나가 AP 를 1 덜 쓴다.</summary>
         public const string OverchargeBuff = "cbe6b8d3b1c140c081eec0621914482c";
+        /// <summary>같은 무리의 능력을 한 번 싸게(또는 공짜로) 해 주고 사라지는 효과.</summary>
+        public static readonly string[] SingleUseDiscountBuffs =
+        {
+            "69b341debdc748cd8e4915167bcb8ca1",  // 제국 세계 출신 특성
+            "190edccb0fc44365b2f37dc282557fd4",  // 승천 특성
+            "37e9257ba57b49b7bbc9459dadbfa540",  // 주인 특성
+            "696ffc80eb824def8cc0b739aa0149c0",  // 복스 비컨
+        };
         private const string DiscountedGroup = "6b9a39059860455c817e4bde3e00dccf";
 
         public static bool IsDiscountedByOvercharge(AbilityData ability)

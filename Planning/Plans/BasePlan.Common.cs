@@ -220,8 +220,11 @@ namespace CompanionAI_v3.Planning.Plans
         /// ★ v3.0.56: ClearMPAfterUse 능력 사용 전 선제적 후퇴 계획
         /// 위험 상황에서 MP를 전부 소모하는 능력을 쓰기 전에 먼저 안전 확보
         /// </summary>
-        protected PlannedAction PlanPreemptiveRetreatForClearMPAbility(Situation situation, ref float remainingMP)
+        protected PlannedAction PlanPreemptiveRetreatForClearMPAbility(
+            List<PlannedAction> actions, Situation situation, ref float remainingMP)
         {
+            if (LeavesNoMP(actions, situation)) return null;
+
             // 이미 이동했거나 이동 불가
             if (situation.HasMovedThisTurn || !situation.CanMove || situation.CurrentMP <= 0)
                 return null;
@@ -245,25 +248,6 @@ namespace CompanionAI_v3.Planning.Plans
             }
 
             return retreatAction;
-        }
-
-        /// <summary>
-        /// ★ v3.0.56: ClearMPAfterUse 능력이 있고 위험 상황인지 확인
-        /// </summary>
-        protected bool ShouldPrioritizeSafetyForClearMPAbility(Situation situation)
-        {
-            // ClearMPAfterUse 능력 존재 확인
-            bool hasClearMPAbility = CollectionHelper.Any(situation.AvailableAttacks,
-                a => CombatAPI.AbilityClearsMPAfterUse(a, situation.Unit));  // ★ v3.8.88
-
-            if (!hasClearMPAbility) return false;
-
-            // 역할별 안전 가중치
-            float safetyWeight = UtilityScorer.GetRoleSafetyWeight(situation);
-            if (safetyWeight < 0.4f) return false;  // Tank는 무시
-
-            // 위험 상황 또는 적이 가까우면 true
-            return situation.IsInDanger || situation.NearestEnemyDistanceTiles < situation.MinSafeDistance;
         }
 
         /// <summary>

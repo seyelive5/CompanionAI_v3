@@ -144,6 +144,21 @@ namespace CompanionAI_v3.GameInterface
             }
         }
 
+        /// <summary>이번에 가서 설 수 있는 칸을 이동 거리가 짧은 순서로. 지금 서 있는 칸은 뺀다.</summary>
+        public static List<CustomGridNodeBase> FindStandableNodesByDistance(BaseUnitEntity unit, float mp, bool avoidHazards)
+        {
+            var tiles = FindAllReachableTilesSync(unit, mp);
+            var nodes = new List<CustomGridNodeBase>();
+            foreach (var tile in tiles)
+            {
+                if (!tile.Value.IsCanStand || !(tile.Key is CustomGridNodeBase node) || node == unit.CurrentUnwalkableNode) continue;
+                if (avoidHazards && CombatAPI.IsPositionInHazardZone(node.Vector3Position, unit)) continue;
+                nodes.Add(node);
+            }
+            nodes.Sort((a, b) => tiles[a].Length.CompareTo(tiles[b].Length));
+            return nodes;
+        }
+
         /// <summary>
         /// ★ v3.8.13: WarhammerPathPlayerCell → WarhammerPathAiCell 변환 (폴백용)
         /// ★ v3.9.42: threatsDict가 있으면 각 노드의 AoE/AoO 위협 데이터 복원

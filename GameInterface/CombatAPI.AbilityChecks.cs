@@ -769,8 +769,9 @@ namespace CompanionAI_v3.GameInterface
                 // ★ 핵심: GetUnavailabilityReasons() 사용 - v2.2와 동일
                 // yield 기반 IEnumerable — 단일 pass 로 모든 판정 플래그를 동시에 계산.
                 // 빈 경우(능력 사용 가능 = 대부분)는 무할당; 이유가 있을 때만 list materialize.
-                bool onlyOnCooldown = true;
-                bool onlyDesperateMeasureRoundLimit = true;
+                // 게임이 사유로 붙이지만 실제로는 허용할 수도 있는 것만 있는가: 보너스 사용이 남은 재사용 대기,
+                // 누군가 필사의 수단을 쓴 라운드의 영웅적 행위(막히는 것은 필사의 수단뿐이다).
+                bool onlyWaivableReasons = true;
                 List<AbilityData.UnavailabilityReasonType> unavailabilityReasons = null;
                 foreach (var r in ability.GetUnavailabilityReasons())
                 {
@@ -779,33 +780,18 @@ namespace CompanionAI_v3.GameInterface
                     unavailabilityReasons.Add(r);
 
                     if (r != AbilityData.UnavailabilityReasonType.IsOnCooldown &&
-                        r != AbilityData.UnavailabilityReasonType.IsOnCooldownUntilEndOfCombat)
-                        onlyOnCooldown = false;
-                    if (r != AbilityData.UnavailabilityReasonType.IsDesperateMeasureUsedThisRound)
-                        onlyDesperateMeasureRoundLimit = false;
+                        r != AbilityData.UnavailabilityReasonType.IsOnCooldownUntilEndOfCombat &&
+                        r != AbilityData.UnavailabilityReasonType.IsDesperateMeasureUsedThisRound)
+                        onlyWaivableReasons = false;
                 }
 
                 if (unavailabilityReasons != null)
                 {
-                    // ★ v3.1.11: 쿨다운이어도 보너스 사용이 있으면 허용
-                    // IsAvailable은 IsBonusUsage를 체크하므로, IsAvailable=true면 보너스 사용 가능
-                    if (onlyOnCooldown && ability.IsAvailable)
+                    if (onlyWaivableReasons && ability.IsAvailable)
                     {
-                        // 쿨다운이지만 보너스 사용 가능 (런 앤 건 등)
-                        if (Main.IsDebugEnabled) Log.Engine.Debug($"[CombatAPI] IsAbilityAvailable: {ability.Name} on cooldown but has bonus usage");
+                        if (Main.IsDebugEnabled)
+                            Log.Engine.Debug($"[CombatAPI] IsAbilityAvailable: {ability.Name} allowed by the game despite {string.Join(", ", unavailabilityReasons)}");
                         return true;
-                    }
-
-                    // 이번 라운드에 누군가 DesperateMeasure 를 쓰면 게임은 모든 궁극기에 이 사유를 붙인다.
-                    // 잠재력 초월(SoulMarkHope4)의 WarhammerFreeUltimateBuff 보유자는 이 제한을 우회한다.
-                    if (onlyDesperateMeasureRoundLimit)
-                    {
-                        var caster = ability.Caster;
-                        if (caster != null && caster.Facts.HasComponent<WarhammerFreeUltimateBuff>(null))
-                        {
-                            if (Main.IsDebugEnabled) Log.Engine.Debug($"[CombatAPI] IsAbilityAvailable: {ability.Name} has WarhammerFreeUltimateBuff - bypassing round limit");
-                            return true;
-                        }
                     }
 
                     foreach (var r in unavailabilityReasons)

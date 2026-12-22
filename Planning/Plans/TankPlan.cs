@@ -435,7 +435,7 @@ namespace CompanionAI_v3.Planning.Plans
             // Phase 4.9: 전략 옵션 평가 (공격 전 이동 필요 여부 결정)
             // ★ v3.8.76: TacticalOptionEvaluator
             // ══════════════════════════════════════════════════════════════
-            TacticalEvaluation tacticalEval = EvaluateTacticalOptions(situation);
+            TacticalEvaluation tacticalEval = EvaluateTacticalOptions(actions, situation);
             if (tacticalEval != null && tacticalEval.WasEvaluated)
             {
                 bool shouldMoveBeforeAttack;
@@ -568,6 +568,7 @@ namespace CompanionAI_v3.Planning.Plans
 
             // ★ v3.8.72: Hittable mismatch 사후 보정
             HandleHittableMismatch(situation, didPlanAttack, attackContext);
+            if (LeavesNoMP(actions, situation)) remainingMP = 0f;
 
             // ★ v3.36.0: Phase 5.8 — 0 AP 공격 소진
             if (PlanZeroAPAttacks(actions, situation, plannedAbilityGuids, GetPlannedCasterPosition(actions, situation)))

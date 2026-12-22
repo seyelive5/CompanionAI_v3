@@ -129,7 +129,7 @@ namespace CompanionAI_v3.Planning.Plans
             // ══════════════════════════════════════════════════════════════
             bool deferRetreat = false;
 
-            TacticalEvaluation tacticalEval = EvaluateTacticalOptions(situation);
+            TacticalEvaluation tacticalEval = EvaluateTacticalOptions(actions, situation);
 
             if (tacticalEval != null && tacticalEval.WasEvaluated)
             {
@@ -729,7 +729,7 @@ namespace CompanionAI_v3.Planning.Plans
             bool hasMoveBeforeAttack = CollectionHelper.Any(actions, a => a.Type == ActionType.Move);
             if (!hasMoveBeforeAttack)
             {
-                var clearMPRetreat = PlanPreemptiveRetreatForClearMPAbility(situation, ref remainingMP);
+                var clearMPRetreat = PlanPreemptiveRetreatForClearMPAbility(actions, situation, ref remainingMP);
                 if (clearMPRetreat != null)
                 {
                     actions.Add(clearMPRetreat);
@@ -879,7 +879,9 @@ namespace CompanionAI_v3.Planning.Plans
 
             // ★ v3.19.2: TurnEnding AP 복원 불필요 — budget.CanAfford()가 예약을 내부 처리
 
-            // ★ v3.0.87: Phase 5 종료 후 상태 로깅
+            // 앞 단계(킬 시퀀스, DoT 강화)가 넣은 공격도 공격이다. 빼먹으면 공격에 실패한 것으로 보고 돌진을 찾아 헤맨다.
+            didPlanAttack |= CollectionHelper.Any(actions, a => a.Type == ActionType.Attack);
+
             if (!didPlanAttack)
             {
                 if (Main.IsDebugEnabled) Log.Planning.Debug($"[DPS] Phase 5 exit: No attacks planned. AP={remainingAP:F1}, HasHittable={situation.HasHittableEnemies}");
@@ -891,6 +893,7 @@ namespace CompanionAI_v3.Planning.Plans
 
             // ★ v3.8.72: Hittable mismatch 사후 보정 (GapCloser/콤보 시도 전에 실행)
             HandleHittableMismatch(situation, didPlanAttack, attackContext);
+            if (LeavesNoMP(actions, situation)) remainingMP = 0f;
 
             // ★ v3.1.22: Phase 5.5: 콤보 후속 능력 (DOT 적용 후 DOT 강화)
             // Phase 5에서 콤보 선행 능력(예: Inferno)을 사용했으면, 이제 후속 능력(예: Shape Flames) 사용

@@ -163,7 +163,8 @@ namespace CompanionAI_v3.Planning.Planners
             var ability = ctx.Find(FamiliarCommand.Rush);
             if (ability == null || ctx.MasterMoves || !ctx.Situation.CanMove || ctx.RemainingMP < 1f) return;
 
-            var lookouts = FindLookouts(ctx);
+            var lookouts = MovementAPI.FindStandableNodesByDistance(
+                ctx.Master, ctx.RemainingMP, avoidHazards: !ctx.Situation.NeedsAoEEvacuation);
             int checksLeft = MaxSightChecks;
             CustomGridNodeBase lastLookout = null;
             bool Commands(CustomGridNodeBase lookout, CustomGridNodeBase cell)
@@ -189,21 +190,6 @@ namespace CompanionAI_v3.Planning.Planners
             if (post == null) return;
             ctx.Add(PlannedAction.Move(post.Vector3Position, "Move to order an eagle rush"));
             ctx.ReplanAfter = true;
-        }
-
-        /// <summary>주인이 이번에 가서 설 수 있는 칸, 가까운 순서.</summary>
-        private static List<CustomGridNodeBase> FindLookouts(FamiliarPlanContext ctx)
-        {
-            var tiles = MovementAPI.FindAllReachableTilesSync(ctx.Master, ctx.RemainingMP);
-            var lookouts = new List<CustomGridNodeBase>();
-            foreach (var tile in tiles)
-            {
-                if (!tile.Value.IsCanStand || !(tile.Key is CustomGridNodeBase node) || node == ctx.MasterNode) continue;
-                if (!ctx.Situation.NeedsAoEEvacuation && CombatAPI.IsPositionInHazardZone(node.Vector3Position, ctx.Master)) continue;
-                lookouts.Add(node);
-            }
-            lookouts.Sort((a, b) => tiles[a].Length.CompareTo(tiles[b].Length));
-            return lookouts;
         }
 
         private static void AddStrike(FamiliarPlanContext ctx, Strike strike)
