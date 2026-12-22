@@ -4,6 +4,8 @@ using Kingmaker.EntitySystem.Entities;
 using Kingmaker.Pathfinding;
 using Kingmaker.UnitLogic.Abilities;
 using Kingmaker.Utility;
+using Kingmaker.View.Covers;
+using Pathfinding;
 using UnityEngine;
 using CompanionAI_v3.Analysis;
 using CompanionAI_v3.Core;
@@ -29,9 +31,8 @@ namespace CompanionAI_v3.Planning.Planners
         /// <summary>대상 뒤쪽으로 빗나간 사격이 닿을 만한 거리와 방향 폭.</summary>
         private const float ConeTiles = 8f;
         private const float ConeDot = 0.7f;
-        /// <summary>적이 지점에서 이만큼 떨어져 있어도 돌진 경로 후보를 만들 수 있게 두는 여유.</summary>
-        private const int RushSearchMargin = 5;
-        private const int RushSearchLimit = 60;
+        /// <summary>주인을 옮겨 돌진을 시킬 때, 어디서도 보이지 않는 시작점을 이만큼 만나면 그만 찾는다.</summary>
+        private const int MaxHiddenStarts = 10;
 
         private struct Strike
         {
@@ -50,6 +51,10 @@ namespace CompanionAI_v3.Planning.Planners
             if (protectFirst) TryScreen(ctx, 0f);
             if (ctx.PetGuarding && !obstructing) return;
 
+            // 공격하면 아군을 감싸던 활공 엄호가 풀린다.
+            bool screening = FamiliarPlanner.IsGuardingEndangeredAlly(ctx, ScreeningBuff, ScreenedBuff);
+            if (protectFirst && screening) return;
+
             var strike = PickStrike(ctx);
             bool attacked = strike.HasValue && strike.Value.Hits >= 2;
             if (attacked) AddStrike(ctx, strike.Value);
@@ -61,7 +66,6 @@ namespace CompanionAI_v3.Planning.Planners
             }
             if (obstructing && !attacked) return;
 
-            bool screening = FamiliarPlanner.IsGuardingEndangeredAlly(ctx, ScreeningBuff, ScreenedBuff);
             bool obstructed = !screening && TryObstruct(ctx, attacked ? ctx.AttackReserve : 0f);
             if (attacked || obstructed) return;
 
@@ -78,7 +82,8 @@ namespace CompanionAI_v3.Planning.Planners
         private static Strike? PickStrike(FamiliarPlanContext ctx)
         {
             var dive = FindBlindingStrike(ctx);
-            var rush = FindRush(ctx, out _);
+            var rushCommand = ctx.Find(FamiliarCommand.Rush);
+            var rush = FindRush(ctx, rushCommand, cell => CanOrderFrom(ctx, rushCommand, ctx.MasterNode, cell));
             if (dive.HasValue && rush.HasValue) return dive.Value.Value >= rush.Value.Value ? dive : rush;
             return dive ?? rush;
         }
@@ -115,57 +120,84 @@ namespace CompanionAI_v3.Planning.Planners
             candidates.Sort((a, b) => b.Value.CompareTo(a.Value));
             foreach (var candidate in candidates)
             {
-                if (CombatAPI.CanUseAbilityOnPoint(ability, candidate.To, out _)) return candidate;
+                if (!CombatAPI.CanTargetPointFromPosition(ability, ctx.MasterNode, candidate.To, out _)) continue;
+                if (IsSoaring(ctx) || EagleRush.CanFlyTo(ctx.Pet, candidate.To.GetNearestNodeXZ() as CustomGridNodeBase)) return candidate;
             }
             return null;
         }
 
-        /// <summary>두 지점 사이를 날아가며 길 위의 적을 모두 때린다.</summary>
-        private static Strike? FindRush(FamiliarPlanContext ctx, out AbilityData ability)
+        /// <summary>두 지점 사이를 돌진하며 길 위의 적을 모두 때린다.</summary>
+        private static Strike? FindRush(FamiliarPlanContext ctx, AbilityData ability, Func<CustomGridNodeBase, bool> canOrder)
         {
-            ability = ctx.Find(FamiliarCommand.Rush);
             if (ability == null) return null;
 
-            var masterNode = ctx.MasterNode;
-            if (masterNode == null) return null;
-            if (!PointTargetingHelper.FindBestAerialRushPath(
-                    masterNode, ctx.Master.SizeRect, RushSearchTiles(ctx), CombatAPI.GetMultiTargetPoint2RangeInTiles(ability),
-                    StrikableEnemies(ctx), out var from, out var to, PetNode(ctx), ctx.Pet)
-                || from == null || to == null)
-                return null;
-
-            int hits = CountOnLine(ctx, from.Vector3Position, to.Vector3Position);
-            if (hits == 0) return null;
+            var route = EagleRush.Find(ability, ctx.Pet, ctx.Situation.Enemies.FindAll(e => IsStrikable(ctx, e)), canOrder);
+            if (route == null) return null;
             return new Strike
             {
                 Ability = ability,
-                From = from.Vector3Position,
-                To = to.Vector3Position,
+                From = route.Value.From,
+                To = route.Value.To,
                 IsRush = true,
-                Hits = hits,
-                Value = hits * (IsSoaring(ctx) ? 2f : 1f)
+                Hits = route.Value.Hits,
+                Value = route.Value.Hits * (IsSoaring(ctx) ? 2f : 1f)
             };
         }
 
-        /// <summary>주인도 사역마도 지금 자리에서 할 수 있는 것이 없을 때, 돌진을 시킬 수 있는 자리로 주인을 옮긴다.</summary>
+        /// <summary>주인이 masterCell 에 있을 때 cell 을 돌진의 시작점으로 고를 수 있는가. 주인의 시야와 독수리에게서 잰 사거리를 본다.</summary>
+        private static bool CanOrderFrom(FamiliarPlanContext ctx, AbilityData rush, CustomGridNodeBase masterCell, CustomGridNodeBase cell)
+            => Sees(ctx, rush, masterCell, cell)
+               && CombatAPI.CanTargetPointFromPosition(rush, masterCell, cell.Vector3Position, out _);
+
+        /// <summary>전체 검사보다 훨씬 싼 시야 검사. 많은 칸을 먼저 거른다.</summary>
+        private static bool Sees(FamiliarPlanContext ctx, AbilityData rush, CustomGridNodeBase masterCell, CustomGridNodeBase cell)
+            => masterCell != null
+               && (!rush.NeedLoS || LosCalculations.HasLos(masterCell, ctx.Master.SizeRect, cell, default(IntRect)));
+
+        /// <summary>
+        /// 주인도 사역마도 지금 자리에서 할 수 있는 것이 없을 때, 돌진의 시작점이 보이는 자리로 주인을 옮긴다.
+        /// 거리는 독수리에게서 재므로 주인이 다가갈 필요는 없고 시야만 트이면 된다.
+        /// </summary>
         private static void TryMoveForRush(FamiliarPlanContext ctx)
         {
             var ability = ctx.Find(FamiliarCommand.Rush);
-            var masterNode = ctx.Master.CurrentUnwalkableNode;
-            if (ability == null || masterNode == null || ctx.MasterMoves || !ctx.Situation.CanMove || ctx.RemainingMP < 1f) return;
+            if (ability == null || ctx.MasterMoves || !ctx.Situation.CanMove || ctx.RemainingMP < 1f) return;
 
-            if (!PointTargetingHelper.FindBestMasterPositionForAerialRush(
-                    masterNode, ctx.Master.SizeRect, (int)ctx.RemainingMP, RushSearchTiles(ctx),
-                    CombatAPI.GetMultiTargetPoint2RangeInTiles(ability), StrikableEnemies(ctx),
-                    out var destination, out _, out _, PetNode(ctx), ctx.Pet)
-                || destination == null)
-                return;
+            var lookouts = FindLookouts(ctx);
+            var lookoutFor = new Dictionary<Vector3, CustomGridNodeBase>();
+            int hidden = 0;
+            bool HasLookout(CustomGridNodeBase cell)
+            {
+                if (hidden >= MaxHiddenStarts) return false;
+                var lookout = lookouts.Find(node => Sees(ctx, ability, node, cell));
+                if (lookout == null || !CanOrderFrom(ctx, ability, lookout, cell))
+                {
+                    hidden++;
+                    return false;
+                }
+                lookoutFor[cell.Vector3Position] = lookout;
+                return true;
+            }
 
-            Vector3 position = destination.Vector3Position;
-            if (!ctx.Situation.NeedsAoEEvacuation && CombatAPI.IsPositionInHazardZone(position, ctx.Master)) return;
-
-            ctx.Add(PlannedAction.Move(position, "Move to order an eagle rush"));
+            var rush = FindRush(ctx, ability, HasLookout);
+            if (rush == null) return;
+            ctx.Add(PlannedAction.Move(lookoutFor[rush.Value.From].Vector3Position, "Move to order an eagle rush"));
             ctx.ReplanAfter = true;
+        }
+
+        /// <summary>주인이 이번에 가서 설 수 있는 칸, 가까운 순서.</summary>
+        private static List<CustomGridNodeBase> FindLookouts(FamiliarPlanContext ctx)
+        {
+            var tiles = MovementAPI.FindAllReachableTilesSync(ctx.Master, ctx.RemainingMP);
+            var lookouts = new List<CustomGridNodeBase>();
+            foreach (var tile in tiles)
+            {
+                if (!tile.Value.IsCanStand || !(tile.Key is CustomGridNodeBase node) || node == ctx.MasterNode) continue;
+                if (!ctx.Situation.NeedsAoEEvacuation && CombatAPI.IsPositionInHazardZone(node.Vector3Position, ctx.Master)) continue;
+                lookouts.Add(node);
+            }
+            lookouts.Sort((a, b) => tiles[a].Length.CompareTo(tiles[b].Length));
+            return lookouts;
         }
 
         private static void AddStrike(FamiliarPlanContext ctx, Strike strike)
@@ -173,37 +205,11 @@ namespace CompanionAI_v3.Planning.Planners
             float cost = ctx.CostOf(strike.Ability);
             if (strike.IsRush)
                 ctx.Add(PlannedAction.TwoTargetCommand(strike.Ability, new TargetWrapper(strike.From), strike.To,
-                    $"Rush through {strike.Hits} enemies", cost, needsEnemyOnLine: true));
+                    $"Rush through {strike.Hits} enemies", cost));
             else
                 ctx.Add(PlannedAction.PositionalBuff(strike.Ability, strike.To, $"Blinding strike on {strike.Hits} enemies", cost));
             ctx.PetPosition = strike.To;
         }
-
-        private static int RushSearchTiles(FamiliarPlanContext ctx)
-        {
-            float farthest = 0f;
-            foreach (var enemy in ctx.Situation.Enemies)
-            {
-                if (enemy != null && enemy.IsConscious)
-                    farthest = Math.Max(farthest, CombatCache.GetDistanceInTiles(ctx.Master, enemy));
-            }
-            return Math.Min((int)farthest + RushSearchMargin, RushSearchLimit);
-        }
-
-        private static int CountOnLine(FamiliarPlanContext ctx, Vector3 from, Vector3 to)
-        {
-            var strikable = StrikableEnemies(ctx);
-            var agent = ctx.Pet.MaybeMovementAgent;
-            return agent != null
-                ? PointTargetingHelper.CountEnemiesInChargePath(from, to, strikable, agent)
-                : PointTargetingHelper.CountEnemiesInChargePath(from, to, strikable);
-        }
-
-        private static CustomGridNodeBase PetNode(FamiliarPlanContext ctx)
-            => ctx.PetPosition.GetNearestNodeXZ() as CustomGridNodeBase;
-
-        private static List<BaseUnitEntity> StrikableEnemies(FamiliarPlanContext ctx)
-            => ctx.Situation.Enemies.FindAll(e => IsStrikable(ctx, e));
 
         private static bool IsStrikable(FamiliarPlanContext ctx, BaseUnitEntity enemy)
             => enemy != null && enemy.IsConscious && !CombatAPI.IsTargetImmuneToDamage(enemy, ctx.Pet);
@@ -243,7 +249,7 @@ namespace CompanionAI_v3.Planning.Planners
             if (tracking != null) ctx.Command(tracking, "Turn the obstructed enemy's shots on its allies");
 
             ctx.Add(PlannedAction.TwoTargetCommand(ability, new TargetWrapper(target), cell,
-                $"Obstruct {target.CharacterName} ({bestBehind} enemies behind)", cost, needsEnemyOnLine: false));
+                $"Obstruct {target.CharacterName} ({bestBehind} enemies behind)", cost));
             ctx.PetPosition = cell;
             ctx.PetGuarding = true;
             return true;
@@ -270,7 +276,7 @@ namespace CompanionAI_v3.Planning.Planners
             foreach (var node in CellsBeside(ctx, ally))
             {
                 ctx.Add(PlannedAction.TwoTargetCommand(screen, new TargetWrapper(ally), node.Vector3Position,
-                    reason, ctx.CostOf(screen), needsEnemyOnLine: false));
+                    reason, ctx.CostOf(screen)));
                 ctx.PetPosition = node.Vector3Position;
                 ctx.PetGuarding = true;
                 return;

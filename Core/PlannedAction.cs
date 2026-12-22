@@ -64,10 +64,10 @@ namespace CompanionAI_v3.Core
 
         /// <summary>
         /// 이 공격이 "적이 있어야" 유효한지 여부 (기본 true).
-        /// true  = 빈 자리/빈 라인 시전 차단 대상. Point 또는 AllTargets(차지 라인) 공격이
-        ///          실행·replan 시점에 대상 지점/경로에 의식 있는 적이 0이면 실패 → replan.
+        /// true  = 빈 자리 시전 차단 대상. Point 공격이
+        ///          실행·replan 시점에 대상 지점에 의식 있는 적이 0이면 실패 → replan.
         /// false = 구역 선점형(Overwatch/Veil of Blades 등 턴종료 스탠스)·후퇴 대시처럼 적이
-        ///          없어도 시전이 정상인 능력. 점유/차지 게이트에서 제외.
+        ///          없어도 시전이 정상인 능력. 점유 게이트에서 제외.
         /// </summary>
         public bool RequiresEnemyOccupancy { get; set; } = true;
 
@@ -302,11 +302,9 @@ namespace CompanionAI_v3.Core
             };
         }
 
-        /// <summary>
-        /// 대상을 두 개 고르는 사역마 명령. needsEnemyOnLine 이면 두 지점을 잇는 길 위에 적이 남아 있어야 실행한다.
-        /// </summary>
+        /// <summary>대상을 두 개 고르는 사역마 명령. 지금도 쓸 수 있는지는 FamiliarCommandCheck 가 다시 본다.</summary>
         public static PlannedAction TwoTargetCommand(
-            AbilityData ability, TargetWrapper first, Vector3 second, string reason, float apCost, bool needsEnemyOnLine)
+            AbilityData ability, TargetWrapper first, Vector3 second, string reason, float apCost)
         {
             return new PlannedAction
             {
@@ -317,7 +315,7 @@ namespace CompanionAI_v3.Core
                 APCost = apCost,
                 Reason = reason,
                 Priority = 12,
-                RequiresEnemyOccupancy = needsEnemyOnLine
+                RequiresEnemyOccupancy = false
             };
         }
 

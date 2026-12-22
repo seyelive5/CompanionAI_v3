@@ -44,6 +44,8 @@ namespace CompanionAI_v3.GameInterface
                 case FamiliarCommand.BlindingStrike:
                     if (IsTaken(action.Target.Point, pet)) return "landing cell is taken";
                     return HasEnemyBeside(action.Target.Point, pet, situation) ? null : "no enemy beside the landing cell";
+                case FamiliarCommand.Rush:
+                    return EagleRush.WhyStale(action.Ability, action.AllTargets[0].Point, action.AllTargets[1].Point, situation?.Enemies);
                 case FamiliarCommand.ObstructVision:
                 case FamiliarCommand.ScreenGlide:
                     return IsTaken(action.AllTargets[1].Point, pet) ? "landing cell is taken" : null;

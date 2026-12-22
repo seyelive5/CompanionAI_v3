@@ -99,105 +99,11 @@ namespace CompanionAI_v3.GameInterface
             }
         }
 
-        /// <summary>
-        /// ★ v3.7.46: MultiTarget 능력의 Point1 타겟팅 범위 반환
-        ///
-        /// MultiTarget 능력(예: Aerial Rush)은 각 Point마다 다른 능력 블루프린트를 사용함
-        /// Point1 = TryGetNextTargetAbilityAndCaster(targetIndex=0)의 능력 범위
-        /// </summary>
-        public static int GetMultiTargetPoint1RangeInTiles(AbilityData rootAbility)
+        /// <summary>대상을 두 개 고르는 능력에서 두 번째 대상을 정하는 능력. 사역마 명령이면 시전자가 사역마다. 없으면 null.</summary>
+        public static AbilityData GetSecondTargetAbility(AbilityData rootAbility)
         {
-            if (rootAbility == null) return 30;  // 폴백
-
-            try
-            {
-                // IAbilityMultiTarget 컴포넌트 가져오기
-                var multiTarget = rootAbility.Blueprint?.GetComponent<Kingmaker.UnitLogic.Abilities.Components.Base.IAbilityMultiTarget>();
-                if (multiTarget == null)
-                {
-                    if (Main.IsDebugEnabled) Log.Engine.Debug($"[CombatAPI] GetMultiTargetPoint1Range: No IAbilityMultiTarget component");
-                    return rootAbility.RangeCells;  // MultiTarget이 아니면 기본 범위 반환
-                }
-
-                // Point1 (targetIndex=0)에 사용되는 능력 가져오기
-                // v3.117.63: 게임 업데이트로 API 변경 — TryGetNextTargetAbilityAndCaster (out Blueprint, out Caster)
-                //   → TryGetNextTargetAbility (out AbilityData). caster 는 AbilityData.Caster 로 내장.
-                AbilityData point1Ability;
-                if (!multiTarget.TryGetNextTargetAbility(rootAbility, 0, out point1Ability))
-                {
-                    if (Main.IsDebugEnabled) Log.Engine.Debug($"[CombatAPI] GetMultiTargetPoint1Range: TryGetNextTarget failed for index 0");
-                    return 30;  // 폴백
-                }
-
-                if (point1Ability == null)
-                {
-                    if (Main.IsDebugEnabled) Log.Engine.Debug($"[CombatAPI] GetMultiTargetPoint1Range: Point1 ability is null");
-                    return 30;  // 폴백
-                }
-
-                int point1Range = point1Ability.RangeCells;
-
-                if (Main.IsDebugEnabled) Log.Engine.Debug($"[CombatAPI] GetMultiTargetPoint1Range: Point1 ability={point1Ability.Blueprint?.name}, Range={point1Range} tiles");
-                return point1Range;
-            }
-            catch (Exception ex)
-            {
-                Log.Engine.Warn($"[CombatAPI] GetMultiTargetPoint1Range error: {ex.Message}");
-                return 30;  // 폴백
-            }
-        }
-
-        /// <summary>
-        /// ★ v3.7.54: MultiTarget 능력의 Point2 타겟팅 범위 반환
-        ///
-        /// Aerial Rush Point2가 게임에서 거부되는 원인:
-        /// - AI는 Eagle MP를 Point2 범위로 사용
-        /// - 게임은 Support_Ascended_Ability.RangeCells로 검증
-        /// - 이 두 값이 다르면 TargetRestrictionNotPassed 발생
-        ///
-        /// 해결: 게임이 실제로 사용하는 Point2 능력의 RangeCells를 반환
-        /// </summary>
-        public static int GetMultiTargetPoint2RangeInTiles(AbilityData rootAbility)
-        {
-            if (rootAbility == null) return 15;  // 폴백
-
-            try
-            {
-                // IAbilityMultiTarget 컴포넌트 가져오기
-                var multiTarget = rootAbility.Blueprint?.GetComponent<Kingmaker.UnitLogic.Abilities.Components.Base.IAbilityMultiTarget>();
-                if (multiTarget == null)
-                {
-                    if (Main.IsDebugEnabled) Log.Engine.Debug($"[CombatAPI] GetMultiTargetPoint2Range: No IAbilityMultiTarget component");
-                    return 15;  // MultiTarget이 아니면 폴백
-                }
-
-                // Point2 (targetIndex=1)에 사용되는 능력 가져오기
-                // v3.117.63: TryGetNextTargetAbilityAndCaster → TryGetNextTargetAbility (out AbilityData).
-                //   caster (Pet=Eagle) 는 ability.Caster 로 자동 내장.
-                AbilityData point2Ability;
-                if (!multiTarget.TryGetNextTargetAbility(rootAbility, 1, out point2Ability))
-                {
-                    if (Main.IsDebugEnabled) Log.Engine.Debug($"[CombatAPI] GetMultiTargetPoint2Range: TryGetNextTarget failed for index 1");
-                    return 15;  // 폴백
-                }
-
-                if (point2Ability == null)
-                {
-                    if (Main.IsDebugEnabled) Log.Engine.Debug($"[CombatAPI] GetMultiTargetPoint2Range: Point2 ability is null");
-                    return 15;  // 폴백
-                }
-
-                int point2Range = point2Ability.RangeCells;
-
-                if (Main.IsDebugEnabled) Log.Engine.Debug($"[CombatAPI] GetMultiTargetPoint2Range: Point2 ability={point2Ability.Blueprint?.name}, " +
-                    $"Caster={(point2Ability.Caster as BaseUnitEntity)?.CharacterName ?? "unknown"}, Range={point2Range} tiles");
-                return point2Range;
-            }
-            catch (Exception ex)
-            {
-                Log.Engine.Warn($"[CombatAPI] GetMultiTargetPoint2Range error: {ex.Message}");
-                return 15;  // 폴백
-            }
+            var multiTarget = rootAbility?.Blueprint?.GetComponent<Kingmaker.UnitLogic.Abilities.Components.Base.IAbilityMultiTarget>();
+            return multiTarget != null && multiTarget.TryGetNextTargetAbility(rootAbility, 1, out var second) ? second : null;
         }
 
         #endregion
