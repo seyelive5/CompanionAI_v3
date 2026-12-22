@@ -58,7 +58,7 @@ namespace CompanionAI_v3.GameInterface
 
                 // 위치 기반 검증 (LOS, 사거리)
                 var caster = ability.Caster as BaseUnitEntity;
-                var targetEntity = target.Entity as BaseUnitEntity;
+                var targetEntity = target.Entity;
 
                 if (caster != null && targetEntity != null)
                 {
@@ -401,7 +401,7 @@ namespace CompanionAI_v3.GameInterface
         public static bool CanTargetFromPosition(
             AbilityData ability,
             CustomGridNodeBase fromNode,
-            BaseUnitEntity target,
+            MechanicEntity target,
             out string unavailableReason)
         {
             unavailableReason = null;

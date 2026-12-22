@@ -20,7 +20,7 @@ namespace CompanionAI_v3.GameInterface
 
         /// <summary>from 에서 target 을 쏠 때 표적 뒤에서 맞을 수 있는 파티원 수.</summary>
         public static int CountAlliesBehindTarget(
-            AbilityData shot, Vector3 from, BaseUnitEntity caster, BaseUnitEntity target, List<BaseUnitEntity> allies)
+            AbilityData shot, Vector3 from, BaseUnitEntity caster, MechanicEntity target, List<BaseUnitEntity> allies)
         {
             if (allies == null || shot.Weapon == null || !shot.IsSingleShot || shot.IsMelee) return 0;
 
@@ -50,7 +50,7 @@ namespace CompanionAI_v3.GameInterface
         }
 
         private static List<BaseUnitEntity> FindCandidates(
-            Vector3 from, BaseUnitEntity caster, BaseUnitEntity target, List<BaseUnitEntity> allies, float range)
+            Vector3 from, BaseUnitEntity caster, MechanicEntity target, List<BaseUnitEntity> allies, float range)
         {
             var path = target.Position - from;
             path.y = 0f;

@@ -615,6 +615,12 @@ namespace CompanionAI_v3.GameInterface
                         blackboard.IsFinishedTurn = true;
                         return Status.Success;
 
+                    case ResultType.Interact:
+                        // 게임의 AI 에는 장치를 조작하는 노드가 없으므로 플레이어가 클릭했을 때와 같은 명령을 직접 실행한다.
+                        unit.Commands.Run(CombatObjective.CreateCommand(result.Interaction));
+                        Log.Engine.Info($"[CompanionAIDecisionNode] {unit.CharacterName}: {result.Reason}");
+                        return Status.Running;
+
                     case ResultType.EndTurn:
                         // 턴 종료
                         blackboard.IsFinishedTurn = true;

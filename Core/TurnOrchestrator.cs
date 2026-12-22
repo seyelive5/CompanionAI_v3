@@ -9,6 +9,7 @@ using Kingmaker.UnitLogic;        // ★ v3.21.6: GetMechanicFeature 확장 메�
 using Kingmaker.UnitLogic.Enums;  // ★ v3.21.6: MechanicsFeatureType.ForceAIControl
 using CompanionAI_v3.Analysis;
 using CompanionAI_v3.Planning;
+using CompanionAI_v3.Planning.Planners;
 using CompanionAI_v3.Execution;
 using CompanionAI_v3.GameInterface;
 using CompanionAI_v3.Data;  // ★ v3.11.2: AbilityDatabase.IsTaunt
@@ -966,6 +967,10 @@ namespace CompanionAI_v3.Core
                 {
                     Log.Engine.Info($"[Orchestrator] {unitName}: AP=0 but 0 AP attacks reachable (MP={currentMP:F1}) - continuing");
                 }
+                else if (ObjectivePlanner.HasFreeAction(unit))
+                {
+                    Log.Engine.Info($"[Orchestrator] {unitName}: AP=0 but a combat objective needs no AP - continuing");
+                }
                 else
                 {
                     Log.Engine.Info($"[Orchestrator] {unitName}: Game AP=0 with {turnState.ActionCount} actions done - ending turn");
@@ -1142,7 +1147,7 @@ namespace CompanionAI_v3.Core
             // ★ v3.9.78: WeaponSwitch 성공 판정
             // Waiting = 실제 전환 실행됨 → GameCommand 처리 대기 (다음 프레임 fresh 분석)
             // Continue = "already on target set" 스킵 (전환 불필요, 즉시 다음 액션)
-            bool success = result.Type == ResultType.CastAbility || result.Type == ResultType.MoveTo
+            bool success = result.Type == ResultType.CastAbility || result.Type == ResultType.MoveTo || result.Type == ResultType.Interact
                 || (nextAction.Type == ActionType.WeaponSwitch &&
                     (result.Type == ResultType.Waiting || result.Type == ResultType.Continue));
             turnState.RecordAction(nextAction, success);

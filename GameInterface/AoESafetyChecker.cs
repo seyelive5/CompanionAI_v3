@@ -520,28 +520,12 @@ namespace CompanionAI_v3.GameInterface
             bool isPureScatter = hasScatterDanger && !isBurstForGate;
             if (isPureScatter)
             {
-                Vector3 fireDir = target.Position - fromPosition;
-                float fireDist = fireDir.magnitude;
-                if (fireDist > 0.1f)
+                var blocker = FindAllyInScatterLane(fromPosition, target.Position, casterEntity, target, allies);
+                if (blocker != null)
                 {
-                    Vector3 fireDirNorm = fireDir / fireDist;
-                    float halfWidthMeters = CombatAPI.TilesToMeters(1.5f);  // 1.5 타일 양쪽
-                    foreach (var ally in allies)
-                    {
-                        if (ally == null || !ally.IsConscious) continue;
-                        if (ally == target) continue;
-                        if (ally == casterEntity) continue;
-                        Vector3 toAlly = ally.Position - fromPosition;
-                        float projection = Vector3.Dot(toAlly, fireDirNorm);
-                        if (projection < 0 || projection > fireDist) continue;  // 직선 범위 밖 (caster 뒤 / target 너머)
-                        float perpDist = Vector3.Cross(fireDirNorm, toAlly).magnitude;
-                        if (perpDist < halfWidthMeters)
-                        {
-                            if (logBlocked && Main.IsDebugEnabled)
-                                Log.Engine.Debug($"[AoESafety][Scatter] Line-of-fire unsafe: {ability.Name} {casterEntity.CharacterName}→{target.CharacterName}, ally {ally.CharacterName} perpDist={CombatAPI.MetersToTiles(perpDist):F1}t");
-                            return false;
-                        }
-                    }
+                    if (logBlocked && Main.IsDebugEnabled)
+                        Log.Engine.Debug($"[AoESafety][Scatter] Line-of-fire unsafe: {ability.Name} {casterEntity.CharacterName}→{target.CharacterName}, ally {blocker.CharacterName}");
+                    return false;
                 }
             }
 
@@ -674,6 +658,26 @@ namespace CompanionAI_v3.GameInterface
             }
 
             return true;
+        }
+
+        /// <summary>산탄이 지나는 길(양옆 1.5칸)에 서 있는 아군. 표적 뒤나 시전자 뒤는 보지 않는다.</summary>
+        internal static BaseUnitEntity FindAllyInScatterLane(
+            Vector3 from, Vector3 targetPosition, BaseUnitEntity caster, MechanicEntity target, List<BaseUnitEntity> allies)
+        {
+            Vector3 fireDir = targetPosition - from;
+            float fireDist = fireDir.magnitude;
+            if (fireDist <= 0.1f) return null;
+
+            Vector3 direction = fireDir / fireDist;
+            float halfWidth = CombatAPI.TilesToMeters(1.5f);
+            foreach (var ally in allies)
+            {
+                if (ally == null || !ally.IsConscious || ally == target || ally == caster) continue;
+                Vector3 toAlly = ally.Position - from;
+                float along = Vector3.Dot(toAlly, direction);
+                if (along >= 0 && along <= fireDist && Vector3.Cross(direction, toAlly).magnitude < halfWidth) return ally;
+            }
+            return null;
         }
 
         private static bool IsShotLineSafe(

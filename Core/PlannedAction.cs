@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using Kingmaker.EntitySystem.Entities;
 using Kingmaker.UnitLogic.Abilities;
 using Kingmaker.Utility;
+using Kingmaker.View.MapObjects.InteractionComponentBase;
 using UnityEngine;
 using CompanionAI_v3.GameInterface;
 using CompanionAI_v3.Logging;
@@ -70,6 +71,15 @@ namespace CompanionAI_v3.Core
         ///          없어도 시전이 정상인 능력. 점유 게이트에서 제외.
         /// </summary>
         public bool RequiresEnemyOccupancy { get; set; } = true;
+
+        /// <summary>적이 아니라 전투 목표물(구조물, 장치) 때문에 하는 행동.</summary>
+        public bool IsObjective { get; private set; }
+
+        /// <summary>공격 대상이 유닛이 아니라 구조물일 때 그 구조물.</summary>
+        public DestructibleEntity TargetStructure { get; private set; }
+
+        /// <summary>조작할 장치 (Interact 전용).</summary>
+        public InteractionPart Interaction { get; private set; }
 
         /// <summary>
         /// ★ v3.8.86: 액션 그룹 태그 - 논리적 단위를 연결
@@ -215,6 +225,46 @@ namespace CompanionAI_v3.Core
                 APCost = 0,  // 이동은 MP 소모
                 Reason = reason,
                 Priority = 20
+            };
+        }
+
+        /// <summary>전투 목표물에 다가가는 이동.</summary>
+        public static PlannedAction MoveToObjective(Vector3 destination, string reason)
+        {
+            var move = Move(destination, reason);
+            move.IsObjective = true;
+            return move;
+        }
+
+        /// <summary>유닛이 아닌 구조물 공격. 대상 적이 없는 것이 정상이다.</summary>
+        public static PlannedAction AttackStructure(AbilityData ability, DestructibleEntity structure, string reason, float apCost)
+        {
+            return new PlannedAction
+            {
+                Type = ActionType.Attack,
+                Ability = ability,
+                Target = new TargetWrapper(structure),
+                APCost = apCost,
+                Reason = reason,
+                Priority = 50,
+                IsObjective = true,
+                TargetStructure = structure,
+                RequiresEnemyOccupancy = false
+            };
+        }
+
+        /// <summary>장치 조작.</summary>
+        public static PlannedAction Interact(InteractionPart interaction, string reason)
+        {
+            return new PlannedAction
+            {
+                Type = ActionType.Interact,
+                Interaction = interaction,
+                Target = new TargetWrapper(interaction.Owner),
+                APCost = interaction.ActionPointsCost,
+                Reason = reason,
+                Priority = 50,
+                IsObjective = true
             };
         }
 
@@ -398,7 +448,13 @@ namespace CompanionAI_v3.Core
                 return $"[WeaponSwitch] -> Set {WeaponSetIndex} ({Reason})";
             }
 
-            string targetName = Target?.Entity is BaseUnitEntity unit ? unit.CharacterName : "point";
+            if (Type == ActionType.Interact)
+            {
+                return $"[Interact] -> {Target?.Entity?.View?.GO?.name} ({Reason})";
+            }
+
+            string targetName = Target?.Entity is BaseUnitEntity unit ? unit.CharacterName
+                : TargetStructure != null ? "structure" : "point";
             string groupInfo = GroupTag != null ? $" [G:{GroupTag}]" : "";
             return $"[{Type}] {Ability?.Name ?? "?"} -> {targetName}{groupInfo} ({Reason})";
         }
@@ -432,6 +488,9 @@ namespace CompanionAI_v3.Core
 
         /// <summary>특수 능력 (DoT 콤보, 연쇄 등)</summary>
         Special,
+
+        /// <summary>맵의 장치 조작 (스위치, 제어판)</summary>
+        Interact,
 
         /// <summary>★ v3.9.72: 무기 세트 전환 (0 AP)</summary>
         WeaponSwitch,

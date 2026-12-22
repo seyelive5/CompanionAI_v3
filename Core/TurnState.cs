@@ -325,6 +325,7 @@ namespace CompanionAI_v3.Core
                     case ActionType.Debuff:
                     case ActionType.Support:
                     case ActionType.Special:
+                    case ActionType.Interact:
                         HasPerformedFirstAction = true;
                         break;
                     case ActionType.WeaponSwitch:  // ★ v3.9.72: 무기 전환 (0 AP)

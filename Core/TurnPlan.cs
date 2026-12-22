@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Kingmaker.EntitySystem.Entities;
+using Kingmaker.UnitLogic.Abilities;
 using Kingmaker.Utility;
 using CompanionAI_v3.GameInterface;
 using CompanionAI_v3.Logging;
@@ -196,6 +197,18 @@ namespace CompanionAI_v3.Core
                 }
             }
 
+            if (nextAction.TargetStructure != null && !nextAction.TargetStructure.IsIntactDestructible())
+            {
+                Log.Engine.Info("[TurnPlan] Replan needed: structure already destroyed");
+                return true;
+            }
+
+            if (nextAction.Interaction != null && !CombatObjective.IsUsable(nextAction.Interaction))
+            {
+                Log.Engine.Info("[TurnPlan] Replan needed: device can no longer be operated");
+                return true;
+            }
+
             // 1-3. 계획된 타겟 사망
             if (nextAction.Type == ActionType.Attack)
             {
@@ -247,8 +260,8 @@ namespace CompanionAI_v3.Core
                 }
             }
 
-            // 1-4. 모든 적 처치됨
-            if (!currentSituation.HasLivingEnemies && Priority != TurnPriority.EndTurn)
+            // 1-4. 모든 적 처치됨 (증원 사이에는 적이 없어도 목표물을 처리해야 한다)
+            if (!currentSituation.HasLivingEnemies && Priority != TurnPriority.EndTurn && !nextAction.IsObjective)
             {
                 Log.Engine.Info("[TurnPlan] Replan needed: All enemies dead");
                 return true;

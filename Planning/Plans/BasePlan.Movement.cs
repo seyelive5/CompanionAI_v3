@@ -318,7 +318,8 @@ namespace CompanionAI_v3.Planning.Plans
         /// Phase 0: Ultimate (잠재력 초월) — early return 가능
         /// Phase 0.5: AoE 대피 — early return 가능
         /// Phase 1: 긴급 자기 힐 — early return 가능
-        /// Phase 1.5: 재장전 — actions에 추가만 (early return 없음)
+        /// Phase 1.4: 전투 목표물 (구조물 파괴, 장치 조작) — early return 가능
+        /// Phase 1.5: 재장전 — actions에 추가. 노릴 구조물이 있을 때만 early return
         /// </summary>
         /// <returns>early return이 필요하면 TurnPlan, 아니면 null (계속 진행)</returns>
         protected TurnPlan ExecuteCommonEarlyPhases(
@@ -374,10 +375,25 @@ namespace CompanionAI_v3.Planning.Plans
                     $"{RoleName} emergency heal", situation);
             }
 
-            // Phase 1.5: Reload (early return 없음 — 이후 Phase 계속 진행)
+            // Phase 1.4: 전투 목표물. 장치 조작에는 탄약이 필요 없으므로 재장전에 AP 를 쓰기 전에 본다.
+            var objectiveAction = ObjectivePlanner.Plan(situation, RoleName, remainingAP);
+            if (objectiveAction != null)
+            {
+                actions.Add(objectiveAction);
+                return CreatePlanWithSnapshot(actions,
+                    objectiveAction.Type == ActionType.Move ? TurnPriority.MoveAndAttack : TurnPriority.DirectAttack,
+                    $"{RoleName} combat objective", situation);
+            }
+
+            // Phase 1.5: Reload
             var reloadAction = PlanReload(situation, ref remainingAP);
             if (reloadAction != null)
+            {
                 actions.Add(reloadAction);
+                // 장전한 무기로 구조물부터 노릴 수 있는지 다시 계획한다.
+                if (ObjectivePlanner.HasStructureTarget())
+                    return CreatePlanWithSnapshot(actions, TurnPriority.Reload, $"{RoleName} reload for a combat objective", situation);
+            }
 
             return null; // 계속 진행
         }

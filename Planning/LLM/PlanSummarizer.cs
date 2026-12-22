@@ -165,6 +165,9 @@ namespace CompanionAI_v3.Planning.LLM
                 case ActionType.Special:
                     return $"Use {abilityName} on {targetName}";
 
+                case ActionType.Interact:
+                    return "Operate a device to complete the combat objective";
+
                 default:
                     return null;
             }

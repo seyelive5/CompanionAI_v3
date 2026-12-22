@@ -319,6 +319,7 @@ namespace CompanionAI_v3.UI
                 case ActionType.Heal:
                 case ActionType.Support:
                 case ActionType.Debuff:
+                case ActionType.Interact:
                     return true;
                 default:
                     return false;
@@ -353,6 +354,7 @@ namespace CompanionAI_v3.UI
                 case ActionType.Heal: return new Color(0.3f, 1f, 0.6f, 1f);
                 case ActionType.Support: return new Color(0.3f, 1f, 0.6f, 1f);
                 case ActionType.Debuff: return new Color(0.9f, 0.5f, 1f, 1f);
+                case ActionType.Interact: return new Color(1f, 0.85f, 0.3f, 1f);
                 default: return new Color(0.8f, 0.8f, 0.8f, 1f);
             }
         }
@@ -436,6 +438,12 @@ namespace CompanionAI_v3.UI
                     worldPos = targetWorldPos;
                     iconColor = new Color(0.9f, 0.5f, 1f, 0.9f);    // 자주
                     actionLabel = "DEBUFF";
+                    break;
+
+                case ActionType.Interact:
+                    worldPos = targetWorldPos;
+                    iconColor = new Color(1f, 0.85f, 0.3f, 0.9f);   // 노랑
+                    actionLabel = "USE";
                     break;
 
                 case ActionType.Reload:

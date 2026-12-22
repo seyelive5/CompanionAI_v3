@@ -244,6 +244,7 @@ namespace CompanionAI_v3.GameInterface
 
             // ★ v3.2.10: TeamBlackboard 초기화
             TeamBlackboard.Instance.InitializeCombat();
+            ObjectiveScanner.Reset();
 
             // ★ v3.7.62: BattlefieldGrid 초기화 - 전장 맵 구조 캐싱
             try

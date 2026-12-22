@@ -547,12 +547,17 @@ namespace CompanionAI_v3.GameInterface
             AbilityData ability,
             Vector3 targetPosition,
             Vector3 casterPosition)
+            => GetAffectedNodes(ability, new TargetWrapper(targetPosition), casterPosition);
+
+        public static OrientedPatternData GetAffectedNodes(
+            AbilityData ability,
+            TargetWrapper target,
+            Vector3 casterPosition)
         {
             try
             {
                 if (ability == null) return OrientedPatternData.Empty;
 
-                var target = new TargetWrapper(targetPosition);
                 return ability.GetPattern(target, casterPosition);
             }
             catch (Exception ex)

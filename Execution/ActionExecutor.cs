@@ -69,8 +69,11 @@ namespace CompanionAI_v3.Execution
                         }
                         return moveResult;
 
-                    case ActionType.WeaponSwitch:  // ★ v3.9.72
+                    case ActionType.WeaponSwitch:
                         return ExecuteWeaponSwitch(action, situation);
+
+                    case ActionType.Interact:
+                        return ExecuteInteraction(action, situation);
 
                     case ActionType.EndTurn:
                         return ExecutionResult.EndTurn(action.Reason);
@@ -120,6 +123,22 @@ namespace CompanionAI_v3.Execution
             // Continue → goto executeNextAction → 같은 프레임에서 stale 데이터로 재분석 (버그)
             // Waiting → 게임에 제어 반환 → 다음 프레임 AnalyzePhase에서 fresh 분석
             return ExecutionResult.Waiting("Weapon switch queued");
+        }
+
+        private ExecutionResult ExecuteInteraction(PlannedAction action, Situation situation)
+        {
+            var interaction = action.Interaction;
+            var unit = situation?.Unit;
+            if (unit == null || interaction == null) return ExecutionResult.Failure("Interaction is null");
+            if (!CombatObjective.IsUsable(interaction)) return ExecutionResult.Failure("Interaction unavailable");
+            if (!interaction.HasEnoughActionPoints(unit)) return ExecutionResult.Failure("Interaction unavailable: not enough AP");
+            if (!interaction.IsEnoughCloseForInteraction(unit)) return ExecutionResult.Failure("Interaction unreachable from current position");
+
+            // 증원이 멈추거나 보호가 풀리면 전장이 통째로 바뀐다.
+            CombatCache.ClearAll();
+            MovementAPI.ClearEvaluationCache();
+            Log.Engine.Info($"[Executor] Interact: {interaction.Owner.View?.name} — {action.Reason}");
+            return ExecutionResult.Interact(interaction);
         }
 
         /// <summary>
@@ -210,6 +229,14 @@ namespace CompanionAI_v3.Execution
                     return ExecutionResult.Failure($"Target unreachable from current position");
                 }
                 Log.Engine.Debug($"[Executor] Execution-time reachability OK: {ability.Name} -> {targetUnit.CharacterName}");
+            }
+
+            // 구조물은 유닛이 아니라 위의 생존·도달 검사를 타지 않는다. 사거리와 시야는 아래 최종 검증이 본다.
+            if (action.TargetStructure != null)
+            {
+                if (!action.TargetStructure.IsIntactDestructible()) return ExecutionResult.Failure("TargetDead: structure already destroyed");
+                if (!StructureAttack.IsSafe(ability, casterUnit.Position, casterUnit, action.TargetStructure, CombatAPI.GetAllies(casterUnit)))
+                    return ExecutionResult.Failure("AoE unsafe at execution position");
             }
 
             // 제자리 광역·착지 공격: 앞선 행동으로 주변 적이 사라졌거나 아군이 끼어들었으면 쓰지 않는다.

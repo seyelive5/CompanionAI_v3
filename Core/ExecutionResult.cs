@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using Kingmaker.EntitySystem.Entities;
 using Kingmaker.UnitLogic.Abilities;
 using Kingmaker.Utility;
+using Kingmaker.View.MapObjects.InteractionComponentBase;
 using UnityEngine;
 
 namespace CompanionAI_v3.Core
@@ -23,6 +24,9 @@ namespace CompanionAI_v3.Core
         /// AerialRush 등 2개 이상의 타겟이 필요한 능력에 사용
         /// </summary>
         public List<TargetWrapper> AllTargets { get; private set; }
+
+        /// <summary>조작할 장치 (Interact 전용)</summary>
+        public InteractionPart Interaction { get; private set; }
 
         private ExecutionResult() { }
 
@@ -54,6 +58,19 @@ namespace CompanionAI_v3.Core
                 Target = target,
                 AllTargets = allTargets,
                 Reason = $"Cast {ability?.Name} (MultiTarget: {allTargets?.Count ?? 0} targets)"
+            };
+        }
+
+        /// <summary>
+        /// 장치 조작 명령
+        /// </summary>
+        public static ExecutionResult Interact(InteractionPart interaction)
+        {
+            return new ExecutionResult
+            {
+                Type = ResultType.Interact,
+                Interaction = interaction,
+                Reason = $"Interact with {interaction.Owner.View?.name}"
             };
         }
 
@@ -136,6 +153,9 @@ namespace CompanionAI_v3.Core
 
         /// <summary>위치로 이동</summary>
         MoveTo,
+
+        /// <summary>장치 조작</summary>
+        Interact,
 
         /// <summary>턴 종료</summary>
         EndTurn,
