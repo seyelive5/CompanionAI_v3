@@ -96,10 +96,13 @@ namespace CompanionAI_v3.Settings
         public const int   MaxAttacksPerPlan      = 10;   // 턴당 최대 공격 수 (실질적 무제한, AP로 자연 종료)
         public const int   MaxPositionalBuffs     = 3;    // 위치 버프 최대 수
 
-        // ─── 마스티프 사역마 ─────────────────────────────────────────────
-        // ★ v3.22.6: 마스티프 Apprehend/Protect 개선
-        public const float MastiffApprehendMaxReachTiles = 15f;  // Apprehend 도달 가능 최대 거리 (타일)
-        public const float MastiffProtectMaxHP           = 50f;  // Protect 발동 아군 최대 HP%
+        // ─── 사역마 ─────────────────────────────────────────────────────
+        public const float FamiliarProtectMaxHP = 50f;  // 사역마가 지킬 아군의 최대 HP%
+        public const float FamiliarThreatTiles  = 3f;   // 이 거리 안에 적이 있으면 위협받는 것으로 본다 (타일)
+
+        // ─── 집단 치유 ──────────────────────────────────────────────────
+        public const float GroupHealWoundedHP      = 80f;  // 함께 치유되는 아군으로 셀 최대 HP%
+        public const float GroupHealExtraAllyScore = 15f;  // 함께 치유되는 아군 한 명당 점수
 
         // ─── 전투 규칙 개선 ─────────────────────────────────────────────
         // ★ v3.24.0: 극저 데미지 감지 (방어구 관통 불가)

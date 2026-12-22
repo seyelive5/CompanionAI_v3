@@ -67,13 +67,6 @@ namespace CompanionAI_v3.Data
             public bool NotOffensive { get; set; }
             public bool HasMultiTarget { get; set; }
 
-            // ★ v3.8.82: AbilityData 인스턴스 속성 (무기 의존)
-            public bool IsMelee { get; set; }
-            public bool IsScatter { get; set; }
-
-            // ★ v3.8.86: 이동 제한 감지 (WarhammerEndTurn 컴포넌트)
-            public bool ClearMPAfterUse { get; set; }
-
             // ★ v3.8.88: ControlledScatter — 산탄 레이가 아군을 자동 회피
             public bool ControlledScatter { get; set; }
 
@@ -198,13 +191,6 @@ namespace CompanionAI_v3.Data
                     IsGrenade = bp.IsGrenade,
                     NotOffensive = bp.NotOffensive,
                     HasMultiTarget = bp.GetComponent<AbilityMultiTarget>() != null,
-
-                    // ★ v3.8.82: AbilityData 인스턴스 속성 (무기 의존)
-                    IsMelee = ability.IsMelee,
-                    IsScatter = ability.IsScatter,
-
-                    // ★ v3.8.86: 이동 제한 캐싱
-                    ClearMPAfterUse = ability.ClearMPAfterUse,
 
                     // ★ v3.8.88: ControlledScatter 캐싱
                     ControlledScatter = bp.GetComponent<WarhammerAbilityAttackDelivery>()?.ControlledScatter ?? false,
@@ -538,7 +524,7 @@ namespace CompanionAI_v3.Data
             sb.AppendLine($"  Target: Point={info.CanTargetPoint}, Self={info.CanTargetSelf}, " +
                 $"Friends={info.CanTargetFriends}, Enemies={info.CanTargetEnemies}");
             sb.AppendLine($"  Effects: OnAlly={info.EffectOnAlly}, OnEnemy={info.EffectOnEnemy}, AoETargets={info.AoETargets}");
-            sb.AppendLine($"  Flags: AoE={info.IsAoE}, Burst={info.IsBurst}, Melee={info.IsMelee}, Scatter={info.IsScatter}, " +
+            sb.AppendLine($"  Flags: AoE={info.IsAoE}, Burst={info.IsBurst}, " +
                 $"Move={info.IsMoveUnit}, Charge={info.IsCharge}, Heroic={info.IsHeroicAct}, Offensive={!info.NotOffensive}");
             sb.AppendLine($"  Stats: Range={info.Range}, AoERadius={info.AoERadius}, AP={info.ActionPointCost}, CD={info.CooldownRounds}");
             sb.AppendLine();

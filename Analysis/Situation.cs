@@ -254,6 +254,9 @@ namespace CompanionAI_v3.Analysis
         /// <summary>사용 가능한 버프</summary>
         public List<AbilityData> AvailableBuffs { get; set; } = new List<AbilityData>();
 
+        /// <summary>특정 공격 하나에만 듣는 강화. 그 공격이 계획에 있을 때만 바로 앞에 끼워 넣는다.</summary>
+        public List<AbilityData> AvailableBoosts { get; } = new List<AbilityData>();
+
         /// <summary>사용 가능한 공격</summary>
         public List<AbilityData> AvailableAttacks { get; set; } = new List<AbilityData>();
 
@@ -412,10 +415,6 @@ namespace CompanionAI_v3.Analysis
         /// <summary>★ v3.7.00: 사역마 관련 능력 목록 (Relocate, Keystone 등)</summary>
         public List<AbilityData> FamiliarAbilities { get; set; } = new List<AbilityData>();
 
-        /// <summary>★ v3.18.14: Warp Relay/Extrapolation 실제 효과 반경 (타일).
-        /// FamiliarPositioner 포지셔닝, 키스톤 범위 체크, 공격적 재배치 등에 사용.</summary>
-        public float FamiliarEffectRadius { get; set; } = FamiliarPositioner.EFFECT_RADIUS_TILES;
-
         /// <summary>★ v3.7.00: 사역마 Relocate 필요 여부</summary>
         public bool NeedsFamiliarRelocate { get; set; }
 
@@ -496,6 +495,7 @@ namespace CompanionAI_v3.Analysis
 
             // Abilities
             AvailableBuffs.Clear();
+            AvailableBoosts.Clear();
             AvailableAttacks.Clear();
             AvailableHeals.Clear();
             AvailableDebuffs.Clear();
@@ -537,7 +537,6 @@ namespace CompanionAI_v3.Analysis
             FamiliarPosition = default;
             OptimalFamiliarPosition = null;
             FamiliarAbilities.Clear();
-            FamiliarEffectRadius = FamiliarPositioner.EFFECT_RADIUS_TILES;
             NeedsFamiliarRelocate = false;
             IsFamiliarUnit = false;
         }

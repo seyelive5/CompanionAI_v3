@@ -51,103 +51,14 @@ namespace CompanionAI_v3.GameInterface
             return AbilityDatabase.IsRighteousFury(ability);
         }
 
-        /// <summary>
-        /// ★ v3.0.58: 능력의 정확한 사거리 반환 (게임 API 사용)
-        /// ★ v3.8.06: 모든 AOE 능력 사거리 정확히 계산
-        /// - Pattern AOE (Cone, Circle, Ray 등): PatternSettings.Pattern.Radius
-        /// - Circle AOE (AbilityTargetsAround): AoERadius
-        /// - LidlessStare 등 Range="Unlimited"이지만 실제로는 Pattern.Radius가 범위
-        /// </summary>
+        /// <summary>능력이 닿는 거리(타일). 시전자에게서 뻗는 부채꼴·직선은 패턴 길이가 곧 사거리다.</summary>
         public static float GetAbilityRange(AbilityData ability)
         {
             if (ability == null) return 0f;
-
-            try
-            {
-                var bp = ability.Blueprint;
-                if (bp == null) return 0f;
-
-                // ★ v3.8.06: 모든 Pattern/AOE 능력 처리 (게임 API 통합 사용)
-                // PatternSettings는 WarhammerAbilityAttackDelivery + AbilityTargetsInPattern 모두 포함
-                var patternSettings = bp.PatternSettings;
-                if (patternSettings != null)
-                {
-                    int patternRadius = patternSettings.Pattern?.Radius ?? 0;
-                    if (patternRadius > 0)
-                    {
-                        if (Main.IsDebugEnabled) Log.Engine.Debug($"[CombatAPI] GetAbilityRange: {bp.name} is Pattern AOE, Radius={patternRadius}");
-                        return patternRadius;
-                    }
-                }
-
-                // ★ v3.8.06: Circle AOE 처리 (IAbilityAoERadiusProvider)
-                int aoERadius = bp.AoERadius;
-                if (aoERadius > 0)
-                {
-                    if (Main.IsDebugEnabled) Log.Engine.Debug($"[CombatAPI] GetAbilityRange: {bp.name} is Circle AOE, Radius={aoERadius}");
-                    return aoERadius;
-                }
-
-                // 1. Blueprint.GetRange() 사용 (게임 공식 API)
-                int baseRange = bp.GetRange();
-
-                if (baseRange >= 0)
-                {
-                    // Personal(0), Touch(1), Unlimited(100000), Custom(CustomRange)
-                    if (baseRange == 0) return 0f;  // Personal - 자신만
-                    if (baseRange >= 100000) return 100f;  // Unlimited
-                    return baseRange;  // 게임 단위 = 미터
-                }
-
-                // 2. Weapon 타입 (-1) - 무기 사거리 사용
-                if (ability.Weapon != null)
-                {
-                    return ability.Weapon.AttackRange;
-                }
-
-                // 3. ★ v3.8.63: 무기 타입인데 무기 없음 — 근접 사거리 폴백
-                // 기존 15f(원거리)는 비무장 능력에 대해 잘못된 값이었음
-                // bp.GetRange() == -1 + Weapon == null = 비무장/근접 능력
-                if (Main.IsDebugEnabled) Log.Engine.Debug($"[CombatAPI] GetAbilityRange: {bp.name} has weapon-type range but no weapon — fallback to melee range");
-                return GridCellSize * 2;  // 약 2.7m (근접 2셀)
-            }
-            catch (Exception ex)
-            {
-                if (Main.IsDebugEnabled) Log.Engine.Error(ex, $"[CombatAPI] GetAbilityRange error");
-                return GridCellSize * 2;  // ★ v3.8.63: 에러 시에도 근접 폴백 (15f보다 안전)
-            }
-        }
-
-        /// <summary>
-        /// 능력이 무제한 사거리인지 확인
-        /// ★ v3.8.06: 모든 AOE 능력 처리 (Pattern/Circle AOE는 실제로 제한 범위)
-        /// </summary>
-        public static bool IsUnlimitedRange(AbilityData ability)
-        {
-            if (ability == null) return false;
-
-            try
-            {
-                var bp = ability.Blueprint;
-                if (bp == null) return false;
-
-                // ★ v3.8.06: Pattern AOE는 무제한이 아님 (실제 범위는 Pattern.Radius)
-                if (bp.PatternSettings != null)
-                {
-                    int patternRadius = bp.PatternSettings.Pattern?.Radius ?? 0;
-                    if (patternRadius > 0) return false;
-                }
-
-                // ★ v3.8.06: Circle AOE도 무제한이 아님
-                if (bp.AoERadius > 0) return false;
-
-                return bp.Range == AbilityRange.Unlimited;
-            }
-            catch (Exception ex)
-            {
-                if (Main.IsDebugEnabled) Log.Engine.Error(ex, $"[CombatAPI] IsUnlimitedRange failed for {ability?.Name}");
-                return false;
-            }
+            var pattern = GetPatternInfo(ability);
+            return pattern != null && pattern.IsValid && pattern.CanBeDirectional
+                ? pattern.Radius
+                : GetAbilityRangeInTiles(ability);
         }
 
         /// <summary>
@@ -232,7 +143,14 @@ namespace CompanionAI_v3.GameInterface
             }
         }
 
-        // AbilityTypeInfo 캐시 (GUID별)
+        /// <summary>같은 공격 능력을 여러 무기가 함께 쓰므로, 무기에 따라 달라지는 값은 무기까지 넣어 기억한다.</summary>
+        private static string GetWeaponAwareKey(AbilityData ability)
+        {
+            string guid = ability.Blueprint?.AssetGuid?.ToString();
+            return string.IsNullOrEmpty(guid) ? null : guid + "|" + ability.Weapon?.Blueprint?.AssetGuid;
+        }
+
+        // AbilityTypeInfo 캐시 (능력 + 무기)
         private static Dictionary<string, AbilityTypeInfo> AbilityTypeCache = new Dictionary<string, AbilityTypeInfo>();
 
         /// <summary>
@@ -246,8 +164,8 @@ namespace CompanionAI_v3.GameInterface
             try
             {
                 // 캐시 확인
-                var guid = ability.Blueprint?.AssetGuid?.ToString();
-                if (!string.IsNullOrEmpty(guid) && AbilityTypeCache.TryGetValue(guid, out var cached))
+                string key = GetWeaponAwareKey(ability);
+                if (key != null && AbilityTypeCache.TryGetValue(key, out var cached))
                     return cached;
 
                 var info = new AbilityTypeInfo
@@ -274,8 +192,8 @@ namespace CompanionAI_v3.GameInterface
                 }
 
                 // 캐시 저장
-                if (!string.IsNullOrEmpty(guid))
-                    AbilityTypeCache[guid] = info;
+                if (key != null)
+                    AbilityTypeCache[key] = info;
 
                 return info;
             }
@@ -323,12 +241,11 @@ namespace CompanionAI_v3.GameInterface
 
         #region Ability Classification Data (v3.7.73)
 
-        // ★ v3.7.73: AbilityClassificationData 캐시 (GUID별)
+        // AbilityClassificationData 캐시 (능력 + 무기)
         private static Dictionary<string, AbilityClassificationData> ClassificationCache = new Dictionary<string, AbilityClassificationData>();
 
         /// <summary>
         /// ★ v3.7.73: 능력의 모든 분류 속성을 추출 (게임 API 기반)
-        /// 캐싱되어 동일 GUID는 한 번만 계산
         /// </summary>
         public static AbilityClassificationData GetClassificationData(AbilityData ability)
         {
@@ -337,8 +254,8 @@ namespace CompanionAI_v3.GameInterface
             try
             {
                 // 캐시 확인
-                var guid = ability.Blueprint?.AssetGuid?.ToString();
-                if (!string.IsNullOrEmpty(guid) && ClassificationCache.TryGetValue(guid, out var cached))
+                string key = GetWeaponAwareKey(ability);
+                if (key != null && ClassificationCache.TryGetValue(key, out var cached))
                     return cached;
 
                 var bp = ability.Blueprint;
@@ -351,7 +268,6 @@ namespace CompanionAI_v3.GameInterface
                     // ═══════════════════════════════════════════════════════════════
                     Tag = bp.AbilityTag,
                     ParamsSource = bp.AbilityParamsSource,
-                    SpellDescriptor = bp.SpellDescriptor,
 
                     // ═══════════════════════════════════════════════════════════════
                     // 공격 특성 (AbilityData 런타임 + Blueprint 혼합)
@@ -372,7 +288,6 @@ namespace CompanionAI_v3.GameInterface
                     // 타겟팅 (Blueprint에서 추출)
                     // ═══════════════════════════════════════════════════════════════
                     Range = bp.Range,
-                    RangeCells = (int)GetAbilityRange(ability),
                     MinRangeCells = bp.MinRange,
                     CustomRange = bp.CustomRange,
                     CanTargetEnemies = bp.CanTargetEnemies,
@@ -419,8 +334,8 @@ namespace CompanionAI_v3.GameInterface
                 }
 
                 // 캐시 저장
-                if (!string.IsNullOrEmpty(guid))
-                    ClassificationCache[guid] = data;
+                if (key != null)
+                    ClassificationCache[key] = data;
 
                 return data;
             }
@@ -627,101 +542,28 @@ namespace CompanionAI_v3.GameInterface
         public static void ClearDamagingAoECache()
         {
             _damagingAoECache.Clear();
-            _selfHarmRunActionCache.Clear();
             _lastHazardCheckUnit = null;
         }
 
-        // ── 자해(HP 코스트) 능력 감지 ──
-        // Blade Dancer(Reaper) 등 DLC의 미등록 자해 능력을 GUID 등록 없이 판별.
-        // ⚠️ 게임의 실제 자해 메커니즘은 ContextActionDealDamage 가 아니라 아래 2가지 (블루프린트 실측):
-        //   1) AbilityResourceWounds 컴포넌트 — 능력 코스트를 시전자 HP(Wounds)로 지불.
-        //      게임 AbilityResourceWounds.Spend() 가 RuleDealDamage(caster, caster, Direct) 실행.
-        //      CalculateResourceAmount() = caster.HitPointsLeft. 즉 자원 = HP.
-        //      Kibellah BloodOath/BladeShroud/OathOfVengeance + Executioner RecklessAbandon 전부 이 방식.
-        //      게임 자체 제한은 cost <= 현재HP 일 때만 허용(치명 코스트만 차단, near-0 까지 허용)
-        //      → AI 가 빈사까지 연타 → 우리 HP 게이트가 안전 마진 제공.
-        //   2) 런액션이 시전자에게 직접 ContextActionDealDamage/ApplyDOT (Ensanguinate=Bloodletting 류 self-DOT).
-
-        private static readonly Dictionary<string, bool> _selfHarmRunActionCache = new Dictionary<string, bool>();
-
         /// <summary>
-        /// 능력이 시전자 자신의 HP를 소모(피해)하는지 블루프린트 컴포넌트로 판별.
-        /// 주 신호 = AbilityResourceWounds(HP 코스트), 보조 = self-scoped DealDamage/ApplyDOT 런액션.
-        /// HealInsteadOfDamageFact 를 가진 캐스터는 피해 대신 회복 → 자해로 보지 않음(게임 로직 미러).
+        /// 능력이 시전자 자신의 HP 를 깎는가 (HP 를 비용으로 내거나 시전자가 피해·지속 피해를 받음).
+        /// 비용 대신 회복하는 특성을 가진 시전자는 자해가 아니다. 바닥 구역은 안에 서 있을 때만 다치므로 뺀다.
         /// </summary>
         public static bool IsSelfDamagingAbility(AbilityData ability)
         {
-            var bp = ability?.Blueprint;
-            if (bp == null) return false;
-
-            try
-            {
-                // 주 메커니즘: AbilityResourceWounds (HP 코스트). caster-specific(heal fact)이라 캐시 안 함 — 저빈도 호출.
-                var components = bp.ComponentsArray;
-                if (components != null)
-                {
-                    foreach (var component in components)
-                    {
-                        if (!(component is AbilityResourceWounds woundsCost)) continue;
-                        var caster = ability.Caster;
-                        bool healsInstead = caster?.Facts != null
-                            && woundsCost.HealInsteadOfDamageFact != null
-                            && caster.Facts.Contains(woundsCost.HealInsteadOfDamageFact);
-                        if (!healsInstead) return true;   // HP 를 코스트로 지불 = 자해
-                    }
-                }
-
-                // 보조 메커니즘: 런액션이 시전자에게 직접 피해/DOT (blueprint-static → 캐시)
-                return HasCasterScopedHarmRunAction(bp, ability);
-            }
-            catch (Exception ex)
-            {
-                Log.Engine.Error(ex, $"[CombatAPI] IsSelfDamagingAbility scan failed");
-                return false;
-            }
+            var facts = AbilityFacts.Of(ability);
+            if (facts.Has(AbilityFact.WoundCost) && PaysWithOwnWounds(ability)) return true;
+            return facts.Has(AbilityFact.SelfDamage) && !facts.Has(AbilityFact.Zone);
         }
 
-        /// <summary>
-        /// 런액션이 시전자에게 직접 ContextActionDealDamage/ApplyDOT 를 적용하는지 (blueprint-static, 캐시).
-        /// 캐스터 스코프 = ContextActionOnContextCaster 내부이거나 self-only(비-AoE) 능력의 런액션.
-        /// </summary>
-        private static bool HasCasterScopedHarmRunAction(BlueprintAbility bp, AbilityData ability)
+        private static bool PaysWithOwnWounds(AbilityData ability)
         {
-            string bpId = bp.AssetGuid?.ToString();
-            if (bpId != null && _selfHarmRunActionCache.TryGetValue(bpId, out bool cached))
-                return cached;
-
-            bool result = false;
-            var runAction = BlueprintCache.GetCachedRunAction(bp);
-            if (runAction?.Actions != null)
+            foreach (var component in ability.Blueprint.ComponentsArray)
             {
-                bool selfOnlyTarget = bp.CanTargetSelf && !bp.CanTargetEnemies
-                    && !bp.CanTargetFriends && !ability.IsAOE;
-                result = ContainsCasterScopedHarm(runAction.Actions, selfOnlyTarget);
-            }
-
-            if (bpId != null) _selfHarmRunActionCache[bpId] = result;
-            return result;
-        }
-
-        /// <summary>
-        /// ActionList 에서 캐스터에게 적용되는 ContextActionDealDamage/ApplyDOT 탐색.
-        /// casterScope=true 는 이 리스트의 피해가 시전자에게 간다는 의미
-        /// (ContextActionOnContextCaster 내부이거나 self-only 능력의 런액션).
-        /// ContextActionOnContextCaster 래퍼는 재귀 추적. (Conditional 중첩 자해는 미커버 —
-        /// 실측상 HP 코스트는 전부 AbilityResourceWounds 로 잡히므로 이 보조 경로에 의존하지 않음.)
-        /// </summary>
-        private static bool ContainsCasterScopedHarm(ActionList actionList, bool casterScope)
-        {
-            if (actionList?.Actions == null) return false;
-            foreach (var action in actionList.Actions)
-            {
-                if (action == null) continue;
-                if (casterScope && (action is ContextActionDealDamage || action is ContextActionApplyDOT))
-                    return true;
-                if (action is ContextActionOnContextCaster onCaster
-                    && ContainsCasterScopedHarm(onCaster.Actions, true))
-                    return true;
+                if (!(component is AbilityResourceWounds cost)) continue;
+                bool healsInstead = cost.HealInsteadOfDamageFact != null
+                    && ability.Caster?.Facts?.Contains(cost.HealInsteadOfDamageFact) == true;
+                if (!healsInstead) return true;
             }
             return false;
         }

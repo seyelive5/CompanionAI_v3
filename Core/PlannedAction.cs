@@ -55,10 +55,12 @@ namespace CompanionAI_v3.Core
         public bool IsFamiliarTarget { get; set; }
 
         /// <summary>
-        /// ★ v3.7.25: MultiTarget 능력용 타겟 리스트
-        /// AerialRush 등 2개 이상의 Point 타겟이 필요한 능력에 사용
+        /// 대상을 둘 이상 골라야 하는 사역마 명령의 대상 목록 (유닛이나 지점)
         /// </summary>
         public List<TargetWrapper> AllTargets { get; set; }
+
+        /// <summary>사역마에게 써서 둘레의 유닛에게 퍼뜨리는 능력인가. 실행 직전에 받을 유닛이 남아 있는지 다시 센다.</summary>
+        public bool IsRelay { get; set; }
 
         /// <summary>
         /// 이 공격이 "적이 있어야" 유효한지 여부 (기본 true).
@@ -100,6 +102,17 @@ namespace CompanionAI_v3.Core
 
         /// <summary>실행 결과</summary>
         public bool? WasSuccessful { get; set; }
+
+        /// <summary>행동들이 쓰는 능력을 차례대로.</summary>
+        public static List<AbilityData> GetAbilities(IEnumerable<PlannedAction> actions)
+        {
+            var abilities = new List<AbilityData>();
+            foreach (var action in actions)
+            {
+                if (action.Ability != null) abilities.Add(action.Ability);
+            }
+            return abilities;
+        }
 
         #region Factory Methods
 
@@ -147,6 +160,20 @@ namespace CompanionAI_v3.Core
                 Type = ActionType.Attack,
                 Ability = ability,
                 Target = new TargetWrapper(target),
+                APCost = apCost,
+                Reason = reason,
+                Priority = 50
+            };
+        }
+
+        /// <summary>대상을 고르지 않고 제자리에서 쓰는 광역 공격.</summary>
+        public static PlannedAction SelfAttack(AbilityData ability, BaseUnitEntity self, string reason, float apCost)
+        {
+            return new PlannedAction
+            {
+                Type = ActionType.Attack,
+                Ability = ability,
+                Target = new TargetWrapper(self),
                 APCost = apCost,
                 Reason = reason,
                 Priority = 50
@@ -276,21 +303,37 @@ namespace CompanionAI_v3.Core
         }
 
         /// <summary>
-        /// MultiTarget 공격 (AerialRush 등 2개 Point 필요 — 유일 생산자)
-        /// AllTargets[0]=P1, [1]=P2 차지 라인. RequiresEnemyOccupancy 기본 true 상속 →
-        /// 실행/replan 시점에 라인이 비면(적 이동·사망) 실패 처리됨.
+        /// 대상을 두 개 고르는 사역마 명령. needsEnemyOnLine 이면 두 지점을 잇는 길 위에 적이 남아 있어야 실행한다.
         /// </summary>
-        public static PlannedAction MultiTargetAttack(AbilityData ability, List<TargetWrapper> allTargets, string reason, float apCost)
+        public static PlannedAction TwoTargetCommand(
+            AbilityData ability, TargetWrapper first, Vector3 second, string reason, float apCost, bool needsEnemyOnLine)
         {
             return new PlannedAction
             {
-                Type = ActionType.Attack,
+                Type = ActionType.Support,
                 Ability = ability,
-                Target = allTargets?.Count > 0 ? allTargets[0] : null,
-                AllTargets = allTargets,
+                Target = first,
+                AllTargets = new List<TargetWrapper> { first, new TargetWrapper(second) },
                 APCost = apCost,
                 Reason = reason,
-                Priority = 25  // 갭클로저 수준 우선순위
+                Priority = 12,
+                RequiresEnemyOccupancy = needsEnemyOnLine
+            };
+        }
+
+        /// <summary>사역마에게 써서 둘레의 유닛에게 퍼뜨리는 능력.</summary>
+        public static PlannedAction Relay(AbilityData ability, BaseUnitEntity familiar, bool harmful, string reason, float apCost)
+        {
+            return new PlannedAction
+            {
+                Type = harmful ? ActionType.Debuff : ActionType.Support,
+                Ability = ability,
+                Target = new TargetWrapper(familiar),
+                APCost = apCost,
+                Reason = reason,
+                Priority = harmful ? 28 : 12,
+                IsFamiliarTarget = true,
+                IsRelay = true
             };
         }
 

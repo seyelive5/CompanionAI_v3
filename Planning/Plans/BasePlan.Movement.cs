@@ -27,110 +27,38 @@ namespace CompanionAI_v3.Planning.Plans
         protected PlannedAction PlanMoveOrGapCloser(Situation situation, ref float remainingAP, bool forceMove, bool bypassCanMoveCheck, float predictedMP, AttackPhaseContext attackContext)
             => MovementPlanner.PlanMoveOrGapCloser(situation, ref remainingAP, RoleName, forceMove, bypassCanMoveCheck, predictedMP, attackContext);
 
-        protected PlannedAction PlanGapCloser(Situation situation, BaseUnitEntity target, ref float remainingAP)
-            => MovementPlanner.PlanGapCloser(situation, target, ref remainingAP, RoleName);
+        /// <summary>돌진·도약 계획. 앞서 계획한 이동이 있으면 옮겨 간 자리에서 시작한다.</summary>
+        protected PlannedAction PlanGapCloser(
+            List<PlannedAction> actions, Situation situation, BaseUnitEntity target,
+            ref float remainingAP, ref float remainingMP, out PlannedAction preMoveAction)
+            => GapCloserPlanner.Plan(situation, target, ref remainingAP, ref remainingMP, RoleName,
+                out preMoveAction, GetPlannedCasterPosition(actions, situation));
 
-        // ★ v3.5.34: MP 비용 예측 버전 추가
-        protected PlannedAction PlanGapCloser(Situation situation, BaseUnitEntity target, ref float remainingAP, ref float remainingMP)
-            => MovementPlanner.PlanGapCloser(situation, target, ref remainingAP, ref remainingMP, RoleName);
-
-        // ★ v3.16.6: Walk+Jump 콤보 지원 버전 (preMoveAction 출력)
-        protected PlannedAction PlanGapCloser(Situation situation, BaseUnitEntity target, ref float remainingAP, ref float remainingMP, out PlannedAction preMoveAction)
-            => MovementPlanner.PlanGapCloser(situation, target, ref remainingAP, ref remainingMP, RoleName, out preMoveAction);
-
-        /// <summary>
-        /// ★ v3.40.2: 밀어내기(Push) 공격 후 갭클로저 삽입 — 적 추격
-        /// 근접 무기 공격이 적을 밀어내면, 후속 공격을 위해 갭클로저 계획
-        /// AP 예산이 후속 공격까지 감당 가능할 때만 삽입 (낭비 방지)
-        /// </summary>
-        protected PlannedAction TryPlanPushRecoveryGapCloser(
-            Situation situation, PlannedAction attackAction,
-            ref float remainingAP, ref float remainingMP, APBudget budget)
+        /// <summary>걸어가서 때리는 것보다 돌진이 가능하면 돌진을 택한다 (원거리 선호 유닛은 제외).</summary>
+        protected PlannedAction EvaluateGapCloserAsAttack(
+            List<PlannedAction> actions, Situation situation,
+            ref float remainingAP, ref float remainingMP, out PlannedAction preMoveAction)
         {
-            // 무기 공격이 아니면 스킵
-            if (attackAction?.Ability?.Weapon == null) return null;
-            // 근접이 아니면 스킵
-            if (!attackAction.Ability.Weapon.Blueprint.IsMelee) return null;
-            // 밀어내기 가능한 유닛이 아니면 스킵
-            if (!CombatAPI.CanMeleeAttackCausePush(situation.Unit)) return null;
-            // 후속 공격할 AP가 없으면 갭클로저 불필요
-            if (!budget.CanAfford(0, remainingAP)) return null;
-
-            var pushTarget = attackAction.Target?.Entity as BaseUnitEntity;
-            if (pushTarget == null) return null;
-
-            var gapCloser = PlanGapCloser(situation, pushTarget, ref remainingAP, ref remainingMP);
-            if (gapCloser != null)
-            {
-                Log.Planning.Info($"[{RoleName}] Push recovery: {gapCloser.Ability?.Name} → {pushTarget.CharacterName} (melee push detected)");
-            }
-            return gapCloser;
+            preMoveAction = null;
+            if (situation.PrefersRanged) return null;
+            return PlanGapCloser(actions, situation, situation.BestTarget ?? situation.NearestEnemy,
+                ref remainingAP, ref remainingMP, out preMoveAction);
         }
 
         /// <summary>
-        /// ★ v3.16.0: 갭클로저를 MoveToAttack 대안으로 평가
-        /// ★ v3.16.6: Walk+Jump 콤보 지원 — preMoveAction 출력 추가
-        /// TacticalEval이 MoveToAttack을 선택했을 때, 갭클로저가 더 효율적인지 비교
+        /// AP 가 들지 않는 착지 공격(죽음 강림)을 한 번 넣는다. 이미 돌진·도약이 계획돼 있으면 넣지 않는다
+        /// (충전이 남는지는 실행해 봐야 알 수 있으므로 다음 계획에 맡긴다).
         /// </summary>
-        protected PlannedAction EvaluateGapCloserAsAttack(
-            Situation situation,
-            ref float remainingAP,
-            ref float remainingMP,
-            out PlannedAction preMoveAction)
+        protected bool PlanFreeStrike(List<PlannedAction> actions, Situation situation)
         {
-            preMoveAction = null;
+            foreach (var planned in actions)
+                if (planned.Ability != null && AbilityDatabase.IsGapCloser(planned.Ability)) return false;
 
-            // 원거리 선호 유닛은 갭클로저 불필요
-            if (situation.PrefersRanged) return null;
-
-            var attacks = situation.AvailableAttacks;
-            if (attacks == null || attacks.Count == 0) return null;
-
-            BaseUnitEntity bestTarget = situation.BestTarget ?? situation.NearestEnemy;
-            if (bestTarget == null) return null;
-
-            AbilityData bestGapCloser = null;
-            float bestScore = 0f;  // 양수만 허용
-
-            for (int i = 0; i < attacks.Count; i++)
-            {
-                var attack = attacks[i];
-                if (!AbilityDatabase.IsGapCloser(attack)) continue;
-
-                float apCost = CombatAPI.GetAbilityAPCost(attack);
-                if (apCost > remainingAP) continue;
-
-                // ScoreAttack으로 점수 산출 (10-A의 갭클로저 aware 스코어링 적용)
-                float score = UtilityScorer.ScoreAttack(attack, bestTarget, situation);
-                if (score > bestScore)
-                {
-                    bestScore = score;
-                    bestGapCloser = attack;
-                }
-            }
-
-            if (bestGapCloser == null) return null;
-
-            // MovementPlanner.PlanGapCloser()에 위임 — 경로 검증, CanUseAbilityOn 등 전부 처리
-            // ★ v3.16.6: Walk+Jump 콤보 지원 (preMoveAction 출력)
-            float tempAP = remainingAP;
-            float tempMP = remainingMP;
-            PlannedAction preMove;
-            var action = MovementPlanner.PlanGapCloser(
-                situation, bestTarget, ref tempAP, ref tempMP, RoleName, out preMove);
-
-            if (action == null) return null;
-
-            // AP/MP 차감
-            remainingAP = tempAP;
-            remainingMP = tempMP;
-            preMoveAction = preMove;
-
-            Log.Planning.Info($"[{RoleName}] ★ GapCloser as attack: {bestGapCloser.Name} -> " +
-                $"{bestTarget.CharacterName} (score={bestScore:F0}, dist={CombatCache.GetDistanceInTiles(situation.Unit, bestTarget):F1}" +
-                (preMove != null ? ", walk+jump combo" : "") + ")");
-
-            return action;
+            var strike = GapCloserPlanner.PlanFreeStrike(situation, GetPlannedCasterPosition(actions, situation), RoleName);
+            if (strike == null) return false;
+            actions.Add(strike);
+            RecalculateHittableAfterPlannedMove(actions, situation);
+            return true;
         }
 
         protected PlannedAction PlanMoveToEnemy(Situation situation)
@@ -227,15 +155,18 @@ namespace CompanionAI_v3.Planning.Plans
         /// AP 예산과 무관하게 사용 가능한 0 AP 공격을 모두 계획
         /// Kick, Death Whisper, Break Through 후속 Slash 등
         /// </summary>
-        protected void PlanZeroAPAttacks(List<PlannedAction> actions, Situation situation,
+        /// <returns>하나라도 계획했는가</returns>
+        protected bool PlanZeroAPAttacks(List<PlannedAction> actions, Situation situation,
             HashSet<string> plannedAbilityGuids = null, UnityEngine.Vector3? plannedPosition = null, int maxAttacks = 3)
         {
-            if (!situation.HasHittableEnemies) return;
+            bool struck = PlanFreeStrike(actions, situation);
+            if (struck) plannedPosition = GetPlannedCasterPosition(actions, situation);
+            if (!situation.HasHittableEnemies) return struck;
 
             // F14: planning 은 유닛 실제 preference 전달 → PreferRanged 유닛의 0-AP 근접 누수 차단.
             //   (스냅샷/replan count 호출자는 기본 Adaptive 유지 → 상호 일관성 = F2/F12 보존)
             var zeroAPAttacks = CombatAPI.GetZeroAPAttacks(situation.Unit, situation.RangePreference);
-            if (zeroAPAttacks.Count == 0) return;
+            if (zeroAPAttacks.Count == 0) return struck;
 
             int planned = 0;
             foreach (var attack in zeroAPAttacks)
@@ -255,7 +186,7 @@ namespace CompanionAI_v3.Planning.Plans
                 }
                 if (alreadyPlanned) continue;
 
-                if (IsSpentAfter(GetPlannedAbilities(actions), attack)) continue;
+                if (CombatAPI.IsSpentAfter(GetPlannedAbilities(actions), attack)) continue;
 
                 // 사용 가능 여부 검증
                 // v3.117.63: GetUnavailabilityReasons() 반환 IEnumerable → .Any() 사용
@@ -282,6 +213,7 @@ namespace CompanionAI_v3.Planning.Plans
                     break;
                 }
             }
+            return struck || planned > 0;
         }
 
         /// <summary>
@@ -515,177 +447,6 @@ namespace CompanionAI_v3.Planning.Plans
         #endregion
 
         /// <summary>
-        /// 이번 턴에 Warp Relay(레이븐 keystone 전파) 를 이미 사용했는지 — 플랜-로컬 bool 이 아니라
-        /// TurnState 실행 기록으로 판정해 replan 을 넘겨 살아남게 한다 (relay 시전 → replan → 새 플랜의
-        /// keystone 루프 공백에서도 Cycle 재시전이 발동). ExecuteFamiliarSupportPhase 와 OverseerPlan 공용.
-        /// </summary>
-        protected static bool HasUsedWarpRelayThisTurn(Situation situation, TurnState turnState)
-        {
-            return situation.FamiliarType == PetType.Raven
-                && (turnState?.HasExecutedAbilityMatching(FamiliarAbilities.IsWarpRelayTarget) ?? false);
-        }
-
-        /// <summary>
-        /// ★ v3.12.0: 공통 Familiar 능력 Phase (Phase 1.75)
-        /// DPS/Tank/Support에서 동일한 사역마 능력 시퀀스 실행
-        /// supportMode=true: 추가 보호 능력(Protect, Screen) + 키스톤 GUID 추적
-        /// </summary>
-        /// <param name="supportMode">true면 Support 전용 능력 + GUID 추적 활성화</param>
-        /// <param name="usedKeystoneGuids">supportMode=true일 때 사용된 키스톤 GUID 반환</param>
-        /// <returns>usedWarpRelay 여부</returns>
-        protected bool ExecuteFamiliarSupportPhase(
-            List<PlannedAction> actions,
-            Situation situation,
-            TurnState turnState,
-            ref float remainingAP,
-            bool supportMode,
-            out HashSet<string> usedKeystoneGuids)
-        {
-            usedKeystoneGuids = supportMode ? new HashSet<string>() : null;
-            bool usedWarpRelay = HasUsedWarpRelayThisTurn(situation, turnState);
-
-            if (!situation.HasFamiliar) return false;
-
-            // 1. Servo-Skull Priority Signal (선제 버프)
-            var prioritySignal = PlanFamiliarPrioritySignal(situation, ref remainingAP);
-            if (prioritySignal != null)
-                actions.Add(prioritySignal);
-
-            // ★ v3.22.6: 마스티프 Apprehend 상태 확인 — 활성 대상 생존 시 마스티프 명령 전부 스킵
-            bool mastiffApprehendActive = false;
-            if (situation.FamiliarType == PetType.Mastiff)
-            {
-                string apprehendTargetId = TeamBlackboard.Instance.GetMastiffApprehendTarget(situation.Unit.UniqueId);
-                if (apprehendTargetId != null)
-                {
-                    var apprehendTarget = CollectionHelper.FirstOrDefault(situation.Enemies,
-                        e => e.IsConscious && e.UniqueId == apprehendTargetId);
-                    mastiffApprehendActive = apprehendTarget != null;
-                    if (mastiffApprehendActive && Main.IsDebugEnabled)
-                        Log.Planning.Debug($"[{RoleName}] Phase 1.75: Mastiff Apprehend active — skipping mastiff commands (AP saved)");
-                }
-            }
-
-            // 2. Mastiff Fast (Apprehend 전 이동 버프 — 새 Apprehend 발행 시에만)
-            if (!mastiffApprehendActive)
-            {
-                var mastiffFast = PlanFamiliarFast(situation, ref remainingAP);
-                if (mastiffFast != null)
-                    actions.Add(mastiffFast);
-            }
-
-            // 3. Relocate: 사역마 최적 위치로 이동 (Mastiff 제외)
-            var familiarRelocate = PlanFamiliarRelocate(situation, ref remainingAP);
-            if (familiarRelocate != null)
-                actions.Add(familiarRelocate);
-
-            // 4. 키스톤 버프/디버프 루프 (Servo-Skull/Raven)
-            var keystoneActions = PlanAllFamiliarKeystoneBuffs(situation, ref remainingAP);
-            if (keystoneActions.Count > 0)
-            {
-                actions.AddRange(keystoneActions);
-                Log.Planning.Info($"[{RoleName}] Phase 1.75: {keystoneActions.Count} keystone abilities planned");
-                usedWarpRelay = situation.FamiliarType == PetType.Raven;
-
-                // Support: 사용된 GUID 추적 (Phase 4 중복 방지용)
-                if (supportMode)
-                {
-                    foreach (var action in keystoneActions)
-                    {
-                        if (action.Ability?.Blueprint != null)
-                        {
-                            string guid = action.Ability.Blueprint.AssetGuid?.ToString();
-                            if (!string.IsNullOrEmpty(guid))
-                                usedKeystoneGuids.Add(guid);
-                        }
-                    }
-                }
-            }
-
-            // 5. Raven Cycle (Warp Relay 후 재시전)
-            if (usedWarpRelay)
-            {
-                var cycle = PlanFamiliarCycle(situation, ref remainingAP, usedWarpRelay);
-                if (cycle != null)
-                    actions.Add(cycle);
-            }
-
-            // 6. Raven Hex (적 디버프)
-            var hex = PlanFamiliarHex(situation, ref remainingAP);
-            if (hex != null)
-                actions.Add(hex);
-
-            // 7. Mastiff: Apprehend → JumpClaws → Claws → Roam (폴백 체인)
-            // ★ v3.22.6: Apprehend 활성 시 전부 스킵 (AP 절약 → 마스터 공격 강화)
-            if (!mastiffApprehendActive)
-            {
-                var familiarApprehend = PlanFamiliarApprehend(situation, ref remainingAP);
-                if (familiarApprehend != null)
-                    actions.Add(familiarApprehend);
-                else
-                {
-                    var jumpClaws = PlanFamiliarJumpClaws(situation, ref remainingAP);
-                    if (jumpClaws != null)
-                        actions.Add(jumpClaws);
-                    else
-                    {
-                        var mastiffClaws = PlanFamiliarClaws(situation, ref remainingAP);
-                        if (mastiffClaws != null)
-                            actions.Add(mastiffClaws);
-                        else
-                        {
-                            var roam = PlanFamiliarRoam(situation, ref remainingAP);
-                            if (roam != null)
-                                actions.Add(roam);
-                        }
-                    }
-                }
-            }
-
-            // ★ v3.22.6: Mastiff Protect — Apprehend 비활성 + 위협받는 아군 존재 시에만
-            // (PlanFamiliarProtect 내부에서 Apprehend 배타 체크도 수행)
-            if (supportMode)
-            {
-                var familiarProtect = PlanFamiliarProtect(situation, ref remainingAP);
-                if (familiarProtect != null)
-                    actions.Add(familiarProtect);
-            }
-
-            // 8. Eagle Obstruct (적 시야 방해)
-            var familiarObstruct = PlanFamiliarObstruct(situation, ref remainingAP);
-            if (familiarObstruct != null)
-                actions.Add(familiarObstruct);
-
-            // 9. Eagle Blinding Dive (이동+실명 공격)
-            var blindingDive = PlanFamiliarBlindingDive(situation, ref remainingAP);
-            if (blindingDive != null)
-                actions.Add(blindingDive);
-
-            // Support 전용: Eagle Screen (HP 낮은 아군 보호)
-            if (supportMode)
-            {
-                var familiarScreen = PlanFamiliarScreen(situation, ref remainingAP);
-                if (familiarScreen != null)
-                    actions.Add(familiarScreen);
-            }
-
-            // 10. Eagle Aerial Rush (돌진 공격)
-            var aerialRush = PlanFamiliarAerialRush(situation, ref remainingAP);
-            if (aerialRush != null)
-                actions.Add(aerialRush);
-
-            // 11. Eagle Claws (폴백 근접 공격)
-            if (blindingDive == null && aerialRush == null)
-            {
-                var eagleClaws = PlanFamiliarClaws(situation, ref remainingAP);
-                if (eagleClaws != null)
-                    actions.Add(eagleClaws);
-            }
-
-            return usedWarpRelay;
-        }
-
-        /// <summary>
         /// ★ v3.14.0: 공통 위치 버프 Phase — DPS/Tank/Support/Overseer 동일 while 루프
         /// MAX_POSITIONAL_BUFFS 만큼 반복하며 PlanPositionalBuff 호출
         /// </summary>
@@ -745,20 +506,9 @@ namespace CompanionAI_v3.Planning.Plans
                 {
                     if (remainingAP < 1f) break;
 
-                    // 공격 전 버프는 공격이 없으면 의미 없음
-                    var timing = AbilityDatabase.GetTiming(buff);
-                    if (timing == AbilityTiming.PreAttackBuff ||
-                        timing == AbilityTiming.HeroicAct ||
-                        timing == AbilityTiming.RighteousFury ||
-                        timing == AbilityTiming.TurnEnding)
+                    if (!IsWorthwhileWithoutAttack(buff))
                     {
-                        if (Main.IsDebugEnabled) Log.Planning.Debug($"[{RoleName}] Fallback buffs: Skip {buff.Name} (timing={timing})");
-                        continue;
-                    }
-
-                    if (AbilityDatabase.IsSpringAttackAbility(buff))
-                    {
-                        if (Main.IsDebugEnabled) Log.Planning.Debug($"[{RoleName}] Fallback buffs: Skip {buff.Name} (SpringAttack)");
+                        if (Main.IsDebugEnabled) Log.Planning.Debug($"[{RoleName}] Fallback buffs: Skip {buff.Name} (no value without an attack)");
                         continue;
                     }
 

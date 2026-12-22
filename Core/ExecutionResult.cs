@@ -43,16 +43,15 @@ namespace CompanionAI_v3.Core
         }
 
         /// <summary>
-        /// ★ v3.7.25: MultiTarget 능력 시전 명령
-        /// AerialRush 등 2개 이상의 타겟이 필요한 능력에 사용
+        /// 대상 목록을 직접 넘겨야 하는 사역마 명령
         /// </summary>
-        public static ExecutionResult CastAbilityMultiTarget(AbilityData ability, List<TargetWrapper> allTargets)
+        public static ExecutionResult CastAbilityMultiTarget(AbilityData ability, TargetWrapper target, List<TargetWrapper> allTargets)
         {
             return new ExecutionResult
             {
                 Type = ResultType.CastAbility,
                 Ability = ability,
-                Target = allTargets?.Count > 0 ? allTargets[0] : null,
+                Target = target,
                 AllTargets = allTargets,
                 Reason = $"Cast {ability?.Name} (MultiTarget: {allTargets?.Count ?? 0} targets)"
             };

@@ -37,29 +37,12 @@ namespace CompanionAI_v3.Planning.Plans
 
             foreach (var attack in situation.AvailableAttacks)
             {
-                if (IsSpentAfter(used, attack)) AddGuid(attack, excludeAbilityGuids);
+                if (CombatAPI.IsSpentAfter(used, attack)) AddGuid(attack, excludeAbilityGuids);
             }
         }
 
         protected static List<AbilityData> GetPlannedAbilities(List<PlannedAction> actions)
-        {
-            var abilities = new List<AbilityData>(actions.Count);
-            foreach (var planned in actions)
-            {
-                if (planned.Ability != null) abilities.Add(planned.Ability);
-            }
-            return abilities;
-        }
-
-        /// <summary>used 를 차례로 쓰고 나면 재사용 대기(같은 그룹의 공유 대기 포함)에 걸리고 남은 보너스 사용도 없는가.</summary>
-        protected static bool IsSpentAfter(List<AbilityData> used, AbilityData attack)
-        {
-            foreach (var ability in used)
-            {
-                if (CombatAPI.PutsOnCooldown(ability, attack)) return !CombatAPI.HasBonusUseAfter(used, attack);
-            }
-            return false;
-        }
+            => PlannedAction.GetAbilities(actions);
 
         private static void AddGuid(AbilityData ability, HashSet<string> guids)
         {
@@ -71,11 +54,19 @@ namespace CompanionAI_v3.Planning.Plans
         /// ★ v3.1.24: 최종 AP 활용 (모든 주요 행동 실패 후)
         /// Phase 9에서 사용 - 공격/이동 모두 실패했지만 AP가 남았을 때
         /// </summary>
-        protected PlannedAction PlanFinalAPUtilization(Situation situation, ref float remainingAP)
+        protected PlannedAction PlanFinalAPUtilization(List<PlannedAction> actions, Situation situation, ref float remainingAP)
         {
             // ★ v3.18.22: TurnEnding AP 예약 — Phase 10 곡예술 등을 위한 AP 보존
             float turnEndingReservedAP = CalculateTurnEndingReservedAP(situation);
             float spendableAP = remainingAP - turnEndingReservedAP;
+
+            // 과충전으로 공짜가 된 사역마 명령은 남은 AP 가 없어도 내린다.
+            var familiarCommand = PlanFamiliarLeftover(actions, situation, Math.Max(0f, spendableAP));
+            if (familiarCommand != null)
+            {
+                remainingAP -= familiarCommand.APCost;
+                return familiarCommand;
+            }
 
             if (spendableAP < 1f) return null;
 
@@ -104,17 +95,7 @@ namespace CompanionAI_v3.Planning.Plans
                     continue;
                 }
 
-                // 선제 버프 제외 (공격 없으면 무의미)
-                var timing = AbilityDatabase.GetTiming(buff);
-                if (timing == AbilityTiming.PreAttackBuff ||
-                    timing == AbilityTiming.HeroicAct ||
-                    timing == AbilityTiming.RighteousFury ||
-                    timing == AbilityTiming.SelfDamage ||  // Phase 9에서 자해 버프 차단 (HP 낭비 방지)
-                    CombatAPI.IsSelfDamagingAbility(buff))  // F10: AutoDetect 가 SelfDamage 를 안 주는 컴포넌트 감지 자해도 차단
-                    continue;
-
-                // 턴 종료 능력 제외
-                if (AbilityDatabase.IsTurnEnding(buff)) continue;
+                if (!IsWorthwhileWithoutAttack(buff)) continue;
 
                 // 자신 대상 버프
                 var selfTarget = new TargetWrapper(situation.Unit);
@@ -406,6 +387,24 @@ namespace CompanionAI_v3.Planning.Plans
             return Math.Max(attackCost, defaultAttackCost);
         }
 
+        /// <summary>이번 턴에 더 공격하지 않아도 이득이 남는 강화인가.</summary>
+        protected static bool IsWorthwhileWithoutAttack(AbilityData buff)
+        {
+            switch (AbilityDatabase.GetTiming(buff))
+            {
+                case AbilityTiming.PreAttackBuff:
+                case AbilityTiming.HeroicAct:
+                case AbilityTiming.DesperateMeasure:
+                case AbilityTiming.RighteousFury:
+                case AbilityTiming.SelfDamage:
+                case AbilityTiming.Taunt:
+                case AbilityTiming.TurnEnding:
+                    return false;
+                default:
+                    return !CombatAPI.IsSelfDamagingAbility(buff);
+            }
+        }
+
         /// <summary>
         /// ★ v3.18.22: TurnEnding 능력에 필요한 AP 예약량 계산
         /// 곡예술 등 턴 종료 시 사용하는 능력의 최소 AP 비용을 반환
@@ -422,6 +421,7 @@ namespace CompanionAI_v3.Planning.Plans
             {
                 var buff = situation.AvailableBuffs[i];
                 if (!AbilityDatabase.IsTurnEnding(buff)) continue;
+                if (buff.Blueprint.CanTargetEnemies) continue;  // 공격은 남는 AP 로만 쓴다
                 if (CombatAPI.IsAbilityOnCooldownWithGroups(buff)) continue;
                 // ★ SpringAttack 조건 미체크: 계획 시점엔 이동 전이라 조건 미충족이지만,
                 // Phase 10 실행 시점엔 이동 완료로 충족 가능. 낙관적 예약.

@@ -283,12 +283,8 @@ namespace CompanionAI_v3.Planning.Planners
             }
 
             // 적을 직접 겨냥하지 않는 자기 중심 광역기(Blade Dance 등)는 위 검사로 고를 수 없다.
-            foreach (var ability in situation.AvailableAttacks)
-            {
-                if (!CombatAPI.IsSelfTargetedAoEAttack(ability)) continue;
-                var selfAoE = PlanSelfTargetedAoEAttack(situation, ability, ref remainingAP, roleName, moveDestination);
-                if (selfAoE != null) return selfAoE;
-            }
+            var selfAoE = SelfAoEPlanner.Plan(situation, ref remainingAP, roleName, moveDestination);
+            if (selfAoE != null) return selfAoE;
 
             if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] PostMoveAttack: no usable attack (AP={remainingAP:F1}, {context})");
             return null;
@@ -1352,110 +1348,7 @@ namespace CompanionAI_v3.Planning.Planners
 
         #endregion
 
-        #region Self-Targeted AOE (v3.1.23)
-
-        /// <summary>
-        /// ★ v3.5.76: Self-Targeted AOE 공격 계획 (Bladedance 등) - 설정 기반
-        /// Range=Personal, CanTargetSelf인 DangerousAoE 능력 처리
-        /// </summary>
-        public static PlannedAction PlanSelfTargetedAoEAttack(
-            Situation situation,
-            AbilityData attack,
-            ref float remainingAP,
-            string roleName,
-            Vector3? plannedPosition = null)
-        {
-            if (attack == null) return null;
-            if (!CombatAPI.IsSelfTargetedAoEAttack(attack)) return null;
-
-            // F8: PreferRanged 유닛은 근접 분류 self-AoE(Blade Dance 등) 배제.
-            //   PlanSelfTargetedAoE(BasePlan.Attack)의 raw 재수집이 RangePreference 필터를 우회하므로
-            //   선택 함수에서 필터와 동일 기준(GetWeaponAttackType==Melee)으로 재적용. blanket 이 아니라
-            //   melee 분류만 — 원거리 self-AoE 노바는 PreferRanged 도 사용해야 함(형제 PlanMeleeAoEAttack 은
-            //   전부 근접이라 blanket, 여기는 혼재라 melee 한정).
-            if (situation.RangePreference == RangePreference.PreferRanged
-                && CombatHelpers.GetWeaponAttackType(attack) == CombatHelpers.WeaponAttackType.Melee)
-            {
-                if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] Self-AoE {attack.Name} skipped: PreferRanged + melee-classified");
-                return null;
-            }
-
-            float cost = CombatAPI.GetAbilityAPCost(attack);
-            if (cost > remainingAP) return null;
-
-            var caster = situation.Unit;
-            Vector3 casterPosition = plannedPosition ?? caster.Position;
-
-            // ★ v3.5.76: 설정에서 허용 수 로드
-            var aoeConfig = AIConfig.GetAoEConfig();
-
-            // ★ v3.5.87: 게임 API 기반 패턴 내 적/아군 수 계산
-            int adjacentEnemies = CombatAPI.CountEnemiesInPattern(
-                attack,
-                casterPosition,  // Self-AOE이므로 캐스터 위치 기준
-                casterPosition,
-                situation.Enemies);
-
-            int adjacentAllies = CombatAPI.CountAlliesInPattern(
-                attack,
-                casterPosition,
-                casterPosition,
-                caster,
-                situation.Allies);
-
-            // ★ v3.9.22: 커스텀 능력(BladeDance 등)은 GetPattern()이 빈 결과 반환
-            // BladeDance는 표준 AoE 패턴이 아닌 AbilityCustomBladeDance.CheckEntityTargetable()로
-            // InRangeInCells(caster, 1) 범위의 적을 직접 타격 — 거리 기반으로 재계산
-            if (adjacentEnemies == 0 && adjacentAllies == 0)
-            {
-                for (int i = 0; i < situation.Enemies.Count; i++)
-                {
-                    var enemy = situation.Enemies[i];
-                    if (enemy == null || enemy.LifeState.IsDead) continue;
-                    if (CombatAPI.GetDistanceInTiles(casterPosition, enemy) <= 1f)
-                        adjacentEnemies++;
-                }
-                for (int i = 0; i < situation.Allies.Count; i++)
-                {
-                    var ally = situation.Allies[i];
-                    if (ally == null || ally == caster) continue;
-                    if (CombatAPI.GetDistanceInTiles(casterPosition, ally) <= 1f)
-                        adjacentAllies++;
-                }
-                if (Main.IsDebugEnabled && adjacentEnemies > 0)
-                    Log.Planning.Debug($"[{roleName}] Self-AoE {attack.Name}: pattern empty, distance fallback: {adjacentEnemies} enemies, {adjacentAllies} allies within 1 cell");
-            }
-
-            // ★ v3.8.94: MaxPlayerAlliesHit로 통합 — 모든 AoE 동일 기준
-            if (adjacentAllies > aoeConfig.MaxPlayerAlliesHit)
-            {
-                if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] Self-AoE {attack.Name} skipped: {adjacentAllies} > {aoeConfig.MaxPlayerAlliesHit} allies in pattern");
-                return null;
-            }
-
-            // 효율성 체크: 설정된 최소 적 수 미만이면 낭비
-            if (adjacentEnemies < aoeConfig.SelfAoeMinAdjacentEnemies)
-            {
-                if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] Self-AoE {attack.Name} skipped: {adjacentEnemies} < {aoeConfig.SelfAoeMinAdjacentEnemies} enemies in pattern");
-                return null;
-            }
-
-            // 자신에게 사용 가능한지 확인
-            var selfTarget = new TargetWrapper(caster);
-            string reason;
-            if (!CombatAPI.CanUseAbilityOn(attack, selfTarget, out reason))
-            {
-                if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] Self-AoE {attack.Name} unavailable: {reason}");
-                return null;
-            }
-
-            remainingAP -= cost;
-            Log.Planning.Info($"[{roleName}] Self-AoE: {attack.Name} (hitting {adjacentEnemies} enemies, {adjacentAllies} allies nearby)");
-
-            // ★ 자신을 타겟으로 하는 Buff 형태로 반환
-            return PlannedAction.Buff(attack, caster,
-                $"Self-AoE attack hitting {adjacentEnemies} enemies", cost);
-        }
+        #region Melee AOE
 
         /// <summary>
         /// ★ v3.8.50: 근접 AOE 공격 계획

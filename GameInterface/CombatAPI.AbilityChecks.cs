@@ -449,6 +449,28 @@ namespace CompanionAI_v3.GameInterface
             }
         }
 
+        /// <summary>fromNode 에 서 있다고 할 때 이 칸을 겨냥할 수 있는가 (사거리·시야·점유·도달 검사 포함).</summary>
+        public static bool CanTargetPointFromPosition(
+            AbilityData ability, CustomGridNodeBase fromNode, UnityEngine.Vector3 point, out string unavailableReason)
+        {
+            unavailableReason = null;
+            try
+            {
+                var pointNode = point.GetNearestNodeXZ() as CustomGridNodeBase;
+                if (ability == null || fromNode == null || pointNode == null) return false;
+
+                bool canTarget = ability.CanTargetFromNode(
+                    fromNode, pointNode, new TargetWrapper(point), out _, out _, out var gameReason);
+                if (!canTarget) unavailableReason = gameReason?.ToString();
+                return canTarget;
+            }
+            catch (Exception ex)
+            {
+                Log.Engine.Error(ex, $"[CombatAPI] CanTargetPointFromPosition failed for {ability?.Name}");
+                return false;
+            }
+        }
+
         /// <summary>
         /// ★ v3.6.18: 가상 위치에서 공격 가능한 적 수 계산
         /// ★ v3.7.66: BattlefieldGrid 검증 추가 - 위치 유효성 사전 확인

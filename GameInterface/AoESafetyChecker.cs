@@ -463,10 +463,8 @@ namespace CompanionAI_v3.GameInterface
                     aoERadius = patternInfo.Radius;
             }
 
-            // ★ v3.8.82: BlueprintCache에서 캐시된 속성 사용
-            // IsScatter를 직접 확인 — CanTargetFriends 프록시 불필요
             var bpInfo = BlueprintCache.GetOrCache(ability);
-            bool hasScatterDanger = bpInfo?.IsScatter ?? ability?.IsScatter ?? false;
+            bool hasScatterDanger = CombatAPI.IsScatterAttack(ability);
             // ★ v3.8.88: ControlledScatter는 아군 자동 회피 보장 (게임 엔진: 아군 만나면 해당 레이 전체 AutoMiss)
             if (hasScatterDanger && (bpInfo?.ControlledScatter ?? false))
                 hasScatterDanger = false;

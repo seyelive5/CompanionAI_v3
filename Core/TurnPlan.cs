@@ -207,6 +207,19 @@ namespace CompanionAI_v3.Core
                 }
             }
 
+            string stale = nextAction.Ability != null ? FamiliarCommandCheck.WhyStale(nextAction, currentSituation) : null;
+            if (stale != null)
+            {
+                Log.Engine.Info($"[TurnPlan] Replan needed: {nextAction.Ability.Name} — {stale}");
+                return true;
+            }
+
+            if (AreaImpact.HitsNobody(nextAction, currentSituation.Enemies))
+            {
+                Log.Engine.Info($"[TurnPlan] Replan needed: {nextAction.Ability.Name} no longer hits any enemy around the caster");
+                return true;
+            }
+
             // 1-3b. 포인트 타겟 공격의 패턴 점유 재검증
             // 유닛 타겟은 1-3이 사망을 잡지만 포인트 타겟(Target.Entity == null)은 계획 시점
             // 좌표가 동결되어, 선행 액션의 킬/넉백/DoT 사망 후에도 빈 자리에 시전됨.
@@ -239,8 +252,7 @@ namespace CompanionAI_v3.Core
             //   적 이동으로 라인 상 적이 사라지면 빈 라인에 시전됨. 위 1-3b는 AllTargets 제외라 무검증.
             //   실행기 백스톱과 같은 헬퍼(ChargeLineHitsAnyEnemy = FindBestAerialRushPath 수락 기준의 Bresenham)로
             //   재확인 → 방식 불일치 false-abort 없음. 판정 불가(null)는 fail-open. RequiresEnemyOccupancy=false 는 제외.
-            if (nextAction.Type == ActionType.Attack
-                && nextAction.RequiresEnemyOccupancy
+            if (nextAction.RequiresEnemyOccupancy
                 && PointTargetingHelper.ChargeLineHitsAnyEnemy(nextAction.AllTargets, currentSituation.Enemies) == false)
             {
                 Log.Engine.Info($"[TurnPlan] Replan needed: charge line {nextAction.Ability?.Name} P1→P2 no longer hits any enemy");

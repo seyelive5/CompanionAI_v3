@@ -147,7 +147,7 @@ namespace CompanionAI_v3.Planning.Plans
                     {
                         PlannedAction gcPreMove;
                         var gcAction = EvaluateGapCloserAsAttack(
-                            situation, ref remainingAP, ref remainingMP, out gcPreMove);
+                            actions, situation, ref remainingAP, ref remainingMP, out gcPreMove);
 
                         if (gcAction != null)
                         {
@@ -174,7 +174,7 @@ namespace CompanionAI_v3.Planning.Plans
                     // ★ v3.16.4: 모든 전략 불가능 (MP=0, LOS 없음 등) → 갭클로저로 돌파
                     PlannedAction gcPreMove;
                     var gcAction = EvaluateGapCloserAsAttack(
-                        situation, ref remainingAP, ref remainingMP, out gcPreMove);
+                        actions, situation, ref remainingAP, ref remainingMP, out gcPreMove);
 
                     if (gcAction != null)
                     {
@@ -219,11 +219,12 @@ namespace CompanionAI_v3.Planning.Plans
                 }
             }
 
-            // ★ v3.12.0: Phase 1.75 공통 Familiar 처리
-            HashSet<string> _; // DPS는 키스톤 GUID 추적 불필요
-            bool usedWarpRelay = ExecuteFamiliarSupportPhase(
-                actions, situation, turnState, ref remainingAP,
-                supportMode: false, out _);
+            // Phase 1.75: 사역마
+            var plannedAbilityGuids = new HashSet<string>();
+            var familiarPlan = ExecuteFamiliarPhase(
+                actions, situation, ref remainingAP, ref remainingMP, plannedAbilityGuids,
+                budget.PostMoveReserved, protectFirst: false);
+            if (familiarPlan != null) return familiarPlan;
 
             // ★ v3.40.0: Phase 1.8 — Cautious/Confident Approach 스탠스 선택
             var approachStance = PlanApproachStance(situation, preferOffensive: true);
@@ -243,7 +244,6 @@ namespace CompanionAI_v3.Planning.Plans
 
             // ★ v3.5.79: Phase 3에서 킬 시퀀스 타겟을 Phase 5와 공유하기 위해 미리 초기화
             var plannedTargetIds = new HashSet<string>();
-            var plannedAbilityGuids = new HashSet<string>();
             BaseUnitEntity killSequenceTarget = null;  // 킬 시퀀스로 계획된 타겟
 
             // ★ v3.10.0: Kill Seq vs AoE 경쟁 — AoE에 밀려 보류된 킬 시퀀스
@@ -469,7 +469,7 @@ namespace CompanionAI_v3.Planning.Plans
             // 자기 공격 버프(Phase 4) 이후, 전투(Phase 5) 이전에 실행
             if (!isRetreatMode && remainingAP >= 1f)
             {
-                var allyBuffAction = PlanAllyBuff(situation, ref remainingAP);
+                var allyBuffAction = PlanAllyBuff(situation, ref remainingAP, new AllyBuffTracking(plannedAbilityGuids));
                 if (allyBuffAction != null)
                 {
                     actions.Add(allyBuffAction);
@@ -859,11 +859,6 @@ namespace CompanionAI_v3.Planning.Plans
                     if (remainingMP < 0) remainingMP = 0;
                 }
 
-                // ★ v3.40.2: Push recovery — 밀어내기 공격 후 갭클로저 삽입
-                var pushRecovery = TryPlanPushRecoveryGapCloser(situation, attackAction, ref remainingAP, ref remainingMP, budget);
-                if (pushRecovery != null)
-                    actions.Add(pushRecovery);
-
                 var targetEntity = attackAction.Target?.Entity as BaseUnitEntity;
                 // ★ v3.6.22: Hittable 적이 2명 이상일 때만 타겟 제외 (다중 적 분산 공격)
                 // 1명뿐이면 계속 공격할 수 있도록 제외하지 않음
@@ -937,9 +932,11 @@ namespace CompanionAI_v3.Planning.Plans
             // 일반 공격을 모두 소진한 후 남은 AP로 BladeDance 사용
             // BladeDance는 clearMPInsteadOfEndingTurn → MP 소모하므로 이동 후, 공격 후에 사용
             // 다중 히트(2+Agi/4, 쌍검 2배)로 남은 AP 효율적 활용
+            // 공짜 착지 공격을 먼저 넣어, 옮겨 간 자리에서 칼날 춤으로 맞을 적을 세게 한다.
+            if (PlanFreeStrike(actions, situation)) didPlanAttack = true;
             if (remainingAP >= 1f)
             {
-                var selfAoEFallback = PlanSelfTargetedAoE(situation, ref remainingAP);
+                var selfAoEFallback = PlanSelfTargetedAoE(actions, situation, ref remainingAP);
                 if (selfAoEFallback != null)
                 {
                     actions.Add(selfAoEFallback);
@@ -950,7 +947,8 @@ namespace CompanionAI_v3.Planning.Plans
 
             // ★ v3.36.0: Phase 5.8 — 0 AP 공격 소진 (Kick, Death Whisper, Break Through→Slash 등)
             // 메인 공격 루프가 AP 예산 부족으로 종료되어도 0 AP 공격은 무료로 사용 가능
-            PlanZeroAPAttacks(actions, situation, plannedAbilityGuids, GetPlannedCasterPosition(actions, situation));
+            if (PlanZeroAPAttacks(actions, situation, plannedAbilityGuids, GetPlannedCasterPosition(actions, situation)))
+                didPlanAttack = true;
 
             // ★ Phase 5.6: GapCloser (공격 계획 실패 시) - 기존 Phase 5.5
             // ★ v3.0.86: 거리 조건 제거 - 적이 4m에 있어도 근접 사거리(2m)에 못 들어올 수 있음
@@ -967,7 +965,7 @@ namespace CompanionAI_v3.Planning.Plans
                 // ★ v3.5.34: MP 비용 예측 버전 사용
                 // ★ v3.16.6: Walk+Jump 콤보 지원
                 PlannedAction gapCloserPreMove;
-                var gapCloserAction = PlanGapCloser(situation, situation.NearestEnemy, ref remainingAP, ref remainingMP, out gapCloserPreMove);
+                var gapCloserAction = PlanGapCloser(actions, situation, situation.NearestEnemy, ref remainingAP, ref remainingMP, out gapCloserPreMove);
                 if (gapCloserAction != null)
                 {
                     if (gapCloserPreMove != null) actions.Add(gapCloserPreMove);
@@ -1202,17 +1200,14 @@ namespace CompanionAI_v3.Planning.Plans
                 }
             }
 
-            // ★ v3.1.24: Phase 9 - 최종 AP 활용 (모든 시도 실패 후)
-            // 공격/이동 모두 실패했지만 AP가 남았을 때 저우선순위 버프/디버프/마커 사용
-            // ★ v3.8.84: actions.Count > 0 제한 제거 - 디버프/마커는 다른 행동 없이도 팀에 기여
-            if (remainingAP >= 1f)
+            InsertAttackBoosts(actions, situation, ref remainingAP);
+
+            // Phase 9: 남은 AP 활용. 디버프·마커는 다른 행동 없이도 팀에 도움이 된다.
+            var finalAction = PlanFinalAPUtilization(actions, situation, ref remainingAP);
+            if (finalAction != null)
             {
-                var finalAction = PlanFinalAPUtilization(situation, ref remainingAP);
-                if (finalAction != null)
-                {
-                    actions.Add(finalAction);
-                    Log.Planning.Info($"[DPS] Phase 9: Final AP utilization - {finalAction.Ability?.Name}");
-                }
+                actions.Add(finalAction);
+                Log.Planning.Info($"[DPS] Phase 9: Final AP utilization - {finalAction.Ability?.Name}");
             }
 
             // ★ v3.8.68: Post-plan 공격 검증 + 복구 (TurnEnding 전에 실행)
@@ -1278,7 +1273,7 @@ namespace CompanionAI_v3.Planning.Plans
             // ★ v3.9.74: 무기 전환이 계획된 경우 TurnEnding 스킵 (전환 후 re-analysis 필요)
             if (!weaponSwitchPlanned)
             {
-                var turnEndAction = PlanTurnEndingAbility(situation, ref remainingAP);
+                var turnEndAction = PlanTurnEndingAbility(actions, situation, ref remainingAP);
                 if (turnEndAction != null)
                 {
                     actions.Add(turnEndAction);

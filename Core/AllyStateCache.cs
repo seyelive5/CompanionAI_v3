@@ -117,9 +117,7 @@ namespace CompanionAI_v3.Core
         #region Master Ability Discovery
 
         /// <summary>
-        /// Master의 Warp Relay로 확산 가능한 버프 능력 GUID 수집
-        /// - FamiliarAbilities.IsWarpRelayTarget() + CanTargetFriends 필터
-        /// - 디버프(적 대상만)는 제외: coverage는 아군 버프만 추적
+        /// 주인이 사역마로 아군에게 퍼뜨릴 수 있는 능력의 GUID 수집
         /// </summary>
         private static void DiscoverMasterWarpRelayBuffs(BaseUnitEntity master)
         {
@@ -136,16 +134,9 @@ namespace CompanionAI_v3.Core
                     var abilityData = rawFacts[i].Data;
                     if (abilityData?.Blueprint == null) continue;
 
-                    // 버프만 (CanTargetFriends) — 디버프(감각 박탈 등)는 coverage에서 제외
-                    if (!abilityData.Blueprint.CanTargetFriends) continue;
-
-                    // ★ v3.18.8: CanTargetEnemies=true → 디버프 (허약 등) → coverage에서 제외
-                    // 허약: CanTargetFriends=true, CanTargetEnemies=true → 적 대상 AoE 디버프
-                    // 강철 팔: CanTargetFriends=true, CanTargetEnemies=false → 아군 버프
-                    if (abilityData.Blueprint.CanTargetEnemies) continue;
-
-                    // Warp Relay 대상인지 확인 (사이킨 + 비피해 + 유닛 타겟)
-                    if (!FamiliarAbilities.IsWarpRelayTarget(abilityData)) continue;
+                    // 지금 퍼뜨릴 수 있는 아군용 능력만 센다. 대기 중인 것까지 세면 줄 것이 없는데도 아군 곁에 머문다.
+                    if (!FamiliarRelay.IsRelayable(abilityData) || FamiliarRelay.IsHarmful(abilityData)) continue;
+                    if (!CombatAPI.IsAbilityAvailable(abilityData, out _)) continue;
 
                     string guid = abilityData.Blueprint.AssetGuid?.ToString();
                     if (!string.IsNullOrEmpty(guid) && _masterWarpRelayBuffGuids.Add(guid))
@@ -192,11 +183,11 @@ namespace CompanionAI_v3.Core
                 if (!string.IsNullOrEmpty(buffBpGuid))
                     state.ActiveBuffGuids.Add(buffBpGuid);
 
-                // Master가 시전한 사이킨 버프 추적 (능력 GUID 기준)
+                // 주인이 건, 퍼뜨릴 수 있는 버프 (능력 GUID 기준)
                 if (buff.Context?.MaybeCaster == master)
                 {
                     var sourceAbility = buff.Context.SourceAbility;
-                    if (sourceAbility != null && sourceAbility.IsPsykerAbility && sourceAbility.CanTargetFriends)
+                    if (sourceAbility?.GetComponent<AbilityRedirect>() != null)
                     {
                         string abilityGuid = sourceAbility.AssetGuid?.ToString();
                         if (!string.IsNullOrEmpty(abilityGuid))
@@ -246,29 +237,10 @@ namespace CompanionAI_v3.Core
             return maxPossible > 0 ? (float)totalInstances / maxPossible : 0f;
         }
 
-        /// <summary>Master의 Warp Relay 대상 버프 종류 수</summary>
-        public static int MasterWarpRelayBuffCount => _masterWarpRelayBuffCount;
-
-        /// <summary>사이킨 버프 커버리지가 충분한지 (BUFF 페이즈 필요 여부)</summary>
+        /// <summary>사역마로 퍼뜨릴 버프를 아직 못 받은 아군이 많은가.</summary>
         public static bool IsBuffPhaseNeeded()
         {
             return _initialized && _masterWarpRelayBuffCount > 0 && GetPsychicBuffCoverage() < 0.6f;
-        }
-
-        /// <summary>특정 WR 버프가 필요한 아군 수 (해당 능력의 버프 미보유)</summary>
-        public static int CountAlliesNeedingWarpRelayBuff(string abilityGuid)
-        {
-            if (!_initialized || string.IsNullOrEmpty(abilityGuid)) return 0;
-
-            int count = 0;
-            foreach (var kvp in _states)
-            {
-                var state = kvp.Value;
-                if (!state.IsConscious) continue;
-                if (!state.MasterPsychicBuffGuids.Contains(abilityGuid))
-                    count++;
-            }
-            return count;
         }
 
         #endregion

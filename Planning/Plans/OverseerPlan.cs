@@ -77,507 +77,16 @@ namespace CompanionAI_v3.Planning.Plans
             var approachStance = PlanApproachStance(situation, preferOffensive: true);
             if (approachStance != null) actions.Add(approachStance);
 
-            // ══════════════════════════════════════════════════════════════
-            // Phase 2: HeroicAct/Overcharge FIRST ★핵심★
-            // Raven WarpRelay 전에 Momentum 활성화 필수!
-            // DPSPlan에서는 Phase 1.75 Familiar → Phase 2 HeroicAct 순서라 콤보 실패
-            // OverseerPlan에서는 HeroicAct를 먼저 실행하여 Momentum 확보
-            // ══════════════════════════════════════════════════════════════
+            // Phase 2: 영웅적 행위. 과충전이면 사역마 단계가 여기서 끊고 다시 계획한다.
             var heroicAction = PlanHeroicAct(situation, ref remainingAP);
-            bool heroicActPlanned = heroicAction != null;  // ★ v3.8.01: 계획됨 여부 추적
-            if (heroicActPlanned)
-            {
-                // ★ v3.8.86: Raven일 때 HeroicAct + WarpRelay 콤보 그룹
-                if (situation.FamiliarType == PetType.Raven)
-                {
-                    heroicAction.GroupTag = "OverseerHeroicWarp";
-                    heroicAction.FailurePolicy = GroupFailurePolicy.SkipRemainingInGroup;
-                }
-                actions.Add(heroicAction);
-                Log.Planning.Info($"[Overseer] Phase 2: HeroicAct planned (Momentum will be active for WarpRelay)");
-            }
+            if (heroicAction != null) actions.Add(heroicAction);
 
-            // 이번 턴 WarpRelay 사용 여부 추적 (replan 생존 — TurnState 실행 기록 기반 초기화)
-            bool usedWarpRelay = HasUsedWarpRelayThisTurn(situation, turnState);
-            // ★ v3.18.0: Phase 3.5.5 공격적 재배치 여부 (Phase 4.6 문자열 매칭 대체)
-            bool didAggressiveRelocate = false;
-
-            // ★ v3.8.52: 턴 단위 Raven 페이즈 판단
-            // FamiliarPositioner가 아군 버프 커버리지 기반으로 결정 (커버리지 < 60% → 버프 페이즈)
-            bool isRavenBuffPhase = situation.OptimalFamiliarPosition?.IsBuffPhase ?? true;
-            if (situation.FamiliarType == PetType.Raven && situation.HasFamiliar)
-            {
-                Log.Planning.Info($"[Overseer] Raven Turn Phase: {(isRavenBuffPhase ? "BUFF MODE (아군 버프 배포 우선)" : "DEBUFF MODE (적 디버프 전환)")}");
-                CombatReportCollector.Instance.LogPhase($"Raven: {(isRavenBuffPhase ? "BUFF" : "DEBUFF")} MODE");
-            }
-
-            // ★ v3.7.93: 키스톤 루프에서 실제 성공한 능력 GUID 추적 (아군 버프 Phase에서 중복 방지)
-            var usedKeystoneAbilityGuids = new HashSet<string>();
-
-            // ══════════════════════════════════════════════════════════════
-            // ★ v3.42.0: Phase 2.9 — 사역마 재활성화 (기절 시 부활)
-            // 사역마가 기절 상태면 최우선으로 재활성화
-            // 사거리 밖이면 사역마 쪽으로 이동 후 재활성화
-            // ══════════════════════════════════════════════════════════════
-            if (situation.HasFamiliar && !FamiliarAPI.IsFamiliarConscious(situation.Unit))
-            {
-                var reactivate = CollectionHelper.FirstOrDefault(situation.FamiliarAbilities,
-                    a => FamiliarAbilities.IsReactivateAbility(a));
-                if (reactivate != null)
-                {
-                    float apCost = CombatAPI.GetAbilityAPCost(reactivate);
-                    if (remainingAP >= apCost)
-                    {
-                        var familiarTarget = new TargetWrapper(situation.Familiar);
-                        string reason;
-                        if (CombatAPI.CanUseAbilityOn(reactivate, familiarTarget, out reason))
-                        {
-                            // Case 1: 사거리 이내 → 즉시 재활성화
-                            remainingAP -= apCost;
-                            var reactivateAction = PlannedAction.Support(reactivate, situation.Familiar,
-                                $"Reactivate {situation.Familiar.CharacterName}", apCost);
-                            reactivateAction.IsFamiliarTarget = true;
-                            actions.Add(reactivateAction);
-                            Log.Planning.Info($"[Overseer] Phase 2.9: ★ Familiar Reactivation — {situation.Familiar.CharacterName}");
-
-                            return CreatePlanWithSnapshot(actions, TurnPriority.Emergency,
-                                "Overseer familiar reactivation", situation);
-                        }
-                        else
-                        {
-                            // Case 2: 사거리 밖 → 사역마 쪽으로 이동 후 재활성화 시도
-                            Log.Planning.Debug($"[Overseer] Phase 2.9: Reactivate blocked ({reason}), attempting move toward familiar");
-
-                            float reactivateRange = CombatAPI.GetAbilityRangeInTiles(reactivate);
-                            float distToFamiliar = CombatAPI.GetDistanceInTiles(situation.Unit, situation.Familiar);
-                            Log.Planning.Debug($"[Overseer] Phase 2.9: Familiar dist={distToFamiliar:F1} tiles, reactivate range={reactivateRange} tiles");
-
-                            // 이동으로 사거리 이내 도달 가능한지 확인
-                            var approachPos = MovementAPI.FindBestApproachPosition(situation.Unit, situation.Familiar);
-                            if (approachPos != null)
-                            {
-                                float distAfterMove = CombatAPI.GetDistanceInTiles(approachPos.Position, situation.Familiar);
-                                Log.Planning.Debug($"[Overseer] Phase 2.9: After move dist={distAfterMove:F1} tiles to familiar");
-
-                                if (distAfterMove <= reactivateRange)
-                                {
-                                    // 이동 후 사거리 이내 → 이동 + 재활성화
-                                    actions.Add(PlannedAction.Move(approachPos.Position,
-                                        $"Move toward unconscious {situation.Familiar.CharacterName} for reactivation"));
-                                    remainingAP -= apCost;
-                                    var moveReactivateAction = PlannedAction.Support(reactivate, situation.Familiar,
-                                        $"Reactivate {situation.Familiar.CharacterName}", apCost);
-                                    moveReactivateAction.IsFamiliarTarget = true;
-                                    actions.Add(moveReactivateAction);
-                                    Log.Planning.Info($"[Overseer] Phase 2.9: ★ Move + Reactivate — {situation.Familiar.CharacterName} (dist after move: {distAfterMove:F1})");
-
-                                    return CreatePlanWithSnapshot(actions, TurnPriority.Emergency,
-                                        "Overseer move + familiar reactivation", situation);
-                                }
-                                else
-                                {
-                                    // 이동해도 사거리 밖 → 일단 접근만 (다음 턴에 재활성화)
-                                    actions.Add(PlannedAction.Move(approachPos.Position,
-                                        $"Approach unconscious {situation.Familiar.CharacterName} (out of reactivation range)"));
-                                    // ★ v3.42.0: MP 차감 — 후속 Phase에서 이동 예산 과대 계획 방지
-                                    remainingMP = 0;  // 접근 이동은 전체 MP 소비로 간주 (보수적)
-                                    Log.Planning.Info($"[Overseer] Phase 2.9: Approaching familiar — dist after move: {distAfterMove:F1} (need {reactivateRange})");
-                                    // 접근만 하고 나머지 턴은 정상 진행 (break하지 않음)
-                                }
-                            }
-                            else
-                            {
-                                Log.Planning.Debug($"[Overseer] Phase 2.9: No reachable tiles toward familiar");
-                            }
-                        }
-                    }
-                    else
-                    {
-                        Log.Planning.Debug($"[Overseer] Phase 2.9: Not enough AP for reactivation (need {apCost}, have {remainingAP})");
-                    }
-                }
-            }
-
-            // ══════════════════════════════════════════════════════════════
-            // Phase 3: Familiar Abilities (PRIMARY DAMAGE/UTILITY)
-            // 사역마가 주력 딜링 - 마스터는 보조 역할
-            // ══════════════════════════════════════════════════════════════
-            if (situation.HasFamiliar)
-            {
-                // ────────────────────────────────────────────────────────────
-                // 3.1: Servo-Skull Priority Signal (방어력 상승 + 적 주의 분산)
-                // ────────────────────────────────────────────────────────────
-                if (situation.FamiliarType == PetType.ServoskullSwarm)
-                {
-                    var prioritySignal = PlanFamiliarPrioritySignal(situation, ref remainingAP);
-                    if (prioritySignal != null)
-                    {
-                        actions.Add(prioritySignal);
-                        Log.Planning.Info($"[Overseer] Phase 3.1: Priority Signal");
-                    }
-                }
-
-                // ────────────────────────────────────────────────────────────
-                // 3.2: ★ v3.22.6: Mastiff Fast → Phase 3.7로 이관
-                // Fast는 새 Apprehend 발행 시에만 필요 (이동력 확보)
-                // Apprehend 활성 상태면 Fast도 불필요 → Phase 3.7에서 조건부 실행
-                // ────────────────────────────────────────────────────────────
-
-                // ────────────────────────────────────────────────────────────
-                // ★ v3.10.0: Phase 3.2.5 - Pre-relocate Keystone Buffs (DEBUFF mode)
-                // 디버프 모드에서 Raven은 3.3에서 적 클러스터로 이동 → 아군과 멀어짐
-                // 이동 전에 현재 위치(아군 근처)에서 버프를 먼저 전달해야 함
-                // ★ v3.18.12: 디버프/공격은 재배치 후에 실행해야 함 (적이 있는 위치로 이동 후)
-                // ────────────────────────────────────────────────────────────
-                bool preRelocateKeystoneDone = false;
-                List<PlannedAction> postRelocateDebuffs = null;
-                if (!isRavenBuffPhase && situation.FamiliarType == PetType.Raven && situation.Familiar != null)
-                {
-                    var preKeystoneActions = PlanAllFamiliarKeystoneBuffs(situation, ref remainingAP, heroicActPlanned,
-                        overrideCheckPosition: situation.Familiar.Position);
-                    if (preKeystoneActions.Count > 0)
-                    {
-                        // ★ v3.18.12: 버프와 디버프/공격을 분리
-                        // 버프: 재배치 전에 실행 (아군 근처에서 확산)
-                        // 디버프/공격: 재배치 후에 실행 (적 근처로 이동 후 확산)
-                        var preRelocateBuffs = new List<PlannedAction>();
-                        postRelocateDebuffs = new List<PlannedAction>();
-                        foreach (var ka in preKeystoneActions)
-                        {
-                            if (ka.Type == ActionType.Attack || ka.Type == ActionType.Debuff)
-                                postRelocateDebuffs.Add(ka);
-                            else
-                                preRelocateBuffs.Add(ka);
-                        }
-
-                        // ★ v3.8.86: Raven + HeroicAct → WarpRelay 콤보 그룹 태깅
-                        if (heroicActPlanned)
-                        {
-                            foreach (var ka in preRelocateBuffs)
-                                ka.GroupTag = "OverseerHeroicWarp";
-                            foreach (var ka in postRelocateDebuffs)
-                                ka.GroupTag = "OverseerHeroicWarp";
-                        }
-
-                        if (preRelocateBuffs.Count > 0)
-                        {
-                            actions.AddRange(preRelocateBuffs);
-                            Log.Planning.Info($"[Overseer] Phase 3.2.5: {preRelocateBuffs.Count} keystone BUFFS delivered BEFORE relocate");
-
-                            foreach (var action in preRelocateBuffs)
-                            {
-                                if (action.Ability?.Blueprint != null)
-                                {
-                                    string guid = action.Ability.Blueprint.AssetGuid?.ToString();
-                                    if (!string.IsNullOrEmpty(guid))
-                                        usedKeystoneAbilityGuids.Add(guid);
-                                }
-                            }
-                            usedWarpRelay = true;
-                        }
-
-                        if (postRelocateDebuffs.Count > 0)
-                        {
-                            Log.Planning.Info($"[Overseer] Phase 3.2.5: {postRelocateDebuffs.Count} keystone DEBUFFS deferred to after relocate");
-                        }
-
-                        preRelocateKeystoneDone = true;
-                    }
-                }
-
-                // ────────────────────────────────────────────────────────────
-                // 3.3: Familiar Relocate (최적 위치로 이동 - Mastiff 제외)
-                // ────────────────────────────────────────────────────────────
-                var familiarRelocate = PlanFamiliarRelocate(situation, ref remainingAP);
-                if (familiarRelocate != null)
-                {
-                    actions.Add(familiarRelocate);
-                    Log.Planning.Info($"[Overseer] Phase 3.3: Familiar Relocate");
-                }
-
-                // ★ v3.18.12: Phase 3.3.5 - Post-relocate Debuffs
-                // 재배치 후 적 근처에서 디버프/공격 실행
-                if (postRelocateDebuffs != null && postRelocateDebuffs.Count > 0)
-                {
-                    actions.AddRange(postRelocateDebuffs);
-                    Log.Planning.Info($"[Overseer] Phase 3.3.5: {postRelocateDebuffs.Count} keystone DEBUFFS after relocate");
-
-                    foreach (var action in postRelocateDebuffs)
-                    {
-                        if (action.Ability?.Blueprint != null)
-                        {
-                            string guid = action.Ability.Blueprint.AssetGuid?.ToString();
-                            if (!string.IsNullOrEmpty(guid))
-                                usedKeystoneAbilityGuids.Add(guid);
-                        }
-                    }
-                    usedWarpRelay = true;
-                }
-
-                // ────────────────────────────────────────────────────────────
-                // 3.4: Keystone Abilities (Extrapolation/WarpRelay) ★핵심★
-                // Phase 2에서 HeroicAct로 Momentum 활성화했으므로 WarpRelay AOE 전파 가능!
-                // ★ v3.8.01: heroicActPlanned 전달 - 계획 단계에서 Momentum 있는 것으로 간주
-                // ★ v3.10.0: 디버프 모드에서 Phase 3.2.5에서 이미 전달했으면 스킵
-                // ────────────────────────────────────────────────────────────
-                if (!preRelocateKeystoneDone)
-                {
-                    // 재배치(3.3)가 계획됐으면 실행 시점에 패밀리어는 optimalPos(기본 검사 위치)에 있음.
-                    // 재배치가 없으면 optimalPos 는 실제로 가지 않는 분석 시점 후보 위치 — 현재 위치로 검사해야
-                    // 아군 범위 판정이 어긋나지 않음.
-                    UnityEngine.Vector3? keystoneCheckPos = (familiarRelocate == null && situation.Familiar != null)
-                        ? (UnityEngine.Vector3?)situation.Familiar.Position
-                        : null;
-                    var keystoneActions = PlanAllFamiliarKeystoneBuffs(situation, ref remainingAP, heroicActPlanned,
-                        overrideCheckPosition: keystoneCheckPos);
-                    if (keystoneActions.Count > 0)
-                    {
-                        // ★ v3.8.86: Raven + HeroicAct → WarpRelay 콤보 그룹 태깅
-                        if (heroicActPlanned && situation.FamiliarType == PetType.Raven)
-                        {
-                            foreach (var ka in keystoneActions)
-                                ka.GroupTag = "OverseerHeroicWarp";
-                        }
-
-                        actions.AddRange(keystoneActions);
-                        Log.Planning.Info($"[Overseer] Phase 3.4: {keystoneActions.Count} keystone abilities planned");
-
-                        // ★ v3.7.93: 실제 사용된 능력 GUID 추적 (아군 버프에서 중복 방지)
-                        foreach (var action in keystoneActions)
-                        {
-                            if (action.Ability?.Blueprint != null)
-                            {
-                                string guid = action.Ability.Blueprint.AssetGuid?.ToString();
-                                if (!string.IsNullOrEmpty(guid))
-                                    usedKeystoneAbilityGuids.Add(guid);
-                            }
-                        }
-
-                        // Raven이면 WarpRelay 사용됨
-                        usedWarpRelay = situation.FamiliarType == PetType.Raven;
-                    }
-                }
-
-                // ────────────────────────────────────────────────────────────
-                // 3.5: Raven Cycle (WarpRelay 후 재시전)
-                //   F7: usedWarpRelay 는 이제 TurnState 기반(replan 생존)이므로, BUFF 모드에서
-                //   이번 플랜 keystone 루프가 공백이어도 이번 턴 relay 를 썼다면 Cycle 이 발동한다.
-                //   (구 v3.18.8 의 `isRavenBuffPhase && Raven` 분기는 usedWarpRelay=false 를 그대로
-                //    전달해 항상 null 이던 inert 코드였음 — 제거.)
-                // ────────────────────────────────────────────────────────────
-                if (usedWarpRelay)
-                {
-                    var cycle = PlanFamiliarCycle(situation, ref remainingAP, usedWarpRelay);
-                    if (cycle != null)
-                    {
-                        actions.Add(cycle);
-                        Log.Planning.Info($"[Overseer] Phase 3.5: Raven Cycle");
-                    }
-                }
-
-                // ────────────────────────────────────────────────────────────
-                // ★ v3.18.2: BUFF → DEBUFF 턴 중 전환
-                // 버프 모드에서 WarpRelay 전달 완료 → 남은 턴은 디버프 모드로 전환
-                // 사람 플레이어: 아군 버프 전달 → 즉시 적에게 이동하여 Hex/공격
-                //
-                // ★ v3.111.6 Fix A: 한 턴에 BUFF + DEBUFF 양쪽 다 하지 않음
-                //   기존: WarpRelay 1회 성공만으로 즉시 DEBUFF 전환 + aggressive relocate
-                //         → Raven이 적 클러스터로 14m+ 도주 → 다음 턴 keystone LOS 차단
-                //         → 자기 자신 버프 폴백 버그
-                //   신:   BUFF 페이즈에서 WarpRelay 쓴 턴은 DEBUFF 전환 보류
-                //         transition은 1턴 지연 → 다음 턴 FamiliarPositioner가 자연스럽게 DEBUFF 판정
-                //   이로써 Raven은 이번 턴 아군 근처 유지 → 다음 턴도 버프 확산 가능
-                // ────────────────────────────────────────────────────────────
-                bool deferDebuffTransition = isRavenBuffPhase && usedWarpRelay && situation.FamiliarType == PetType.Raven;
-                if (deferDebuffTransition)
-                {
-                    Log.Planning.Info($"[Overseer] ★ v3.111.6: BUFF→DEBUFF transition DEFERRED — WarpRelay 쓴 턴에 aggressive relocate 금지 (Raven 아군 근처 유지)");
-                }
-
-                // ────────────────────────────────────────────────────────────
-                // 3.5.5: Raven Aggressive Relocate (WarpRelay 직후 즉시 재배치)
-                // ★ v3.8.52: 버프 페이즈에서는 스킵 (Raven은 아군 근처에 있어야 함)
-                //            공격 페이즈에서만 적 밀집 지역으로 이동
-                // ★ v3.18.2: BUFF→DEBUFF 전환 후에는 항상 실행 (skipCoverageCheck)
-                // ★ v3.111.6 Fix A: deferDebuffTransition 상태에서는 relocate 금지
-                // ────────────────────────────────────────────────────────────
-                if (usedWarpRelay && situation.FamiliarType == PetType.Raven && !isRavenBuffPhase && !deferDebuffTransition)
-                {
-                    // ★ v3.111.13: ExtraTurn 가드 PlanRavenAggressiveRelocate로 push-down됨.
-                    // ★ v3.18.2: 버프 전달 직후 전환된 경우, 커버리지 체크 불필요 (이미 버프 완료)
-                    var aggressiveRelocate = PlanRavenAggressiveRelocate(situation, ref remainingAP, skipCoverageCheck: true);
-                    if (aggressiveRelocate != null)
-                    {
-                        actions.Add(aggressiveRelocate);
-                        didAggressiveRelocate = true;  // ★ v3.18.0
-                        Log.Planning.Info($"[Overseer] Phase 3.5.5: Raven aggressive relocate to enemy cluster (DEBUFF MODE)");
-                    }
-                }
-
-                // ────────────────────────────────────────────────────────────
-                // 3.6: Raven Hex (적 디버프)
-                // ★ v3.34.0: 버프/디버프 페이즈 무관하게 시도
-                //   PlanFamiliarHex()가 자체 레이븐-적 거리 체크 보유 (EFFECT_RADIUS_TILES × 2)
-                //   레이븐이 아군 근처면 적이 범위 밖 → 자연스럽게 null 반환
-                // ────────────────────────────────────────────────────────────
-                if (situation.FamiliarType == PetType.Raven)
-                {
-                    var hex = PlanFamiliarHex(situation, ref remainingAP);
-                    if (hex != null)
-                    {
-                        actions.Add(hex);
-                        Log.Planning.Info($"[Overseer] Phase 3.6: Raven Hex (DEBUFF MODE)");
-                    }
-                }
-
-                // ────────────────────────────────────────────────────────────
-                // ★ v3.18.0: Phase 3.6.5 — 정화방전 (Overcharge 필수 AoE 공격)
-                // 디버프 모드 + Overcharge(HeroicAct) 활성 → 레이븐 AoE 공격
-                // ────────────────────────────────────────────────────────────
-                // ★ v3.34.0: 버프/디버프 페이즈 무관 — PlanFamiliarPurificationDischarge()가 자체 범위 체크
-                if (situation.FamiliarType == PetType.Raven && heroicActPlanned)
-                {
-                    var purification = PlanFamiliarPurificationDischarge(situation, ref remainingAP);
-                    if (purification != null)
-                    {
-                        purification.GroupTag = "OverseerHeroicWarp";
-                        purification.FailurePolicy = GroupFailurePolicy.SkipRemainingInGroup;
-                        actions.Add(purification);
-                        Log.Planning.Info($"[Overseer] Phase 3.6.5: Purification Discharge (Overcharge active)");
-                    }
-                }
-
-                // ────────────────────────────────────────────────────────────
-                // ★ v3.22.6: 3.7: Mastiff Attack Chain — 상태 기반 분기
-                // Apprehend 활성(대상 생존) → 전부 스킵 (AP 절약 → 마스터 공격 강화)
-                // Apprehend 비활성 → Fast + Apprehend → JumpClaws → Claws → Roam
-                // Protect는 Phase 9.5(EndTurn 직전)로 이동
-                // ────────────────────────────────────────────────────────────
-                if (situation.FamiliarType == PetType.Mastiff)
-                {
-                    // ★ v3.22.6: Apprehend 활성 상태 확인
-                    bool mastiffApprehendActive = false;
-                    string apprehendTargetId = TeamBlackboard.Instance.GetMastiffApprehendTarget(situation.Unit.UniqueId);
-                    if (apprehendTargetId != null)
-                    {
-                        var existingTarget = CollectionHelper.FirstOrDefault(situation.Enemies,
-                            e => e.IsConscious && e.UniqueId == apprehendTargetId);
-                        mastiffApprehendActive = existingTarget != null;
-                    }
-
-                    if (mastiffApprehendActive)
-                    {
-                        Log.Planning.Info($"[Overseer] Phase 3.7: Mastiff Apprehend active — all mastiff commands SKIPPED (AP saved for master)");
-                    }
-                    else
-                    {
-                        // Fast (새 Apprehend 전 이동력 확보)
-                        var mastiffFast = PlanFamiliarFast(situation, ref remainingAP);
-                        if (mastiffFast != null)
-                        {
-                            actions.Add(mastiffFast);
-                            Log.Planning.Info($"[Overseer] Phase 3.7: Mastiff Fast (pre-Apprehend)");
-                        }
-
-                        // Apprehend → JumpClaws → Claws → Roam (폴백 체인)
-                        var apprehend = PlanFamiliarApprehend(situation, ref remainingAP);
-                        if (apprehend != null)
-                        {
-                            actions.Add(apprehend);
-                            Log.Planning.Info($"[Overseer] Phase 3.7: Mastiff Apprehend");
-                        }
-                        else
-                        {
-                            var jumpClaws = PlanFamiliarJumpClaws(situation, ref remainingAP);
-                            if (jumpClaws != null)
-                            {
-                                actions.Add(jumpClaws);
-                                Log.Planning.Info($"[Overseer] Phase 3.7: Mastiff JumpClaws");
-                            }
-                            else
-                            {
-                                var claws = PlanFamiliarClaws(situation, ref remainingAP);
-                                if (claws != null)
-                                {
-                                    actions.Add(claws);
-                                    Log.Planning.Info($"[Overseer] Phase 3.7: Mastiff Claws");
-                                }
-                                else
-                                {
-                                    var roam = PlanFamiliarRoam(situation, ref remainingAP);
-                                    if (roam != null)
-                                    {
-                                        actions.Add(roam);
-                                        Log.Planning.Info($"[Overseer] Phase 3.7: Mastiff Roam");
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // ────────────────────────────────────────────────────────────
-                // 3.8: Eagle Abilities
-                // ────────────────────────────────────────────────────────────
-                if (situation.FamiliarType == PetType.Eagle)
-                {
-                    // Obstruct Vision (시야 방해)
-                    var obstruct = PlanFamiliarObstruct(situation, ref remainingAP);
-                    if (obstruct != null)
-                    {
-                        actions.Add(obstruct);
-                        Log.Planning.Info($"[Overseer] Phase 3.8: Eagle Obstruct");
-                    }
-
-                    // Blinding Dive (이동+실명 공격)
-                    var blindingDive = PlanFamiliarBlindingDive(situation, ref remainingAP);
-                    if (blindingDive != null)
-                    {
-                        actions.Add(blindingDive);
-                        Log.Planning.Info($"[Overseer] Phase 3.8: Eagle Blinding Dive");
-                    }
-
-                    // Aerial Rush (돌진 공격)
-                    var aerialRush = PlanFamiliarAerialRush(situation, ref remainingAP);
-                    if (aerialRush != null)
-                    {
-                        actions.Add(aerialRush);
-                        Log.Planning.Info($"[Overseer] Phase 3.8: Eagle Aerial Rush");
-                    }
-
-                    // Claws 폴백 (BlindingDive, AerialRush 둘 다 실패 시)
-                    if (blindingDive == null && aerialRush == null)
-                    {
-                        var eagleClaws = PlanFamiliarClaws(situation, ref remainingAP);
-                        if (eagleClaws != null)
-                        {
-                            actions.Add(eagleClaws);
-                            Log.Planning.Info($"[Overseer] Phase 3.8: Eagle Claws (fallback)");
-                        }
-                    }
-
-                    // Screen (아군 보호)
-                    var screen = PlanFamiliarScreen(situation, ref remainingAP);
-                    if (screen != null)
-                    {
-                        actions.Add(screen);
-                        Log.Planning.Info($"[Overseer] Phase 3.8: Eagle Screen");
-                    }
-                }
-
-                // ────────────────────────────────────────────────────────────
-                // 3.9: Servo-Skull Vitality Signal (AoE 힐)
-                // ────────────────────────────────────────────────────────────
-                if (situation.FamiliarType == PetType.ServoskullSwarm)
-                {
-                    var vitalitySignal = PlanFamiliarVitalitySignal(situation, ref remainingAP);
-                    if (vitalitySignal != null)
-                    {
-                        actions.Add(vitalitySignal);
-                        Log.Planning.Info($"[Overseer] Phase 3.9: Vitality Signal");
-                    }
-                }
-            }
+            // Phase 3: 사역마
+            var plannedAbilityGuids = new HashSet<string>();
+            var familiarPlan = ExecuteFamiliarPhase(
+                actions, situation, ref remainingAP, ref remainingMP, plannedAbilityGuids,
+                budget.PostMoveReserved, protectFirst: false);
+            if (familiarPlan != null) return familiarPlan;
 
             // ══════════════════════════════════════════════════════════════
             // Phase 4: Support Buffs (위치 버프 등)
@@ -609,32 +118,11 @@ namespace CompanionAI_v3.Planning.Plans
             }
 
             // ══════════════════════════════════════════════════════════════
-            // Phase 4.5: Ally Buffs (쳐부숴라!, 잠재력 초월 등) ★v3.7.93 신규★
-            // 키스톤 루프에서 사역마에게 실패한 버프를 아군에게 시전
+            // Phase 4.5: 아군 버프. 사역마로 이미 퍼뜨린 것은 제외한다.
             // 마스터의 최소 공격 AP 와 턴 종료 능력 AP 는 남겨 둔다.
             // ══════════════════════════════════════════════════════════════
-            PlanAllyBuffs(actions, situation, ref remainingAP, new AllyBuffTracking(usedKeystoneAbilityGuids),
+            PlanAllyBuffs(actions, situation, ref remainingAP, new AllyBuffTracking(plannedAbilityGuids),
                 budget.MasterMinAttackReserved + budget.TurnEndingReserved);
-
-            // ══════════════════════════════════════════════════════════════
-            // Phase 4.6: Raven Aggressive Relocate (디버프 모드에서만)
-            // ★ v3.8.52: 턴 단위 페이즈 기반 - 버프 페이즈에서는 스킵
-            // 공격 페이즈에서 Phase 3.5.5에서 못 했으면 여기서 재시도
-            // ══════════════════════════════════════════════════════════════
-            if (situation.FamiliarType == PetType.Raven && situation.HasFamiliar && remainingAP >= 1f && !isRavenBuffPhase)
-            {
-                // ★ v3.111.13: ExtraTurn 가드 PlanRavenAggressiveRelocate로 push-down됨.
-                // ★ v3.18.0: 문자열 매칭 제거 → didAggressiveRelocate 불리언 플래그
-                if (!didAggressiveRelocate)
-                {
-                    var postBuffRelocate = PlanRavenAggressiveRelocate(situation, ref remainingAP, skipCoverageCheck: true);
-                    if (postBuffRelocate != null)
-                    {
-                        actions.Add(postBuffRelocate);
-                        Log.Planning.Info($"[Overseer] Phase 4.6: Raven relocate to enemy cluster (DEBUFF MODE, post-buff)");
-                    }
-                }
-            }
 
             // ══════════════════════════════════════════════════════════════
             // Phase 4.9: 전략 옵션 평가 (마스터 공격 전 이동 필요 여부 결정)
@@ -657,7 +145,7 @@ namespace CompanionAI_v3.Planning.Plans
                     {
                         PlannedAction gcPreMove;
                         var gcAction = EvaluateGapCloserAsAttack(
-                            situation, ref remainingAP, ref remainingMP, out gcPreMove);
+                            actions, situation, ref remainingAP, ref remainingMP, out gcPreMove);
 
                         if (gcAction != null)
                         {
@@ -685,7 +173,7 @@ namespace CompanionAI_v3.Planning.Plans
                     // ★ v3.16.4: 모든 전략 불가능 (MP=0, LOS 없음 등) → 갭클로저로 돌파
                     PlannedAction gcPreMove;
                     var gcAction = EvaluateGapCloserAsAttack(
-                        situation, ref remainingAP, ref remainingMP, out gcPreMove);
+                        actions, situation, ref remainingAP, ref remainingMP, out gcPreMove);
 
                     if (gcAction != null)
                     {
@@ -740,10 +228,6 @@ namespace CompanionAI_v3.Planning.Plans
             // ══════════════════════════════════════════════════════════════
             bool didPlanAoE = false;
             var plannedTargetIds = new HashSet<string>();
-            // ★ v3.8.57: 키스톤에서 사용된 능력 GUID를 Phase 5에 전달 → 이중 계획 방지
-            // (Warp Relay로 계획된 사이킥 공격이 직접 공격으로 또 계획되는 것 방지)
-            // AoE phase 앞에서 선언 — Phase 4.96~4.97 AoE GUID 도 등록해 같은 턴 중복 시전 방지
-            var plannedAbilityGuids = new HashSet<string>(usedKeystoneAbilityGuids);
 
             // Phase 4.96: Melee AoE (근접 오버시어만)
             if (!situation.PrefersRanged && remainingAP >= 1f)
@@ -821,11 +305,6 @@ namespace CompanionAI_v3.Planning.Plans
                     if (remainingMP < 0) remainingMP = 0;
                 }
 
-                // ★ v3.40.2: Push recovery — 밀어내기 공격 후 갭클로저 삽입
-                var pushRecovery = TryPlanPushRecoveryGapCloser(situation, attackAction, ref remainingAP, ref remainingMP, budget);
-                if (pushRecovery != null)
-                    actions.Add(pushRecovery);
-
                 // 타겟/능력 제외 목록 업데이트
                 // ★ v3.8.30: 적이 1명일 때는 타겟/능력 모두 제외하지 않음 (동일 능력으로 재공격 허용)
                 var targetEntity = attackAction.Target?.Entity as BaseUnitEntity;
@@ -855,7 +334,7 @@ namespace CompanionAI_v3.Planning.Plans
             {
                 Log.Planning.Info($"[Overseer] Phase 5.6: Trying GapCloser fallback");
                 PlannedAction gcPreMove;
-                var gc = PlanGapCloser(situation, situation.NearestEnemy,
+                var gc = PlanGapCloser(actions, situation, situation.NearestEnemy,
                     ref remainingAP, ref remainingMP, out gcPreMove);
                 if (gc != null)
                 {
@@ -873,7 +352,7 @@ namespace CompanionAI_v3.Planning.Plans
             // ══════════════════════════════════════════════════════════════
             if (remainingAP >= 1f)
             {
-                var selfAoE = PlanSelfTargetedAoE(situation, ref remainingAP);
+                var selfAoE = PlanSelfTargetedAoE(actions, situation, ref remainingAP);
                 if (selfAoE != null)
                 {
                     actions.Add(selfAoE);
@@ -883,7 +362,8 @@ namespace CompanionAI_v3.Planning.Plans
             }
 
             // ★ v3.36.0: Phase 5.8 — 0 AP 공격 소진
-            PlanZeroAPAttacks(actions, situation, plannedAbilityGuids, GetPlannedCasterPosition(actions, situation));
+            if (PlanZeroAPAttacks(actions, situation, plannedAbilityGuids, GetPlannedCasterPosition(actions, situation)))
+                didPlanAttack = true;
 
             // ══════════════════════════════════════════════════════════════
             // Phase 6: PostAction (Run and Gun 등)
@@ -1065,33 +545,14 @@ namespace CompanionAI_v3.Planning.Plans
             }
 
             // ══════════════════════════════════════════════════════════════
-            // Phase 9: Final AP Utilization
+            // Phase 9: 남은 AP 활용. 디버프·마커는 다른 행동 없이도 팀에 도움이 된다.
             // ══════════════════════════════════════════════════════════════
-            // ★ v3.9.06: actions.Count > 0 제한 제거 - DPSPlan v3.8.84와 통일
-            // 디버프/마커는 다른 행동 없이도 팀에 기여
-            if (remainingAP >= 1f)
+            InsertAttackBoosts(actions, situation, ref remainingAP);
+            var finalAction = PlanFinalAPUtilization(actions, situation, ref remainingAP);
+            if (finalAction != null)
             {
-                var finalAction = PlanFinalAPUtilization(situation, ref remainingAP);
-                if (finalAction != null)
-                {
-                    actions.Add(finalAction);
-                    Log.Planning.Info($"[Overseer] Phase 9: Final AP utilization");
-                }
-            }
-
-            // ══════════════════════════════════════════════════════════════
-            // ★ v3.22.6: Phase 9.5 — Mastiff Protect (EndTurn 직전)
-            // Apprehend 비활성 + 근접 적 위협하는 약한 아군 존재 시에만
-            // Phase 3.7에서 이관 → 모든 행동 후 마지막 남은 AP로 발동
-            // ══════════════════════════════════════════════════════════════
-            if (situation.FamiliarType == PetType.Mastiff && remainingAP >= 1f)
-            {
-                var protect = PlanFamiliarProtect(situation, ref remainingAP);
-                if (protect != null)
-                {
-                    actions.Add(protect);
-                    Log.Planning.Info($"[Overseer] Phase 9.5: Mastiff Protect (end-of-turn)");
-                }
+                actions.Add(finalAction);
+                Log.Planning.Info($"[Overseer] Phase 9: Final AP utilization");
             }
 
             // ★ v3.8.68: Post-plan 공격 검증 + 복구 (TurnEnding 전에 실행)
@@ -1116,7 +577,7 @@ namespace CompanionAI_v3.Planning.Plans
             // ══════════════════════════════════════════════════════════════
             // Phase 10: Turn Ending (항상 마지막)
             // ══════════════════════════════════════════════════════════════
-            var turnEndAction = PlanTurnEndingAbility(situation, ref remainingAP);
+            var turnEndAction = PlanTurnEndingAbility(actions, situation, ref remainingAP);
             if (turnEndAction != null)
             {
                 actions.Add(turnEndAction);
@@ -1479,210 +940,6 @@ namespace CompanionAI_v3.Planning.Plans
             }
 
             if (Main.IsDebugEnabled) Log.Planning.Debug($"[Overseer] PlanOverseerMovement: No valid position (familiar too far: {currentDistToFamiliar:F1}m)");
-            return null;
-        }
-
-        /// <summary>
-        /// ★ v3.8.13: 레이븐 공격적 재배치 (버프 배포 후 적 밀집 지역으로 이동)
-        /// ★ v3.8.51: skipCoverageCheck - 버프 완료 후 호출 시 커버리지 무시
-        /// ★ v3.8.55: Raven support ability 실제 사거리 사용 (하드코딩 20타일 제거)
-        /// </summary>
-        private PlannedAction PlanRavenAggressiveRelocate(Situation situation, ref float remainingAP, bool skipCoverageCheck = false)
-        {
-            // ★ v3.111.13: 임시턴 스킵 — AP/MP 부족으로 Raven 사거리 밖 재배치 실패.
-            //   v3.111.8 sprinkle(Phase 3.5.5, Phase 4.6) push-down.
-            if (situation.IsImmobileExtraTurn)
-            {
-                if (Main.IsDebugEnabled) Log.Planning.Debug($"[Overseer] RavenAggressiveRelocate: skip (extra turn, AP={situation.CurrentAP:F1}, MP={situation.CurrentMP:F1})");
-                return null;
-            }
-
-            // Raven Relocate 능력 찾기
-            var relocate = situation.FamiliarAbilities?
-                .FirstOrDefault(a => FamiliarAbilities.IsRelocateAbility(a));
-
-            if (relocate == null)
-            {
-                if (Main.IsDebugEnabled) Log.Planning.Debug($"[Overseer] RavenAggressiveRelocate: No relocate ability");
-                return null;
-            }
-
-            // AP 비용 확인
-            float apCost = CombatAPI.GetAbilityAPCost(relocate);
-            if (remainingAP < apCost)
-            {
-                if (Main.IsDebugEnabled) Log.Planning.Debug($"[Overseer] RavenAggressiveRelocate: Not enough AP ({remainingAP:F1} < {apCost:F1})");
-                return null;
-            }
-
-            // 아군 버프 커버리지 확인
-            var raven = FamiliarAPI.GetFamiliar(situation.Unit);
-            if (raven == null) return null;
-
-            // ★ v3.8.55: Raven support ability 실제 사거리 (하드코딩 제거)
-            int supportRangeTiles = FamiliarAPI.GetRavenSupportRange(raven);
-            float MAX_RAVEN_RELOCATE_METERS = CombatAPI.TilesToMeters(supportRangeTiles);
-
-            // ★ v3.111.6 Fix B: 마스터의 keystone 버프 최대 사거리 계산
-            //   기존: familiar safe range만 체크 → Raven이 마스터 사거리 밖으로 이동 가능
-            //   → 다음 턴 마스터가 Raven에게 WarpRelay 대상 버프 전달 불가
-            //   → 자기 자신 폴백 버그
-            //   신: keystone buff max range + 3t 여유를 하드 제약
-            float maxKeystoneBuffRangeTiles = 12f;  // 폴백: 대부분 keystone buff 사거리
-            if (situation.AvailableBuffs != null && situation.FamiliarType.HasValue)
-            {
-                var keystoneBuffs = FamiliarAbilities.FilterAbilitiesForFamiliarSpread(
-                    situation.AvailableBuffs, situation.FamiliarType.Value);
-                foreach (var kb in keystoneBuffs)
-                {
-                    int rangeTiles = CombatAPI.GetAbilityRangeInTiles(kb);
-                    if (rangeTiles > maxKeystoneBuffRangeTiles) maxKeystoneBuffRangeTiles = rangeTiles;
-                }
-            }
-            // 여유 3t — familiar이 Master 반경 내에 있되 소폭 초과 허용
-            float masterBuffRangeConstraintTiles = maxKeystoneBuffRangeTiles + 3f;
-            if (Main.IsDebugEnabled) Log.Planning.Debug($"[Overseer] RavenAggressiveRelocate: Master keystone buff max range={maxKeystoneBuffRangeTiles}t, constraint={masterBuffRangeConstraintTiles}t");
-
-            var validAllies = situation.Allies?
-                .Where(a => a != null && a.IsConscious && !FamiliarAPI.IsFamiliar(a))
-                .ToList() ?? new List<BaseUnitEntity>();
-
-            // ★ v3.8.51: skipCoverageCheck=true면 커버리지 무시 (Phase 4.6 - 버프 완료 후)
-            if (!skipCoverageCheck)
-            {
-                // ★ v3.18.14: situation.FamiliarEffectRadius 사용 (실제 키스톤 AoE 반경)
-                int alliesInRavenRange = FamiliarAPI.CountAlliesInRadius(
-                    raven.Position, situation.FamiliarEffectRadius, validAllies);
-
-                float buffCoverage = validAllies.Count > 0 ? (float)alliesInRavenRange / validAllies.Count : 0f;
-
-                // 버프 커버리지가 충분하지 않으면 공격 모드 진입 안 함
-                if (buffCoverage < 0.5f || alliesInRavenRange < 2)
-                {
-                    if (Main.IsDebugEnabled) Log.Planning.Debug($"[Overseer] RavenAggressiveRelocate: Buff coverage too low ({buffCoverage:P0}, {alliesInRavenRange} allies)");
-                    return null;
-                }
-            }
-            else
-            {
-                if (Main.IsDebugEnabled) Log.Planning.Debug($"[Overseer] RavenAggressiveRelocate: Coverage check skipped (post-buff phase)");
-            }
-
-            // 적 밀집 지역 중심 찾기
-            var validEnemies = situation.Enemies?
-                .Where(e => e != null && e.IsConscious)
-                .ToList() ?? new List<BaseUnitEntity>();
-
-            // ★ v3.8.56: 적 1명이라도 있으면 재배치 시도 (사람처럼 일단 뭐라도 하기)
-            if (validEnemies.Count < 1)
-            {
-                if (Main.IsDebugEnabled) Log.Planning.Debug($"[Overseer] RavenAggressiveRelocate: No conscious enemies");
-                return null;
-            }
-
-            // 적 클러스터 중심 계산
-            Vector3 enemyCenter = Vector3.zero;
-            foreach (var enemy in validEnemies)
-                enemyCenter += enemy.Position;
-            enemyCenter /= validEnemies.Count;
-
-            // 현재 레이븐 위치와 적 클러스터 거리 확인
-            float distToEnemyCluster = Vector3.Distance(raven.Position, enemyCenter);
-            if (distToEnemyCluster < 5f)
-            {
-                if (Main.IsDebugEnabled) Log.Planning.Debug($"[Overseer] RavenAggressiveRelocate: Already near enemy cluster ({distToEnemyCluster:F1}m)");
-                return null;
-            }
-
-            // ★ v3.8.56: 적 클러스터가 사거리 밖이어도 포기하지 않음
-            // 사람처럼 "최대한 가까이라도 이동시키겠지"
-            // 노드 검색에서 사거리 제한이 적용되므로, 도달 가능한 가장 적에 가까운 위치를 자동 선택
-            if (distToEnemyCluster > MAX_RAVEN_RELOCATE_METERS)
-            {
-                if (Main.IsDebugEnabled) Log.Planning.Debug($"[Overseer] RavenAggressiveRelocate: Enemy cluster beyond support range ({distToEnemyCluster:F1}m > {MAX_RAVEN_RELOCATE_METERS:F1}m) - will find closest reachable position");
-            }
-
-            // 적 클러스터 근처에서 최적 위치 찾기 (Relocate 사거리 내)
-            float maxRange = CombatAPI.GetAbilityRange(relocate);
-            Vector3 ravenPos = raven.Position;
-
-            // ★ v3.8.53: 최적 위치를 직접 검색 (FamiliarPositioner.FindOptimalPosition 대신)
-            // FindOptimalPosition은 페이즈에 따라 다른 위치를 반환하므로, 여기서는 적 중심으로만 검색
-            Vector3? bestPos = null;
-            float bestScore = float.MinValue;
-            int bestEnemies = 0;
-
-            float TILE_SIZE = CombatAPI.GridCellSize;
-            int searchRadius = Math.Min((int)(maxRange / TILE_SIZE), 15); // 최대 15타일 반경 검색
-            Vector3 unitPos = situation.Unit.Position;
-            BaseUnitEntity familiar = raven;
-
-            foreach (var node in FamiliarPositioner.GetValidNodesAround(familiar, enemyCenter, searchRadius))
-            {
-                Vector3 pos = node.Vector3Position;
-
-                // 마스터 사거리 제한 (Relocate 능력의 사거리)
-                float distFromMaster = Vector3.Distance(unitPos, pos);
-                if (distFromMaster > maxRange)
-                    continue;
-
-                // ★ v3.111.6 Fix B: 마스터 keystone 버프 사거리 하드 제약
-                // Raven이 마스터의 버프 사거리 + 여유 3t 밖으로 나가지 못하도록
-                // (다음 턴 WarpRelay 버프 전달 가능성 보장)
-                float distFromMasterTilesHardCheck = CombatAPI.MetersToTiles(distFromMaster);
-                if (distFromMasterTilesHardCheck > masterBuffRangeConstraintTiles)
-                    continue;
-
-                // ★ v3.8.55: Raven support ability 실제 사거리 제한
-                float distFromRaven = Vector3.Distance(ravenPos, pos);
-                if (distFromRaven > MAX_RAVEN_RELOCATE_METERS)
-                    continue;
-
-                // ★ v3.18.14: 적 커버리지 계산 (실제 키스톤 AoE 반경)
-                float effectRadius = situation.FamiliarEffectRadius;
-                int enemiesInRange = FamiliarAPI.CountEnemiesInRadius(
-                    pos, effectRadius, validEnemies);
-                int alliesInRange = FamiliarAPI.CountAlliesInRadius(
-                    pos, effectRadius, validAllies);
-
-                // 적 중심 점수 (적 우선, 아군 보너스)
-                float score = enemiesInRange * 30f + alliesInRange * 5f;
-                if (enemiesInRange >= 2) score += 40f;
-
-                // ★ v3.18.14: 마스터 근접성 — 마스터가 도달 가능한 적 클러스터 우선
-                float distFromMasterTiles = CombatAPI.MetersToTiles(Vector3.Distance(pos, unitPos));
-                score -= distFromMasterTiles * 1.5f;
-
-                if (score > bestScore)
-                {
-                    bestScore = score;
-                    bestPos = pos;
-                    bestEnemies = enemiesInRange;
-                }
-            }
-
-            // ★ v3.8.56: 적 1명이라도 커버 가능하면 재배치 진행
-            if (!bestPos.HasValue || bestEnemies < 1)
-            {
-                if (Main.IsDebugEnabled) Log.Planning.Debug($"[Overseer] RavenAggressiveRelocate: No good position found (bestEnemies={bestEnemies})");
-                return null;
-            }
-
-            // LOS/타겟 가능 여부 확인
-            string reason;
-            if (CombatAPI.CanUseAbilityOnPoint(relocate, bestPos.Value, out reason))
-            {
-                remainingAP -= apCost;
-                float finalDist = Vector3.Distance(ravenPos, bestPos.Value);
-                Log.Planning.Info($"[Overseer] ★ Raven aggressive relocate to enemy cluster ({bestEnemies} enemies, dist={finalDist:F1}m from Raven)");
-                return PlannedAction.PositionalBuff(
-                    relocate,
-                    bestPos.Value,
-                    $"Raven to enemy cluster ({bestEnemies} enemies)",
-                    apCost);
-            }
-
-            if (Main.IsDebugEnabled) Log.Planning.Debug($"[Overseer] RavenAggressiveRelocate: Best position blocked ({reason})");
             return null;
         }
 

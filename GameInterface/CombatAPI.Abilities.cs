@@ -58,6 +58,7 @@ namespace CompanionAI_v3.GameInterface
             {
                 var rawAbilities = unit.Abilities?.RawFacts;
                 if (rawAbilities == null) return abilities;
+                float hpPercent = CombatCache.GetHPPercent(unit);
 
                 foreach (var ability in rawAbilities)
                 {
@@ -80,6 +81,8 @@ namespace CompanionAI_v3.GameInterface
                             if (Main.IsDebugEnabled) Log.Engine.Debug($"[CombatAPI] Filtered out {GetAbilityDisplayName(data)}: duplicate ability groups (game data bug)");
                             continue;
                         }
+
+                        if (!IsAllowedForAI(data, hpPercent)) continue;
 
                         abilities.Add(data);
                     }
@@ -123,8 +126,6 @@ namespace CompanionAI_v3.GameInterface
                 var rawAbilities = unit.Abilities?.RawFacts;
                 if (rawAbilities == null) return null;
 
-                // F4: 자해 HP 게이트용 현재 HP% (아래 psyker 패스 + 최종 offensive 폴백에서 사용).
-                //   raw 재조회는 분석기 수집 게이트를 우회하므로 여기서 동일 정책을 재적용(관통 원인 1).
                 float hpPercent = CombatCache.GetHPPercent(unit);
 
                 AbilityData preferredAttack = null;
@@ -141,8 +142,8 @@ namespace CompanionAI_v3.GameInterface
                         // 1. 무기 공격만
                         if (abilityData.Weapon == null) continue;
 
-                        // 2. 재장전 제외
-                        if (AbilityDatabase.IsReload(abilityData)) continue;
+                        // 2. 재장전·표식·궁극기·턴 종료 능력은 무기를 쓰더라도 주 공격이 아니다
+                        if (!HasAttackTiming(abilityData) || !IsAllowedForAI(abilityData, hpPercent)) continue;
 
                         // 3. ★ v3.0.17: 수류탄/폭발물 제외 (v2.2 포팅)
                         if (CombatHelpers.IsGrenadeOrExplosive(abilityData))
@@ -226,9 +227,7 @@ namespace CompanionAI_v3.GameInterface
                             // 근접 스킬 제외
                             if (abilityData.IsMelee) continue;
 
-                            // F4: 자해(HP 코스트) 능력 HP 게이트 — Blood Oath 등이 HP 임계값 아래에서 시전되어
-                            //   빈사에 이르는 것 방지. 분석기가 걸러도 이 raw 재조회가 되살리던 누수 차단.
-                            if (IsSelfDamageBlockedAtHP(abilityData, hpPercent)) continue;
+                            if (!IsAllowedForAI(abilityData, hpPercent)) continue;
 
                             List<string> reasons;
                             if (IsAbilityAvailable(abilityData, out reasons))
@@ -273,9 +272,7 @@ namespace CompanionAI_v3.GameInterface
                             // 원거리 전용은 최종 폴백에서도 근접 배제 (위 사이킥 패스와 동일 기준)
                             if (preference == RangePreference.PreferRanged && abilityData.IsMelee) continue;
 
-                            // F4: 자해 HP 게이트 (키벨라 Blood Oath 실증 누수 지점 — 게이트가 만든
-                            //   "선호 공격 불가" 상태로 폴백 진입 후 여기서 자해 능력을 반환하던 경로).
-                            if (IsSelfDamageBlockedAtHP(abilityData, hpPercent)) continue;
+                            if (!IsAllowedForAI(abilityData, hpPercent)) continue;
 
                             List<string> reasons;
                             if (IsAbilityAvailable(abilityData, out reasons))
@@ -302,54 +299,58 @@ namespace CompanionAI_v3.GameInterface
 
         /// <summary>
         /// 적에게 직접 쓰는 공격인가. 디버프·표식·버프는 적을 겨냥하더라도 주 공격이 아니다.
-        /// 아군도 맞을 수 있는 광역 공격(카시아의 응시 등)은 includeDangerousAoE 일 때만 인정한다.
+        /// 아군까지 직접 겨냥할 수 있는 광역 공격(카시아의 응시 등)은 includeDangerousAoE 일 때만 인정한다.
+        /// 적만 겨냥하는 광역 공격은 항상 인정한다 — 그것뿐인 유닛이 공격을 잃지 않아야 하고, 아군 피해는 시전 전 안전 검사가 거른다.
         /// </summary>
         private static bool IsDirectOffense(AbilityData ability, bool includeDangerousAoE)
         {
             bool hitsAlliesToo = includeDangerousAoE && ability.Blueprint?.CanTargetEnemies == true && AbilityDatabase.IsDangerousAoE(ability);
             if (!hitsAlliesToo && !IsOffensiveAbility(ability)) return false;
 
+            return HasAttackTiming(ability);
+        }
+
+        /// <summary>공격으로 쓰는 분류인가. 표식·약화·강화·궁극기·턴 종료 능력은 전용 단계가 따로 있다.</summary>
+        public static bool HasAttackTiming(AbilityData ability)
+        {
             switch (AbilityDatabase.GetTiming(ability))
             {
-                case AbilityTiming.Debuff:
-                case AbilityTiming.CrowdControl:
-                case AbilityTiming.Marker:
-                case AbilityTiming.PreCombatBuff:
-                case AbilityTiming.PreAttackBuff:
-                case AbilityTiming.PositionalBuff:
-                case AbilityTiming.Stratagem:
-                case AbilityTiming.Healing:
-                case AbilityTiming.Taunt:
-                case AbilityTiming.Reload:
-                case AbilityTiming.TurnEnding:
-                case AbilityTiming.FamiliarOnly:
-                    return false;
-                default:
+                case AbilityTiming.Normal:
+                case AbilityTiming.Finisher:
+                case AbilityTiming.GapCloser:
+                case AbilityTiming.DangerousAoE:
+                case AbilityTiming.Grenade:
+                case AbilityTiming.ChainEffect:
+                case AbilityTiming.DOTIntensify:
                     return true;
+                default:
+                    return false;
             }
         }
 
         /// <summary>
-        /// 자해(HP 코스트) 능력을 현재 HP% 에서 시전 차단해야 하는지 (정책 게이트).
-        /// 임계값 = DB 등록값(>0) 우선, 없으면 SC.SelfDamageDefaultHPThreshold.
-        /// 분석기 수집(SituationAnalyzer)과 플래너 raw 재조회(FindAnyAttackAbility/GetZeroAPAttacks)가
-        /// 공유 — 수집 지점에만 걸면 raw 재조회가 우회한다(관통 원인 1). 새 raw 재조회 신설 시 통과시킬 것.
+        /// AI 가 스스로 골라도 되는 능력인가. 능력을 새로 조회하는 모든 경로가 이 검사를 지난다.
+        /// 손해가 이득보다 분명한 능력, HP 가 모자란 자해 능력, 장막이 위험한 사이킥을 막는다.
         /// </summary>
-        public static bool IsSelfDamageBlockedAtHP(AbilityData ability, float hpPercent)
+        public static bool IsAllowedForAI(AbilityData ability, float hpPercent)
         {
-            if (ability == null) return false;
-            if (!IsSelfDamagingAbility(ability)) return false;
-            return hpPercent < GetSelfDamageHPThreshold(ability);
+            if (AbilityDatabase.GetTiming(ability) == AbilityTiming.ManualOnly) return false;
+
+            float minHP = GetRequiredHPPercent(ability);
+            if (hpPercent < minHP)
+            {
+                if (Main.IsDebugEnabled) Log.Engine.Debug($"[CombatAPI] {GetAbilityDisplayName(ability)} withheld: HP {hpPercent:F0}% < {minHP:F0}%");
+                return false;
+            }
+            return IsPsychicSafeToUse(ability);
         }
 
-        /// <summary>
-        /// 자해 능력에 적용되는 HP 임계값(%) — DB 등록값(>0) 우선, 없으면 SC.SelfDamageDefaultHPThreshold.
-        /// 게이트(IsSelfDamageBlockedAtHP)와 진단 로그가 같은 수치를 쓰도록 공개 (등록값/기본값 구분 관측용).
-        /// </summary>
-        public static float GetSelfDamageHPThreshold(AbilityData ability)
+        /// <summary>능력을 쓰려면 남아 있어야 하는 HP(%). 표의 등록값이 먼저이고, 자해 능력은 기본값을 쓴다.</summary>
+        public static float GetRequiredHPPercent(AbilityData ability)
         {
-            float threshold = ability != null ? AbilityDatabase.GetHPThreshold(ability) : 0f;
-            return threshold > 0f ? threshold : SC.SelfDamageDefaultHPThreshold;
+            float registered = AbilityDatabase.GetHPThreshold(ability);
+            if (registered > 0f) return registered;
+            return IsSelfDamagingAbility(ability) ? SC.SelfDamageDefaultHPThreshold : 0f;
         }
 
         /// <summary>
@@ -481,8 +482,6 @@ namespace CompanionAI_v3.GameInterface
 
             try
             {
-                // F4/F14: 자해 HP 게이트용 현재 HP% (0-AP 자해 능력을 임계값 아래에서 계획/카운트 금지).
-                float hpPercent = CombatCache.GetHPPercent(unit);
                 var abilities = GetAvailableAbilities(unit);
                 foreach (var ability in abilities)
                 {
@@ -491,10 +490,7 @@ namespace CompanionAI_v3.GameInterface
                     // 공격 능력인지 확인
                     bool isAttack = ability.Weapon != null ||
                                    IsOffensiveAbility(ability);
-                    if (!isAttack) continue;
-
-                    // F4/F14: 0-AP 자해 능력은 HP 임계값 아래에서 제외 (관통 원인 1 — API 내재화).
-                    if (IsSelfDamageBlockedAtHP(ability, hpPercent)) continue;
+                    if (!isAttack || !HasAttackTiming(ability)) continue;
 
                     // F14: PreferRanged 유닛은 0-AP 근접(Kick/Death Whisper 등) 제외 — 원거리 선호 누수 차단.
                     //   FindAnyAttackAbility 의 PreferRanged&&IsMelee 배제와 동일 기준. count 호출자는 기본
@@ -591,17 +587,13 @@ namespace CompanionAI_v3.GameInterface
         }
 
         /// <summary>
-        /// ★ v3.0.55: 능력이 MP를 전부 클리어하는지 확인
-        /// ★ v3.8.86: BlueprintCache 우선 사용 (O(1) 조회)
+        /// 능력을 쓰면 남은 MP 가 모두 사라지는가. 시전자의 특성에 따라 달라지므로 매번 게임에 묻는다.
         /// </summary>
         public static bool AbilityClearsMPAfterUse(AbilityData ability)
         {
             if (ability == null) return false;
             try
             {
-                // ★ v3.8.86: 캐시 우선 조회
-                var cached = BlueprintCache.GetOrCache(ability);
-                if (cached != null) return cached.ClearMPAfterUse;
                 return ability.ClearMPAfterUse;
             }
             catch (Exception ex)
@@ -628,106 +620,6 @@ namespace CompanionAI_v3.GameInterface
                 if (Main.IsDebugEnabled) Log.Engine.Error(ex, $"[CombatAPI] AbilityClearsMPAfterUse(caster) failed");
             }
             return true;
-        }
-
-        /// <summary>
-        /// ★ v3.5.34: GapCloser/Charge 능력의 MP 비용 계산
-        /// 게임의 패스파인딩 API를 사용하여 실제 타일 경로 비용 계산
-        /// MP 비용 = 경로 타일 수 - 1 (출발점 제외)
-        /// </summary>
-        public static float GetGapCloserMPCost(BaseUnitEntity unit, Vector3 targetPosition)
-        {
-            if (unit == null) return float.MaxValue;
-
-            try
-            {
-                var agent = unit.View?.MovementAgent;
-                if (agent == null)
-                {
-                    if (Main.IsDebugEnabled) Log.Engine.Debug($"[CombatAPI] GetGapCloserMPCost: agent is null");
-                    return float.MaxValue;
-                }
-
-                // 게임의 Charge 경로 계산 API 사용
-                var path = TurnBasedPathfindingService.Instance.FindPathChargeTB_Blocking(
-                    agent,
-                    unit.Position,
-                    targetPosition,
-                    false,  // ignoreBlockers
-                    null    // targetEntity
-                );
-
-                if (path == null || path.path == null || path.path.Count < 2)
-                {
-                    if (Main.IsDebugEnabled) Log.Engine.Debug($"[CombatAPI] GetGapCloserMPCost: invalid path (count={path?.path?.Count ?? 0})");
-                    return float.MaxValue;
-                }
-
-                // MP 비용 = 경로 타일 수 - 1 (출발점 제외)
-                // 게임의 AbilityCustomDirectMovement.Deliver()와 동일한 계산
-                float mpCost = Math.Max(0, path.path.Count - 1);
-                if (Main.IsDebugEnabled) Log.Engine.Debug($"[CombatAPI] GetGapCloserMPCost: path={path.path.Count} tiles -> MP cost={mpCost}");
-                return mpCost;
-            }
-            catch (Exception ex)
-            {
-                if (Main.IsDebugEnabled) Log.Engine.Error(ex, $"[CombatAPI] GetGapCloserMPCost error");
-                return float.MaxValue;
-            }
-        }
-
-        /// <summary>
-        /// ★ v3.5.34: 능력의 MP 비용 계산 (통합 API)
-        /// GapCloser/Charge 능력은 실제 경로 기반, 그 외는 컴포넌트 기반
-        /// </summary>
-        public static float GetAbilityExpectedMPCost(AbilityData ability, BaseUnitEntity target = null)
-        {
-            if (ability == null) return 0f;
-
-            try
-            {
-                // 1. ClearMPAfterUse 체크 - 전체 MP 소모
-                if (ability.ClearMPAfterUse)
-                {
-                    if (Main.IsDebugEnabled) Log.Engine.Debug($"[CombatAPI] {ability.Name}: ClearMPAfterUse -> MP cost=MAX");
-                    return float.MaxValue;
-                }
-
-                // 2. WarhammerAbilityManageResources 체크 (고정 MP 비용)
-                var manageResources = ability.Blueprint?.GetComponent<WarhammerAbilityManageResources>();
-                if (manageResources != null)
-                {
-                    if (manageResources.CostsMaximumMovePoints)
-                    {
-                        if (Main.IsDebugEnabled) Log.Engine.Debug($"[CombatAPI] {ability.Name}: CostsMaximumMovePoints -> MP cost=MAX");
-                        return float.MaxValue;
-                    }
-                    if (manageResources.shouldSpendMovePoints > 0)
-                    {
-                        if (Main.IsDebugEnabled) Log.Engine.Debug($"[CombatAPI] {ability.Name}: shouldSpendMovePoints={manageResources.shouldSpendMovePoints}");
-                        return manageResources.shouldSpendMovePoints;
-                    }
-                }
-
-                // 3. IsMoveUnit (Charge/GapCloser 등) - 패스파인딩으로 실제 비용 계산
-                if (ability.Blueprint?.IsMoveUnit == true && target != null)
-                {
-                    var caster = ability.Caster as BaseUnitEntity;
-                    if (caster != null)
-                    {
-                        float mpCost = GetGapCloserMPCost(caster, target.Position);
-                        if (Main.IsDebugEnabled) Log.Engine.Debug($"[CombatAPI] {ability.Name}: IsMoveUnit -> MP cost={mpCost:F1}");
-                        return mpCost;
-                    }
-                }
-
-                return 0f;
-            }
-            catch (Exception ex)
-            {
-                if (Main.IsDebugEnabled) Log.Engine.Error(ex, $"[CombatAPI] GetAbilityExpectedMPCost error");
-                return 0f;
-            }
         }
 
         public static bool HasActiveBuff(BaseUnitEntity unit, AbilityData ability)
@@ -859,8 +751,30 @@ namespace CompanionAI_v3.GameInterface
             return result;
         }
 
+        /// <summary>유닛에게 이 버프가 걸려 있는가 (버프 블루프린트 GUID).</summary>
+        public static bool HasBuff(BaseUnitEntity unit, string buffGuid)
+        {
+            if (unit?.Buffs == null) return false;
+            foreach (var buff in unit.Buffs)
+            {
+                if (buff.Blueprint?.AssetGuid?.ToString() == buffGuid) return true;
+            }
+            return false;
+        }
+
+        /// <summary>버프의 중첩 수. 없으면 0.</summary>
+        public static int GetBuffRank(BaseUnitEntity unit, string buffGuid)
+        {
+            if (unit?.Buffs == null) return 0;
+            foreach (var buff in unit.Buffs)
+            {
+                if (buff.Blueprint?.AssetGuid?.ToString() == buffGuid) return buff.Rank;
+            }
+            return 0;
+        }
+
         /// <summary>
-        /// ★ v3.7.94: 유닛이 특정 버프 카테고리를 가지고 있는지 확인
+        /// 유닛이 특정 버프 카테고리를 가지고 있는지 확인
         /// </summary>
         public static bool HasBuffOfType(BaseUnitEntity unit, string buffNameContains)
         {
@@ -1266,44 +1180,6 @@ namespace CompanionAI_v3.GameInterface
                 // 탐색 실패 시 보수적으로 false 반환 (면역 판정 안 함 — 공격 가능으로 둠)
                 return false;
             }
-        }
-
-        /// <summary>
-        /// ★ v3.40.2: 유닛의 근접 공격이 적을 밀어내는지 (Push) 판별
-        /// 1) 무기 Blueprint의 OnHitActions에 ContextActionPush 포함
-        /// 2) 유닛 버프에 ForceMoveTriggerInitiator 컴포넌트 보유 (공격 시 밀어내기 발동)
-        /// </summary>
-        public static bool CanMeleeAttackCausePush(BaseUnitEntity unit)
-        {
-            if (unit == null) return false;
-
-            try
-            {
-                // 1. 무기의 OnHitActions에서 ContextActionPush 검사
-                var weapon = unit.Body?.PrimaryHand?.Weapon;
-                if (weapon?.Blueprint != null)
-                {
-                    var onHitEffect = weapon.Blueprint.OnHitActions;
-                    var actionList = onHitEffect?.OnHitActions;
-                    if (actionList?.Actions != null)
-                    {
-                        foreach (var action in actionList.Actions)
-                        {
-                            if (action is ContextActionPush)
-                                return true;
-                        }
-                    }
-                }
-
-                // 2. 유닛 버프에 ForceMoveTriggerInitiator 검사 (공격 시 밀어내기 트리거)
-                if (unit.Facts.HasComponent<ForceMoveTriggerInitiator>(null))
-                    return true;
-            }
-            catch (Exception ex)
-            {
-                if (Main.IsDebugEnabled) Log.Engine.Error(ex, $"[CombatAPI] CanMeleeAttackCausePush error");
-            }
-            return false;
         }
 
         /// <summary>

@@ -63,18 +63,14 @@ namespace CompanionAI_v3.Data
             // PostFirstAction - 첫 행동 후 사용
             // ========================================
 
+            // Daring Breach - AP/MP 를 전부 되돌리므로 다 쓴 뒤에 쓴다
+            { "51366be5481b4ca7b348d9ac69a79f46", new AbilityInfo("51366be5481b4ca7b348d9ac69a79f46", "DaringBreach", AbilityTiming.PostFirstAction) },
+            { "ed21642647a14ead9a09183cd5318d11", new AbilityInfo("ed21642647a14ead9a09183cd5318d11", "DaringBreach_Ultimate", AbilityTiming.PostFirstAction) },
+
             // Run and Gun
             { "22a25a3e418246ccbe95f2cc81c17473", new AbilityInfo("22a25a3e418246ccbe95f2cc81c17473", "RunAndGun_HeavyBolter", AbilityTiming.PostFirstAction) },
             { "cfc7943b71f04a1c9be6465946fc9ee2", new AbilityInfo("cfc7943b71f04a1c9be6465946fc9ee2", "RunAndGun_Mob", AbilityTiming.PostFirstAction) },
             { "5e60764f84c94277ae6a78b63a1fd2aa", new AbilityInfo("5e60764f84c94277ae6a78b63a1fd2aa", "RunAndGun_Soldier", AbilityTiming.PostFirstAction) },
-            { "4d36d2b6d17e41348a21dd4fc0f4f8fd", new AbilityInfo("4d36d2b6d17e41348a21dd4fc0f4f8fd", "RunAndGun", AbilityTiming.PostFirstAction, flags: AbilityFlags.SelfTargetOnly) },
-            { "83de00a47cb74f518e127978d3049a6e", new AbilityInfo("83de00a47cb74f518e127978d3049a6e", "RunAndGun2", AbilityTiming.PostFirstAction, flags: AbilityFlags.SelfTargetOnly) },
-
-            // Daring Breach
-            // ★ v3.9.50: HP 임계값 상향 (30 → 40)
-            { "51366be5481b4ca7b348d9ac69a79f46", new AbilityInfo("51366be5481b4ca7b348d9ac69a79f46", "DaringBreach", AbilityTiming.PostFirstAction, hpThreshold: 40f) },
-            { "845a1ed417f2489489eab670b00b773a", new AbilityInfo("845a1ed417f2489489eab670b00b773a", "DaringBreach_Fighter", AbilityTiming.PostFirstAction, hpThreshold: 40f) },
-            { "ed21642647a14ead9a09183cd5318d11", new AbilityInfo("ed21642647a14ead9a09183cd5318d11", "DaringBreach_Ultimate", AbilityTiming.PostFirstAction, hpThreshold: 40f) },
 
             // ========================================
             // PreCombatBuff - 전투 시작 시 버프
@@ -89,12 +85,8 @@ namespace CompanionAI_v3.Data
             { "0b693a158fed42a387d5f61ff6f0ae4c", new AbilityInfo("0b693a158fed42a387d5f61ff6f0ae4c", "Bulwark", AbilityTiming.PreCombatBuff, flags: AbilityFlags.IsDefensiveStance) },
             { "b064fd994f804996afc43725ffb75f7c", new AbilityInfo("b064fd994f804996afc43725ffb75f7c", "Bulwark_Strategy", AbilityTiming.PreCombatBuff, flags: AbilityFlags.IsDefensiveStance) },
 
-            // Other Buffs
-            { "3e34d7ddd1dc4cc580dc8a578cc09beb", new AbilityInfo("3e34d7ddd1dc4cc580dc8a578cc09beb", "AuraOfFaith", AbilityTiming.PreCombatBuff, flags: AbilityFlags.SelfTargetOnly) },
-            { "4eda9e3c69b24a8f866a21ba0f935a09", new AbilityInfo("4eda9e3c69b24a8f866a21ba0f935a09", "FinestHour", AbilityTiming.PreAttackBuff, flags: AbilityFlags.SelfTargetOnly) },
             // ★ v3.8.21: ForcefulStrike - 강타 (다음 공격 밀기 효과)
             { "93d58dfeb6c648858c130e0a902f6ed6", new AbilityInfo("93d58dfeb6c648858c130e0a902f6ed6", "ForcefulStrike", AbilityTiming.PreAttackBuff, flags: AbilityFlags.SelfTargetOnly) },
-            { "51fe0021d50d4e3b8ce96c4bd7fe6b56", new AbilityInfo("51fe0021d50d4e3b8ce96c4bd7fe6b56", "BlessedBullets", AbilityTiming.PreCombatBuff, flags: AbilityFlags.SelfTargetOnly) },
 
             // ========================================
             // TurnEnding - 턴 종료 스킬
@@ -102,8 +94,6 @@ namespace CompanionAI_v3.Data
 
             // ★ v3.7.65: IsDefensiveStance 플래그 추가
             { "f6a60b4556214528b0ce295c4f69306e", new AbilityInfo("f6a60b4556214528b0ce295c4f69306e", "StalwartDefense", AbilityTiming.TurnEnding, flags: AbilityFlags.IsDefensiveStance) },
-            // ★ v3.8.88: SelfTargetOnly → PointTarget (오버워치는 방향 지정 필요)
-            { "a77c8eee6d684e9587f6be5b10f93bb7", new AbilityInfo("a77c8eee6d684e9587f6be5b10f93bb7", "Overwatch", AbilityTiming.TurnEnding, flags: AbilityFlags.PointTarget | AbilityFlags.IsDefensiveStance) },
 
             // ========================================
             // Reload - 재장전 (★ v3.7.65: IsReloadAbility 플래그 추가)
@@ -115,7 +105,6 @@ namespace CompanionAI_v3.Data
             { "1cedb5f0cf104f57a88f91168e4c0df8", new AbilityInfo("1cedb5f0cf104f57a88f91168e4c0df8", "Reload_PostCombat", AbilityTiming.Reload, flags: AbilityFlags.IsReloadAbility) },
             // 유탄발사기 벨트 채우기(DLC). CanTargetFriends+Helpful 이라 미등록이면 버프로 분류되어 AP 를 낭비한다.
             { "7767f0193b9144fba8c26a3a9fdf20cd", new AbilityInfo("7767f0193b9144fba8c26a3a9fdf20cd", "Reload_GrenadeBelt", AbilityTiming.Reload, flags: AbilityFlags.IsReloadAbility) },
-            { "afb34784b5f742b980cb0a3d46c9abe3", new AbilityInfo("afb34784b5f742b980cb0a3d46c9abe3", "WeaponReload", AbilityTiming.Reload, flags: AbilityFlags.IsReloadAbility) },
 
             // ========================================
             // Taunt - 도발 (★ v3.7.65: IsTauntAbility 플래그 추가)
@@ -123,11 +112,9 @@ namespace CompanionAI_v3.Data
 
             { "742ab23861c544b38f26e17175d17183", new AbilityInfo("742ab23861c544b38f26e17175d17183", "Taunt", AbilityTiming.Taunt, flags: AbilityFlags.IsTauntAbility) },
             { "46e7a840c3d04703b154660efb45538b", new AbilityInfo("46e7a840c3d04703b154660efb45538b", "Taunt_Vanguard", AbilityTiming.Taunt, flags: AbilityFlags.IsTauntAbility) },
-            { "a8c7d8404d104d4dad2d460ec2b470ee", new AbilityInfo("a8c7d8404d104d4dad2d460ec2b470ee", "Taunt_Servoskull", AbilityTiming.Taunt, flags: AbilityFlags.IsTauntAbility) },
             // ★ v3.8.21: PointTarget 플래그 추가 (Point-target AOE 도발)
             { "13e41af1d54c458da81050336ce8e0fc", new AbilityInfo("13e41af1d54c458da81050336ce8e0fc", "MockingCry", AbilityTiming.Taunt, flags: AbilityFlags.PointTarget | AbilityFlags.IsTauntAbility) },
             { "383d89aaa52f4c3f8e19a02659ce19e7", new AbilityInfo("383d89aaa52f4c3f8e19a02659ce19e7", "ProvocatorHelm", AbilityTiming.Taunt, flags: AbilityFlags.IsTauntAbility) },
-            { "beef5bd0b6724e5c8373fb9fbcd34084", new AbilityInfo("beef5bd0b6724e5c8373fb9fbcd34084", "TauntTargetAbility", AbilityTiming.Taunt, flags: AbilityFlags.EnemyTarget | AbilityFlags.IsTauntAbility) },
 
             // ========================================
             // Finisher - 마무리 (★ v3.7.65: IsFinisherAbility 플래그 추가)
@@ -139,7 +126,6 @@ namespace CompanionAI_v3.Data
             { "ed10346264414140936abd17d6c5b445", new AbilityInfo("ed10346264414140936abd17d6c5b445", "TwilightDismantle", AbilityTiming.Finisher, targetHP: 25f, flags: AbilityFlags.IsFinisherAbility) },
             { "614fe492067d4b50b03695782af00f00", new AbilityInfo("614fe492067d4b50b03695782af00f00", "PowerMaulFinish", AbilityTiming.Finisher, targetHP: 30f, flags: AbilityFlags.IsFinisherAbility) },
             { "70b2fcb4c67544da847ea8e0792191d5", new AbilityInfo("70b2fcb4c67544da847ea8e0792191d5", "InstantExecution_Desperate", AbilityTiming.Finisher, targetHP: 30f, flags: AbilityFlags.IsFinisherAbility) },
-            { "ed15e7b6f9cc4d2f9d0f3c6e3c3a4b1c", new AbilityInfo("ed15e7b6f9cc4d2f9d0f3c6e3c3a4b1c", "BringItDown_Execute", AbilityTiming.Finisher, targetHP: 30f, flags: AbilityFlags.IsFinisherAbility) },
 
             // ========================================
             // HeroicAct - Momentum 175+
@@ -171,8 +157,6 @@ namespace CompanionAI_v3.Data
             // Healing - 치료
             // ========================================
 
-            { "374265cc61d5475898f17ac969795f7c", new AbilityInfo("374265cc61d5475898f17ac969795f7c", "Master_Reactivate_Ability_01", AbilityTiming.Healing) },  // ★ v3.42.0: 사역마 재활성화 (실제 BP명 수정)
-
             { "083d5280759b4ed3a2d0b61254653273", new AbilityInfo("083d5280759b4ed3a2d0b61254653273", "Medikit", AbilityTiming.Healing) },
             { "b6e3c9398ea94c75afdbf61633ce2f85", new AbilityInfo("b6e3c9398ea94c75afdbf61633ce2f85", "Medikit_BattleMedic", AbilityTiming.Healing) },
             { "dd2e9a6170b448d4b2ec5a7fe0321e65", new AbilityInfo("dd2e9a6170b448d4b2ec5a7fe0321e65", "CombatStimMedikit", AbilityTiming.Healing) },
@@ -183,10 +167,6 @@ namespace CompanionAI_v3.Data
             { "2081944e0fd8481e84c30ec03cfdc04e", new AbilityInfo("2081944e0fd8481e84c30ec03cfdc04e", "ProperCare", AbilityTiming.Healing) },
             { "d722bfac662c40f9b2a47dc6ea70d00a", new AbilityInfo("d722bfac662c40f9b2a47dc6ea70d00a", "LargeMedikit", AbilityTiming.Healing) },
             { "0a88bfaa16ff41ea847ea14f58b384da", new AbilityInfo("0a88bfaa16ff41ea847ea14f58b384da", "TraumaCare", AbilityTiming.Healing) },
-            { "6aa84dbf3a3d4ae4a50db8425dc9e62e", new AbilityInfo("6aa84dbf3a3d4ae4a50db8425dc9e62e", "BasicMedikit", AbilityTiming.Healing, flags: AbilityFlags.SelfTargetOnly | AbilityFlags.IsConsumable) },
-            { "12e98698daeb44748efed608fedc4645", new AbilityInfo("12e98698daeb44748efed608fedc4645", "ExtendedMedikit", AbilityTiming.Healing, flags: AbilityFlags.SelfTargetOnly | AbilityFlags.IsConsumable) },
-            { "c888846cba094af0a56f7036e3fc0854", new AbilityInfo("c888846cba094af0a56f7036e3fc0854", "BlastMedikit", AbilityTiming.Healing, flags: AbilityFlags.SelfTargetOnly | AbilityFlags.IsConsumable) },
-            { "7218ef4b24b04fe89ab460f960c0b769", new AbilityInfo("7218ef4b24b04fe89ab460f960c0b769", "Medikit_Argenta", AbilityTiming.Healing, flags: AbilityFlags.SelfTargetOnly) },
 
             // ========================================
             // SelfDamage - 자해 스킬
@@ -195,7 +175,7 @@ namespace CompanionAI_v3.Data
             // ★ v3.0.42: BloodOath는 적을 마킹하는 스킬 (SelfDamage → Marker)
             // 적에게 사용 → 공격 시 보너스 획득, HP 비용 있음
             // ★ v3.9.50: HP 임계값 상향 (자해 스킬 제한 강화)
-            { "590c990c1d684fd09ae883754d28a8ac", new AbilityInfo("590c990c1d684fd09ae883754d28a8ac", "BloodOath", AbilityTiming.Marker, hpThreshold: 70f, flags: AbilityFlags.EnemyTarget | AbilityFlags.SingleUse) },
+            { "590c990c1d684fd09ae883754d28a8ac", new AbilityInfo("590c990c1d684fd09ae883754d28a8ac", "BloodOath", AbilityTiming.Marker, hpThreshold: 70f, flags: AbilityFlags.EnemyTarget) },
             // 블루프린트 실측 교정: "Bloodletting"(실명 Ensanguinate)은 자해(HP코스트)가
             // 아님 — AbilityResourceWounds 없음, 대신 +3 MP 회복(RestoreActionPoints) + 5뎀 자체 출혈 DOT.
             // 기존 SelfDamage/hp60 등록은 오류(HP코스트 오인). 자체 출혈이 있으므로 hp40 게이트는 유지하되
@@ -215,6 +195,12 @@ namespace CompanionAI_v3.Data
             { "b932b545f5d8460ab562b0003294e775", new AbilityInfo("b932b545f5d8460ab562b0003294e775", "LidlessGaze", AbilityTiming.DangerousAoE, flags: AbilityFlags.Dangerous) },
             { "b79546d74c044b2e936362536656ab6f", new AbilityInfo("b79546d74c044b2e936362536656ab6f", "BladeDance_Master", AbilityTiming.DangerousAoE, flags: AbilityFlags.Dangerous) },
             { "e955823f54d24088ae1fdefe88d3684d", new AbilityInfo("e955823f54d24088ae1fdefe88d3684d", "BladeDance_Reaper", AbilityTiming.DangerousAoE, flags: AbilityFlags.Dangerous) },
+            // 지속 피해에 걸린 적에게만 듣는 제자리 광역
+            { "fd305e7458de42b5a28fa8b80437cf03", new AbilityInfo("fd305e7458de42b5a28fa8b80437cf03", "Executioner_Aggravate", AbilityTiming.DangerousAoE, flags: AbilityFlags.RequiresDot) },
+            { "c7aa03a421304fecb25ba7065bb33a18", new AbilityInfo("c7aa03a421304fecb25ba7065bb33a18", "InstabilityDetonator", AbilityTiming.DangerousAoE, flags: AbilityFlags.RequiresDot) },
+            // 갈고리로 적을 끌어와 때린다. 시전자는 보통 제자리에 남으므로 돌진이 아니다.
+            { "3f08aba9f5a64736b31da1e449da0d05", new AbilityInfo("3f08aba9f5a64736b31da1e449da0d05", "MagneticHook_Enemy", AbilityTiming.Normal, flags: AbilityFlags.EnemyTarget) },
+            { "edd1a35b92d64bad9aaa09bbaa522797", new AbilityInfo("edd1a35b92d64bad9aaa09bbaa522797", "MagneticHook_Fighter_Enemy", AbilityTiming.Normal, flags: AbilityFlags.EnemyTarget) },
 
             // ========================================
             // Debuff - 디버프
@@ -262,11 +248,6 @@ namespace CompanionAI_v3.Data
             { "8fed5098066b48efa1e09a14f7b8f6c6", new AbilityInfo("8fed5098066b48efa1e09a14f7b8f6c6", "Ambush_Ambull", AbilityTiming.GapCloser) },
             { "c3e407372e02483e87b350235fc409f0", new AbilityInfo("c3e407372e02483e87b350235fc409f0", "AmbushTeleport_Ambull", AbilityTiming.GapCloser) },
 
-            // ★ v3.7.27: Cyber-Eagle Aerial Rush (MultiTarget 2-Point 능력)
-            // FamiliarOnly: AvailableAttacks에 추가되지 않음 - PlanFamiliarAerialRush()에서만 처리
-            { "95c502e72a6743d1ad0cbadf13051225", new AbilityInfo("95c502e72a6743d1ad0cbadf13051225", "EaglePet_AerialRush_Ability", AbilityTiming.FamiliarOnly) },
-            { "d830b9fd0e7240139d3f7381fa308ab7", new AbilityInfo("d830b9fd0e7240139d3f7381fa308ab7", "EaglePet_AerialRush_Ascended_Ability", AbilityTiming.FamiliarOnly) },
-
             // ========================================
             // DOTIntensify - DoT 강화 스킬
             // ========================================
@@ -280,7 +261,7 @@ namespace CompanionAI_v3.Data
             // ========================================
 
             { "7b68b4aa3c024f348a20dce3ef172e40", new AbilityInfo("7b68b4aa3c024f348a20dce3ef172e40", "ChainLightning", AbilityTiming.ChainEffect, flags: AbilityFlags.SingleUse) },
-            { "3c48374cbe244fc2bb8b6293230a6829", new AbilityInfo("3c48374cbe244fc2bb8b6293230a6829", "ChainLightning_Desperate", AbilityTiming.ChainEffect, flags: AbilityFlags.SingleUse) },
+            { "3c48374cbe244fc2bb8b6293230a6829", new AbilityInfo("3c48374cbe244fc2bb8b6293230a6829", "ChainLightning_Desperate", AbilityTiming.DesperateMeasure, flags: AbilityFlags.SingleUse) },
 
             // ========================================
             // ★ v3.0.28: Marker - 마킹 스킬 (데미지 없음, 적 표시만)
@@ -288,7 +269,6 @@ namespace CompanionAI_v3.Data
 
             // Bounty Hunter - 사냥감 표시 스킬 (공격 아님!)
             { "b97c9e76f6ca46d3bb8ccd86baa9d7c9", new AbilityInfo("b97c9e76f6ca46d3bb8ccd86baa9d7c9", "HuntDownThePrey", AbilityTiming.Marker, flags: AbilityFlags.EnemyTarget) },
-            { "56bd0b3c54784098ae7044ceae173c7c", new AbilityInfo("56bd0b3c54784098ae7044ceae173c7c", "PaveTheTrail", AbilityTiming.Marker, flags: AbilityFlags.EnemyTarget) },
             { "43ee13d74e824d07a0fa2a651c23df40", new AbilityInfo("43ee13d74e824d07a0fa2a651c23df40", "ChoosePrey_Noble", AbilityTiming.Marker, flags: AbilityFlags.EnemyTarget) },
 
             // ★ v3.0.32: Warrior - 숙적 (Sworn Enemy) - 마킹 스킬 (데미지 없음, 보너스 부여만)
@@ -327,7 +307,7 @@ namespace CompanionAI_v3.Data
             { "d52b8f3b44434f2798cd3a01c97fd1ed", new AbilityInfo("d52b8f3b44434f2798cd3a01c97fd1ed", "DeathWaltz_Heroic", AbilityTiming.HeroicAct, flags: AbilityFlags.SingleUse | AbilityFlags.EnemyTarget) },
 
             // Death Waltz (Desperate Measures) - 긴급 상황, 트라우마 유발
-            { "e90bd23750dc4390a9bff3d8c3abab0b", new AbilityInfo("e90bd23750dc4390a9bff3d8c3abab0b", "DeathWaltz_Desperate", AbilityTiming.HeroicAct, flags: AbilityFlags.SingleUse | AbilityFlags.EnemyTarget) },
+            { "e90bd23750dc4390a9bff3d8c3abab0b", new AbilityInfo("e90bd23750dc4390a9bff3d8c3abab0b", "DeathWaltz_Desperate", AbilityTiming.DesperateMeasure, flags: AbilityFlags.SingleUse | AbilityFlags.EnemyTarget) },
 
             // ★ v3.0.43: Oath of Vengeance - 아군 지정 버프 (SelfDamage → PreCombatBuff)
             // wound 소모하지만 타겟은 아군, 해당 아군 공격한 적에게 크리 보너스
@@ -392,7 +372,7 @@ namespace CompanionAI_v3.Data
             { "abc65b0bb19641228b32bf007f1aaaa0", new AbilityInfo("abc65b0bb19641228b32bf007f1aaaa0", "Wildfire", AbilityTiming.PreAttackBuff, flags: AbilityFlags.SelfTargetOnly) },
 
             // Heroic Sacrifice (Desperate) - 추가 공격 획득, 출혈
-            { "f4dfd57e9b204e1e8d7eb2bb61a9ac11", new AbilityInfo("f4dfd57e9b204e1e8d7eb2bb61a9ac11", "HeroicSacrifice_Desperate", AbilityTiming.HeroicAct, flags: AbilityFlags.SingleUse | AbilityFlags.SelfTargetOnly) },
+            { "f4dfd57e9b204e1e8d7eb2bb61a9ac11", new AbilityInfo("f4dfd57e9b204e1e8d7eb2bb61a9ac11", "HeroicSacrifice_Desperate", AbilityTiming.DesperateMeasure, flags: AbilityFlags.SingleUse | AbilityFlags.SelfTargetOnly) },
 
             // Steady Superiority (Heroic) - 추가 공격 획득
             { "ee309bc21c4a48b1ab8a825de8e447ff", new AbilityInfo("ee309bc21c4a48b1ab8a825de8e447ff", "SteadySuperiority_Heroic", AbilityTiming.HeroicAct, flags: AbilityFlags.SingleUse | AbilityFlags.SelfTargetOnly) },
@@ -427,7 +407,7 @@ namespace CompanionAI_v3.Data
             { "33c8c9db91694ca6ad3eff26e36dd0af", new AbilityInfo("33c8c9db91694ca6ad3eff26e36dd0af", "FinestHour_Heroic", AbilityTiming.HeroicAct, flags: AbilityFlags.SingleUse | AbilityFlags.AllyTarget) },
 
             // Finest Hour (Desperate) - 아군 추가 턴 부여 (FEL 감소)
-            { "3f78bec2aea340a780e47f0a2a8dfb5f", new AbilityInfo("3f78bec2aea340a780e47f0a2a8dfb5f", "FinestHour_Desperate", AbilityTiming.HeroicAct, flags: AbilityFlags.SingleUse | AbilityFlags.AllyTarget) },
+            { "3f78bec2aea340a780e47f0a2a8dfb5f", new AbilityInfo("3f78bec2aea340a780e47f0a2a8dfb5f", "FinestHour_Desperate", AbilityTiming.DesperateMeasure, flags: AbilityFlags.SingleUse | AbilityFlags.AllyTarget) },
 
             // Bring It Down! - 아군 추가 턴 (2 AP)
             { "f6998735d21d42f7b23afe1485735f73", new AbilityInfo("f6998735d21d42f7b23afe1485735f73", "BringItDown", AbilityTiming.PostFirstAction, flags: AbilityFlags.AllyTarget) },
@@ -451,14 +431,14 @@ namespace CompanionAI_v3.Data
 
             // Take and Hold (Heroic/Desperate)
             { "7684e69f9b404160af35e83ffa349d66", new AbilityInfo("7684e69f9b404160af35e83ffa349d66", "TakeAndHold_Heroic", AbilityTiming.HeroicAct, flags: AbilityFlags.SingleUse | AbilityFlags.PointTarget) },
-            { "a17db52789a74e85b24600c5081eb2e3", new AbilityInfo("a17db52789a74e85b24600c5081eb2e3", "TakeAndHold_Desperate", AbilityTiming.HeroicAct, flags: AbilityFlags.SingleUse | AbilityFlags.PointTarget) },
+            { "a17db52789a74e85b24600c5081eb2e3", new AbilityInfo("a17db52789a74e85b24600c5081eb2e3", "TakeAndHold_Desperate", AbilityTiming.DesperateMeasure, flags: AbilityFlags.SingleUse | AbilityFlags.PointTarget) },
 
             // ========================================
             // ★ v3.0.34: Master Tactician 스킬
             // ========================================
 
-            // Fervour - 열의, 자기 버프
-            { "305858b91e6e4d89bff75431fa6030e6", new AbilityInfo("305858b91e6e4d89bff75431fa6030e6", "Fervour", AbilityTiming.PreCombatBuff, flags: AbilityFlags.SelfTargetOnly) },
+            // 열의: 최대 HP 20% 를 잃고, 이후 핵심 강화가 자기 자신에게만 걸린다.
+            { "305858b91e6e4d89bff75431fa6030e6", new AbilityInfo("305858b91e6e4d89bff75431fa6030e6", "Fervour", AbilityTiming.ManualOnly, flags: AbilityFlags.SelfTargetOnly) },
 
             // Inspire - 고무, 아군 버프
             { "b34dd87c65af46c69c35502e3e1cfe93", new AbilityInfo("b34dd87c65af46c69c35502e3e1cfe93", "Inspire", AbilityTiming.PreCombatBuff, flags: AbilityFlags.AllyTarget) },
@@ -466,14 +446,11 @@ namespace CompanionAI_v3.Data
             // Linchpin - 핵심축, 아군 버프
             { "ca8040427b6d4a3d859991b62609b318", new AbilityInfo("ca8040427b6d4a3d859991b62609b318", "Linchpin", AbilityTiming.PreCombatBuff, flags: AbilityFlags.AllyTarget) },
 
-            // Press the Advantage - 이점 활용, 자기 버프
-            { "60a2011e90b949f2a38fe4a6cefb5100", new AbilityInfo("60a2011e90b949f2a38fe4a6cefb5100", "PressTheAdvantage", AbilityTiming.PreCombatBuff, flags: AbilityFlags.SelfTargetOnly) },
-
             // Strongpoint - 거점, 아군 버프
             { "70ab234e53764c85a6f3d19de7bb182d", new AbilityInfo("70ab234e53764c85a6f3d19de7bb182d", "Strongpoint", AbilityTiming.PreCombatBuff, flags: AbilityFlags.AllyTarget) },
 
             // Desperate - 최후의 일제사격
-            { "7a6c78a5bc854a2b95aa9b3cc3e2a094", new AbilityInfo("7a6c78a5bc854a2b95aa9b3cc3e2a094", "FinalSalvo_Desperate", AbilityTiming.HeroicAct, flags: AbilityFlags.SingleUse | AbilityFlags.EnemyTarget) },
+            { "7a6c78a5bc854a2b95aa9b3cc3e2a094", new AbilityInfo("7a6c78a5bc854a2b95aa9b3cc3e2a094", "FinalSalvo_Desperate", AbilityTiming.DesperateMeasure, flags: AbilityFlags.SingleUse | AbilityFlags.EnemyTarget) },
 
             // Ultimate - 지휘 포화
             { "4d45e7405f2a40e8899c48c0c2634f66", new AbilityInfo("4d45e7405f2a40e8899c48c0c2634f66", "CommandingBarrage_Heroic", AbilityTiming.HeroicAct, flags: AbilityFlags.SingleUse | AbilityFlags.EnemyTarget) },
@@ -486,10 +463,7 @@ namespace CompanionAI_v3.Data
             { "650c67473864408e95c835e25f640c8d", new AbilityInfo("650c67473864408e95c835e25f640c8d", "CarnivalOfPain_Heroic", AbilityTiming.HeroicAct, flags: AbilityFlags.SingleUse | AbilityFlags.EnemyTarget) },
 
             // Carnival of Pain (Desperate) - 고통의 카니발
-            { "3bd371f9808649088757dbf8f0f1f577", new AbilityInfo("3bd371f9808649088757dbf8f0f1f577", "CarnivalOfPain_Desperate", AbilityTiming.HeroicAct, flags: AbilityFlags.SingleUse | AbilityFlags.EnemyTarget) },
-
-            // Aggravate - 고통 공명
-            { "fd305e7458de42b5a28fa8b80437cf03", new AbilityInfo("fd305e7458de42b5a28fa8b80437cf03", "Aggravate", AbilityTiming.PreCombatBuff, flags: AbilityFlags.SelfTargetOnly) },
+            { "3bd371f9808649088757dbf8f0f1f577", new AbilityInfo("3bd371f9808649088757dbf8f0f1f577", "CarnivalOfPain_Desperate", AbilityTiming.DesperateMeasure, flags: AbilityFlags.SingleUse | AbilityFlags.EnemyTarget) },
 
             // Debilitating Shot - 무자비한 판결
             { "914b9182e9634dd1a3139c16485d091f", new AbilityInfo("914b9182e9634dd1a3139c16485d091f", "DebilitatingShot", AbilityTiming.PreAttackBuff, flags: AbilityFlags.SelfTargetOnly) },
@@ -555,7 +529,7 @@ namespace CompanionAI_v3.Data
             { "d606790f85ec4a02867fcc3c8ef62236", new AbilityInfo("d606790f85ec4a02867fcc3c8ef62236", "ShieldOfTheLex", AbilityTiming.PreCombatBuff, flags: AbilityFlags.EnemyTarget) },
 
             // Death Sentence (Desperate) - 사형 선고
-            { "4e6482c67f0548668107514fd187dadd", new AbilityInfo("4e6482c67f0548668107514fd187dadd", "DeathSentence_Desperate", AbilityTiming.HeroicAct, flags: AbilityFlags.SingleUse) },
+            { "4e6482c67f0548668107514fd187dadd", new AbilityInfo("4e6482c67f0548668107514fd187dadd", "DeathSentence_Desperate", AbilityTiming.DesperateMeasure, flags: AbilityFlags.SingleUse) },
 
             // Double Slug - 이중 슬러그 (2연발 공격)
             { "def7164545244af28d52cd38d0502525", new AbilityInfo("def7164545244af28d52cd38d0502525", "DoubleSlug", AbilityTiming.Normal, flags: AbilityFlags.EnemyTarget | AbilityFlags.IsWeaponAttack) },
@@ -568,7 +542,7 @@ namespace CompanionAI_v3.Data
             // ========================================
 
             // Wild Hunt (Desperate) - 와일드 헌트
-            { "ea17b46c1c2b42518605df74849c2e5e", new AbilityInfo("ea17b46c1c2b42518605df74849c2e5e", "WildHunt_Desperate", AbilityTiming.HeroicAct, flags: AbilityFlags.SingleUse | AbilityFlags.EnemyTarget) },
+            { "ea17b46c1c2b42518605df74849c2e5e", new AbilityInfo("ea17b46c1c2b42518605df74849c2e5e", "WildHunt_Desperate", AbilityTiming.DesperateMeasure, flags: AbilityFlags.SingleUse | AbilityFlags.EnemyTarget) },
 
             // Wild Hunt (Heroic) - 와일드 헌트
             { "39809f7335f542c587678086db6ce338", new AbilityInfo("39809f7335f542c587678086db6ce338", "WildHunt_Heroic", AbilityTiming.HeroicAct, flags: AbilityFlags.SingleUse | AbilityFlags.EnemyTarget) },
@@ -578,9 +552,6 @@ namespace CompanionAI_v3.Data
 
             // Piercing Shot - 관통 사격
             { "0d8923eff3f94a5faf71bfe36ca19d70", new AbilityInfo("0d8923eff3f94a5faf71bfe36ca19d70", "PiercingShot", AbilityTiming.PreAttackBuff, flags: AbilityFlags.SelfTargetOnly) },
-
-            // ★ v3.36.0: Cull the Bold - 강자 숙청 (자기 버프 — 강한 적 대상 데미지 증가)
-            { "f333222c78614e6fb8ca145dd8cafcf6", new AbilityInfo("f333222c78614e6fb8ca145dd8cafcf6", "CullTheBold", AbilityTiming.PreCombatBuff, flags: AbilityFlags.SelfTargetOnly) },
 
             // ★ v3.36.0: Join the Pack (Raid) - 습격 (자기 버프 — 아군과 협동 공격)
             { "1394e5c9a6a347db841d961a87f375f4", new AbilityInfo("1394e5c9a6a347db841d961a87f375f4", "JoinThePack", AbilityTiming.PreCombatBuff, flags: AbilityFlags.SelfTargetOnly) },
@@ -615,7 +586,7 @@ namespace CompanionAI_v3.Data
             { "fb5efed90c6442acb6f9c756905072eb", new AbilityInfo("fb5efed90c6442acb6f9c756905072eb", "SyphonLife", AbilityTiming.Normal, flags: AbilityFlags.EnemyTarget) },
 
             // Syphon Life (Desperate) - 생명력 흡수 (필사적인 수단)
-            { "65791f6355c04864b890c9e964b9c372", new AbilityInfo("65791f6355c04864b890c9e964b9c372", "SyphonLife_Desperate", AbilityTiming.HeroicAct, flags: AbilityFlags.SingleUse | AbilityFlags.EnemyTarget) },
+            { "65791f6355c04864b890c9e964b9c372", new AbilityInfo("65791f6355c04864b890c9e964b9c372", "SyphonLife_Desperate", AbilityTiming.DesperateMeasure, flags: AbilityFlags.SingleUse | AbilityFlags.EnemyTarget) },
 
             // ★ v3.36.0→v3.40.0: MetabolicOvercharge 중복 제거 (line 201 HyperMetabolism과 동일 GUID)
 
@@ -642,7 +613,7 @@ namespace CompanionAI_v3.Data
             { "8a759cdc2b754309b1fb75397798fbf1", new AbilityInfo("8a759cdc2b754309b1fb75397798fbf1", "Inferno", AbilityTiming.Normal, flags: AbilityFlags.EnemyTarget | AbilityFlags.IsWeaponAttack) },
 
             // Inferno (Desperate) - 인페르노 (필사적인 수단)
-            { "c4ea2ad9fe1e4509916cb5f1787b1530", new AbilityInfo("c4ea2ad9fe1e4509916cb5f1787b1530", "Inferno_Desperate", AbilityTiming.HeroicAct, flags: AbilityFlags.SingleUse | AbilityFlags.EnemyTarget) },
+            { "c4ea2ad9fe1e4509916cb5f1787b1530", new AbilityInfo("c4ea2ad9fe1e4509916cb5f1787b1530", "Inferno_Desperate", AbilityTiming.DesperateMeasure, flags: AbilityFlags.SingleUse | AbilityFlags.EnemyTarget) },
 
             // ★ v3.36.0→v3.40.0: FanTheFlames 중복 제거 (line 269에 이미 등록)
             // ★ v3.36.0→v3.40.0: ShapeFlames 중복 제거 (line 268에 이미 등록)
@@ -670,9 +641,6 @@ namespace CompanionAI_v3.Data
             // Foreboding - 불길한 예감 (범위 버프)
             { "f03c1b80631e412490316e47528c211f", new AbilityInfo("f03c1b80631e412490316e47528c211f", "Foreboding", AbilityTiming.PositionalBuff, flags: AbilityFlags.PointTarget) },
 
-            // Consign - 사형 선고 (적 공격)
-            { "26787468defa42598581625e2164ffd8", new AbilityInfo("26787468defa42598581625e2164ffd8", "Consign", AbilityTiming.Normal, flags: AbilityFlags.EnemyTarget) },
-
             // ========================================
             // ★ v3.0.36: Sanctic 스킬
             // ========================================
@@ -689,29 +657,23 @@ namespace CompanionAI_v3.Data
             // Word of the Emperor - 황제의 말씀 (아군 버프)
             { "6285e5ba2a804e3d9df1dd5f7fa819f2", new AbilityInfo("6285e5ba2a804e3d9df1dd5f7fa819f2", "WordOfTheEmperor", AbilityTiming.PreCombatBuff, flags: AbilityFlags.AllyTarget) },
 
-            // Inscribed Soul - 새겨진 영혼 (자기 버프 - 사이킥 강화)
-            { "e85dbed4375f441ea3749c122666ea0e", new AbilityInfo("e85dbed4375f441ea3749c122666ea0e", "InscribedSoul", AbilityTiming.PreCombatBuff, flags: AbilityFlags.SelfTargetOnly) },
+            // 각인된 영혼: 최대 HP 25% 를 잃고 다음 사이킥의 워프 위험만 없앤다. 이득을 장담할 수 없어 AI 는 쓰지 않는다.
+            { "e85dbed4375f441ea3749c122666ea0e", new AbilityInfo("e85dbed4375f441ea3749c122666ea0e", "InscribedSoul", AbilityTiming.ManualOnly, flags: AbilityFlags.SelfTargetOnly) },
 
             // Light of the Emperor - 황제 폐하의 빛 (자기 버프 - 정화)
-            { "050815b9d2e947acb13b81072f9b7210", new AbilityInfo("050815b9d2e947acb13b81072f9b7210", "LightOfTheEmperor", AbilityTiming.PreCombatBuff, flags: AbilityFlags.SelfTargetOnly) },
+            { "050815b9d2e947acb13b81072f9b7210", new AbilityInfo("050815b9d2e947acb13b81072f9b7210", "LightOfTheEmperor", AbilityTiming.Healing, flags: AbilityFlags.SelfTargetOnly) },
 
             // Emperor's Wrath - 황제의 분노 (적 공격)
             { "560aa7c658a441df8bb4b2f9f431064b", new AbilityInfo("560aa7c658a441df8bb4b2f9f431064b", "EmperorsWrath", AbilityTiming.Normal, flags: AbilityFlags.EnemyTarget) },
 
             // Emperor's Wrath (Desperate) - 황제의 분노 (필사적인 수단)
-            { "7039f3b35fc5487e9b6c64909062ea04", new AbilityInfo("7039f3b35fc5487e9b6c64909062ea04", "EmperorsWrath_Desperate", AbilityTiming.HeroicAct, flags: AbilityFlags.SingleUse | AbilityFlags.EnemyTarget) },
+            { "7039f3b35fc5487e9b6c64909062ea04", new AbilityInfo("7039f3b35fc5487e9b6c64909062ea04", "EmperorsWrath_Desperate", AbilityTiming.DesperateMeasure, flags: AbilityFlags.SingleUse | AbilityFlags.EnemyTarget) },
 
             // Purge Soul - 영혼 정화 (적 공격)
             { "4b401c668e0d46a7a09dba9d5480cdaa", new AbilityInfo("4b401c668e0d46a7a09dba9d5480cdaa", "PurgeSoul", AbilityTiming.Normal, flags: AbilityFlags.EnemyTarget) },
 
             // Sword of Faith Area Attack - 신념의 검 범위 공격
             { "33ca35c54b144fc984850b48e8946aae", new AbilityInfo("33ca35c54b144fc984850b48e8946aae", "SwordOfFaith_Area", AbilityTiming.Normal, flags: AbilityFlags.EnemyTarget | AbilityFlags.IsWeaponAttack) },
-
-            // Sword of Faith Line Attack - 신념의 검 화염 줄기
-            { "94010e117c664f7fbe431f0cf60ada4b", new AbilityInfo("94010e117c664f7fbe431f0cf60ada4b", "SwordOfFaith_Line", AbilityTiming.Normal, flags: AbilityFlags.PointTarget) },
-
-            // Sword of Faith Wide Attack - 신앙의 검 화염 원뿔
-            { "10e7e13789744f6096808eb93852057d", new AbilityInfo("10e7e13789744f6096808eb93852057d", "SwordOfFaith_Wide", AbilityTiming.Normal, flags: AbilityFlags.EnemyTarget | AbilityFlags.IsWeaponAttack) },
 
             // ========================================
             // ★ v3.0.36: Telepathy 스킬
@@ -721,16 +683,13 @@ namespace CompanionAI_v3.Data
             { "5a328c19cc214780b878be2183550910", new AbilityInfo("5a328c19cc214780b878be2183550910", "VisionOfDeath", AbilityTiming.Normal, flags: AbilityFlags.EnemyTarget) },
 
             // Vision of Death (Desperate) - 죽음의 환영 (필사적인 수단)
-            { "8986fa989c474068b160ab1af21d763c", new AbilityInfo("8986fa989c474068b160ab1af21d763c", "VisionOfDeath_Desperate", AbilityTiming.HeroicAct, flags: AbilityFlags.SingleUse | AbilityFlags.EnemyTarget) },
+            { "8986fa989c474068b160ab1af21d763c", new AbilityInfo("8986fa989c474068b160ab1af21d763c", "VisionOfDeath_Desperate", AbilityTiming.DesperateMeasure, flags: AbilityFlags.SingleUse | AbilityFlags.EnemyTarget) },
 
             // Psychic Scream - 사이킥 비명 (범위 공격)
             { "fa305ba4e2aa48f394608d1ccfc6d385", new AbilityInfo("fa305ba4e2aa48f394608d1ccfc6d385", "PsychicScream", AbilityTiming.Normal, flags: AbilityFlags.EnemyTarget) },
 
-            // ★ v3.36.0: Mind Bond - 정신 유대 (아군 영구 버프)
-            { "3bc17e7685f343a39b6a800f7f95a623", new AbilityInfo("3bc17e7685f343a39b6a800f7f95a623", "MindBond", AbilityTiming.PreCombatBuff, flags: AbilityFlags.AllyTarget) },
-
             // ★ v3.36.0: Dominate - 지배 (적 강제 이동 CC)
-            { "3180fee0775146bc905322a318e93600", new AbilityInfo("3180fee0775146bc905322a318e93600", "Dominate", AbilityTiming.Debuff, flags: AbilityFlags.EnemyTarget) },
+            { "37a95446c4e74c77bf46439923527646", new AbilityInfo("37a95446c4e74c77bf46439923527646", "Dominate", AbilityTiming.Debuff, flags: AbilityFlags.EnemyTarget) },
 
             // ★ v3.36.0: Sensory Deprivation - 감각 박탈 (적 블라인드 CC)
             { "8c86972daac142fea33bb3bc5c84396c", new AbilityInfo("8c86972daac142fea33bb3bc5c84396c", "SensoryDeprivation", AbilityTiming.Debuff, flags: AbilityFlags.EnemyTarget) },
@@ -749,7 +708,7 @@ namespace CompanionAI_v3.Data
             { "530b6d2cefef42f180b90c7bdbb99f90", new AbilityInfo("530b6d2cefef42f180b90c7bdbb99f90", "RevelInSlaughter_Soldier", AbilityTiming.RighteousFury, flags: AbilityFlags.SelfTargetOnly) },
 
             // Soldier Desperate (Marksmanship) - 사격술 연마 (필사적인 수단)
-            { "1ac5c22b5f0c47b380b7205696e8409e", new AbilityInfo("1ac5c22b5f0c47b380b7205696e8409e", "Marksmanship_Desperate", AbilityTiming.HeroicAct, flags: AbilityFlags.SingleUse | AbilityFlags.SelfTargetOnly) },
+            { "1ac5c22b5f0c47b380b7205696e8409e", new AbilityInfo("1ac5c22b5f0c47b380b7205696e8409e", "Marksmanship_Desperate", AbilityTiming.DesperateMeasure, flags: AbilityFlags.SingleUse | AbilityFlags.SelfTargetOnly) },
 
             // Soldier Ultimate (Marksmanship) - 사격술 연마 (영웅적 행위)
             { "446277008fe14da194116dc74d804a13", new AbilityInfo("446277008fe14da194116dc74d804a13", "Marksmanship_Heroic", AbilityTiming.HeroicAct, flags: AbilityFlags.SingleUse | AbilityFlags.SelfTargetOnly) },
@@ -777,7 +736,7 @@ namespace CompanionAI_v3.Data
             { "6d2666949acd442bac7a4ab914af0b1f", new AbilityInfo("6d2666949acd442bac7a4ab914af0b1f", "FollowMyLead", AbilityTiming.PreCombatBuff, flags: AbilityFlags.SelfTargetOnly) },
 
             // Vanguard Desperate (Unyielding Guardian) - 불굴의 수호병 (필사적인 수단)
-            { "7ae3192702484df78a4c60498c692972", new AbilityInfo("7ae3192702484df78a4c60498c692972", "UnyieldingGuardian_Desperate", AbilityTiming.HeroicAct, flags: AbilityFlags.SingleUse | AbilityFlags.SelfTargetOnly) },
+            { "7ae3192702484df78a4c60498c692972", new AbilityInfo("7ae3192702484df78a4c60498c692972", "UnyieldingGuardian_Desperate", AbilityTiming.DesperateMeasure, flags: AbilityFlags.SingleUse | AbilityFlags.SelfTargetOnly) },
 
             // Vanguard Ultimate (Unyielding Guardian) - 불굴의 수호병 (영웅적 행위)
             { "a356b5f227ac466798f1970b6b841a67", new AbilityInfo("a356b5f227ac466798f1970b6b841a67", "UnyieldingGuardian_Heroic", AbilityTiming.HeroicAct, flags: AbilityFlags.SingleUse | AbilityFlags.SelfTargetOnly) },
@@ -861,39 +820,7 @@ namespace CompanionAI_v3.Data
             // 서보스컬에 적용되는 분석 버프, 적에게 사용하는 디버프가 아님
             { "bbb1398ebbbe41c6b6224e1057dcde46", new AbilityInfo("bbb1398ebbbe41c6b6224e1057dcde46", "AllCornered", AbilityTiming.PreCombatBuff, flags: AbilityFlags.SelfTargetOnly) },
 
-            // Expand (Extrapolation) - 외삽 (범위 확장)
-            { "d68b6efac32b4db7afaf7de694eab819", new AbilityInfo("d68b6efac32b4db7afaf7de694eab819", "Expand", AbilityTiming.PreCombatBuff, flags: AbilityFlags.SelfTargetOnly) },
-
-            // Priority Signal - 우선 신호 (공격 버프)
-            { "33aa1b047d084a9b8faf534767a3a534", new AbilityInfo("33aa1b047d084a9b8faf534767a3a534", "PrioritySignal", AbilityTiming.PreCombatBuff, flags: AbilityFlags.SelfTargetOnly) },
-
-            // Vitality Signal (Medica Signal) - 메디카 신호 (범위 회복)
-            { "62eeb81743734fc5b8fac71b34b14683", new AbilityInfo("62eeb81743734fc5b8fac71b34b14683", "VitalitySignal", AbilityTiming.Healing, flags: AbilityFlags.SelfTargetOnly) },
-
-            // Redirect (Reposition) - 재배치 (펫 이동)
-            { "5376c2d18af1499db985fbde6d5fe1ce", new AbilityInfo("5376c2d18af1499db985fbde6d5fe1ce", "Redirect", AbilityTiming.GapCloser, flags: AbilityFlags.PointTarget) },
-
             // ★ v3.36.0→v3.40.0: InsanitySignal 중복 제거 (line 124 Taunt_Servoskull과 동일 GUID)
-
-            // ★ v3.36.0: Advanced Tracking (Servo-skull) - 고급 추적 (서보스컬 버프)
-            { "131a915efeb5488fa080ec0c8d7b8dfb", new AbilityInfo("131a915efeb5488fa080ec0c8d7b8dfb", "AdvancedTracking_Servoskull", AbilityTiming.PreCombatBuff, flags: AbilityFlags.SelfTargetOnly) },
-
-            // ★ v3.36.0: Advanced Tracking (Raven) - 고급 추적 (레이븐 버프)
-            { "0aeb900a31c44a158215d8380fea50bf", new AbilityInfo("0aeb900a31c44a158215d8380fea50bf", "AdvancedTracking_Raven", AbilityTiming.PreCombatBuff, flags: AbilityFlags.SelfTargetOnly) },
-
-            // ★ v3.36.0: Stabilize (Raven) - 안정화 (레이븐 방어 버프)
-            { "d9580c9bca3d4b068905ba234623cf6a", new AbilityInfo("d9580c9bca3d4b068905ba234623cf6a", "RavenStabilize", AbilityTiming.PreCombatBuff, flags: AbilityFlags.SelfTargetOnly) },
-
-            // ★ v3.36.0: Evil Eye / Hex (Raven) - 사안 (레이븐 AoE 디버프)
-            { "319b06b3dbad4d47ae1dff5c1647f904", new AbilityInfo("319b06b3dbad4d47ae1dff5c1647f904", "RavenHex", AbilityTiming.Debuff, flags: AbilityFlags.SelfTargetOnly) },
-
-            // ★ v3.36.0: Complete the Cycle (Raven) - 순환의 완성 (레이븐 사이킹 재사용)
-            // 교정: Cycle 은 인전투 "마지막 릴레이 재시전"(PreCombatBuff 아님). PlanFamiliarCycle 이
-            // 이름 기반(IsCycleAbility)으로 항상 수집하므로, FamiliarOnly 로 바꿔 제네릭 버프 페이즈 경쟁만 제거.
-            { "78e54abc64dc4935a4b481f9ca745c27", new AbilityInfo("78e54abc64dc4935a4b481f9ca745c27", "RavenCycle", AbilityTiming.FamiliarOnly, flags: AbilityFlags.SelfTargetOnly) },
-
-            // ★ v3.36.0: Strategic Adaptation - 전략적 적응 (적 처치 시 무료 공격+AP)
-            { "8e7ca949c71e4350a758336d13fd5d93", new AbilityInfo("8e7ca949c71e4350a758336d13fd5d93", "StrategicAdaptation", AbilityTiming.PreCombatBuff, flags: AbilityFlags.SelfTargetOnly) },
 
             // ========================================
             // ★ v3.21.4: 분류 감사 — 미등록 능력 추가
@@ -913,10 +840,28 @@ namespace CompanionAI_v3.Data
             // AI가 2단계를 일관되게 사용하기 어려움 — Marker로 등록하여 1차 사용은 안전하게 허용
             { "033f85024e87491e9aad22b1b4d25c44", new AbilityInfo("033f85024e87491e9aad22b1b4d25c44", "VigilBeyondTime", AbilityTiming.Marker, flags: AbilityFlags.EnemyTarget) },
 
-            // Consolidation - 합류 (Overseer)
-            // 패밀리어 위치로 대시 (사이버이글 비행 중이면 MP 증가)
-            // AutoDetect: isMoveUnit → GapCloser 오분류 (적이 아닌 패밀리어로 이동) → PreCombatBuff로 명시
-            { "f9bdfe87ada64747aa0165adb7d48cef", new AbilityInfo("f9bdfe87ada64747aa0165adb7d48cef", "Consolidation", AbilityTiming.PreCombatBuff, flags: AbilityFlags.SelfTargetOnly) },
+            // 강화: 사역마에게 돌진한다 (독수리면 MP 회복). 제자리 강화가 아니다.
+            { "f9bdfe87ada64747aa0165adb7d48cef", new AbilityInfo("f9bdfe87ada64747aa0165adb7d48cef", "Consolidation", AbilityTiming.FamiliarOnly, flags: AbilityFlags.SelfTargetOnly) },
+            // ========================================
+            // 원본 사실만으로는 정해지지 않는 예외
+            // ========================================
+
+            // 전투 판정과 무관한 능력치 공유
+            { "c0ac39cbdf4f458a95cf8c361bdaebd8", new AbilityInfo("c0ac39cbdf4f458a95cf8c361bdaebd8", "MindBond", AbilityTiming.ManualOnly) },
+            // 모멘텀을 전부 잃는 조건부 회복
+            { "765e8f0c49254e9ab8ed22dc5c6db01e", new AbilityInfo("765e8f0c49254e9ab8ed22dc5c6db01e", "ChangingVial", AbilityTiming.ManualOnly) },
+            // 1 AP 를 내고 최대 HP 25% 로 1 AP 를 돌려받는다
+            { "2f680a6d85ef4ed9b48aa71532d3c9f8", new AbilityInfo("2f680a6d85ef4ed9b48aa71532d3c9f8", "CrimsonFury", AbilityTiming.ManualOnly) },
+            // 다른 능력을 쓰지 않은 턴에만 쓸 수 있고 인접 아군이 있어야 한다 (전투당 1회)
+            { "70aa7cc7e1114148b689167f2163580e", new AbilityInfo("70aa7cc7e1114148b689167f2163580e", "MissionaryOath", AbilityTiming.ManualOnly) },
+            // 본인 최대 HP 20% 를 아군의 임시 HP 로 바꾼다
+            { "dfcbb4500b774db0aa9a17161cfe0fd1", new AbilityInfo("dfcbb4500b774db0aa9a17161cfe0fd1", "DarkPact", AbilityTiming.ManualOnly) },
+            // 아군의 능력치를 전투 내내 깎아 자기 자원을 얻는다
+            { "de5efb5d30254f5d90a121f284c17a7d", new AbilityInfo("de5efb5d30254f5d90a121f284c17a7d", "PilferEssence", AbilityTiming.ManualOnly) },
+            // 성공하면 턴이 끝난다
+            { "088db872df394b1aaa71781354c48a5b", new AbilityInfo("088db872df394b1aaa71781354c48a5b", "CoerciveOath", AbilityTiming.TurnEnding, flags: AbilityFlags.EnemyTarget) },
+            // 까마귀 중계 범위의 적에게 워프 위험을 옮긴다 (까마귀 위치에 달림)
+            { "0818714dfe324d8bbfbd6a6f3ac0b2f6", new AbilityInfo("0818714dfe324d8bbfbd6a6f3ac0b2f6", "WitchsBurden", AbilityTiming.FamiliarOnly) },
         };
 
         #endregion
@@ -965,301 +910,33 @@ namespace CompanionAI_v3.Data
             return Database.Values;
         }
 
-        /// <summary>
-        /// 능력의 타이밍 조회 (미등록 시 자동 감지)
-        /// </summary>
+        /// <summary>능력의 타이밍. 표에 있는 예외가 먼저이고, 나머지는 원본 사실로 정한다.</summary>
         public static AbilityTiming GetTiming(AbilityData ability)
         {
             var info = GetInfo(ability);
-            if (info != null) return info.Timing;
-
-            // 미등록 스킬: 자동 감지
-            var auto = AutoDetectTiming(ability);
-            // ★ v3.117.11 (옵션 3): DB miss 진단 — 한 GUID 당 1회만 로그 (spam 방지)
-            //   목적: 미등록 능력 식별 → 우선순위로 DB 등록.
-            //   AutoDetectTiming 결과 신뢰도 검증을 위한 가시화.
-            if (Main.IsDebugEnabled && ability != null)
-            {
-                try
-                {
-                    var guid = ability.Blueprint?.AssetGuid?.ToString();
-                    if (!string.IsNullOrEmpty(guid) && _dbMissLoggedGuids.Add(guid))
-                        Logging.Log.Analysis.Debug($"[GetTiming] DB miss: {ability.Name} ({guid}) → AutoDetect={auto}");
-                }
-                catch { }  // 진단 로그 실패는 무음
-            }
-            return auto;
+            return info != null ? info.Timing : ResolveTiming(ability?.Blueprint);
         }
 
-        // ★ v3.117.11: DB miss 한 번씩만 로그하기 위한 cache (per-session)
-        private static readonly System.Collections.Generic.HashSet<string> _dbMissLoggedGuids = new System.Collections.Generic.HashSet<string>();
+        private static readonly Dictionary<BlueprintAbility, AbilityTiming> _resolvedTimings = new Dictionary<BlueprintAbility, AbilityTiming>();
 
-        /// <summary>
-        /// ★ v3.7.30: 블루프린트 속성 기반 완전 자동 타이밍 감지
-        /// ★ v3.7.73: AbilityClassificationData 기반 개선된 분류
-        /// 게임이 제공하는 모든 관련 속성을 체계적으로 활용
-        /// 7단계 우선순위 기반 분류 시스템
-        /// </summary>
-        private static AbilityTiming AutoDetectTiming(AbilityData ability)
+        private static AbilityTiming ResolveTiming(BlueprintAbility bp)
         {
+            if (bp == null) return AbilityTiming.Normal;
+            if (_resolvedTimings.TryGetValue(bp, out var timing)) return timing;
+
             try
             {
-                var bp = ability?.Blueprint;
-                if (bp == null) return AbilityTiming.Normal;
-
-                // ═══════════════════════════════════════════════════════════════
-                // ★ v3.7.73: AbilityClassificationData 가져오기 (캐싱됨)
-                // ═══════════════════════════════════════════════════════════════
-                var classData = CombatAPI.GetClassificationData(ability);
-
-                // ═══════════════════════════════════════════════════════════════
-                // 속성 캐싱 (성능 최적화) - classData에서 추출
-                // ═══════════════════════════════════════════════════════════════
-                bool isHeroicAct = classData.IsHeroicAct;
-                bool isDesperateMeasure = classData.IsDesperateMeasure;
-                bool isCharge = classData.IsCharge;
-                bool isMoveUnit = classData.IsMoveUnit;
-                bool isStratagem = classData.IsStratagem;
-                bool isAoE = classData.IsAoE;
-                bool isAoEDamage = classData.IsAoE && classData.EffectOnEnemy == AbilityEffectOnUnit.Harmful;
-                bool isBurst = classData.IsBurst;
-                bool isGrenade = classData.IsGrenade;
-                bool isPsyker = classData.IsPsychic;
-                bool isWeaponAbility = classData.IsWeaponAbility;
-                bool notOffensive = classData.NotOffensive;
-                bool canTargetSelf = classData.CanTargetSelf;
-                bool canTargetEnemies = classData.CanTargetEnemies;
-                bool canTargetFriends = classData.CanTargetFriends;
-                bool canTargetPoint = classData.CanTargetPoint;
-                bool canTargetDead = classData.CanTargetDead;
-
-                var effectOnAlly = classData.EffectOnAlly;
-                var effectOnEnemy = classData.EffectOnEnemy;
-                var aoETargets = classData.AoETargets;
-                var range = classData.Range;
-                int aoERadius = classData.AoERadius;
-
-                // ★ v3.7.73: SpellDescriptor 기반 효과 감지
-                bool hasHardCC = classData.HasHardCC;   // Stun, Paralysis, Sleep, Petrified
-                bool hasSoftCC = classData.HasCC && !hasHardCC; // Fear, Confusion, etc.
-                bool hasDebuff = classData.HasDebuff;   // Sickened, Curse, etc.
-                bool hasDOT = classData.HasDOT;         // Fire, Acid, Poison, Bleed
-                bool hasDangerous = classData.HasDangerousEffect; // PsychicPhenomena, Death
-
-                bool hasWeapon = ability.Weapon != null;
-                // ★ v3.8.62: BlueprintCache 캐시 사용 (GetComponent O(n) → O(1))
-                bool hasMultiTarget = BlueprintCache.IsMultiTarget(ability);
-
-                // ═══════════════════════════════════════════════════════════════
-                // Phase 1: 게임 명시적 속성 (100% 신뢰)
-                // 게임이 직접 분류해주는 속성들
-                // ═══════════════════════════════════════════════════════════════
-
-                // 영웅적 행동 (Momentum 175+)
-                if (isHeroicAct)
-                    return AbilityTiming.HeroicAct;
-
-                // 필사적 조치 (Momentum 25)
-                if (isDesperateMeasure)
-                    return AbilityTiming.DesperateMeasure;
-
-                // 전략 능력
-                if (isStratagem)
-                    return AbilityTiming.Stratagem;
-
-                // 돌진/이동 능력
-                if (isCharge || isMoveUnit)
-                    return AbilityTiming.GapCloser;
-
-                // ★ v3.7.73: 수류탄 (AbilityTag 기반)
-                if (isGrenade)
-                    return AbilityTiming.Grenade;
-
-                // ═══════════════════════════════════════════════════════════════
-                // Phase 1.5: ★ v3.7.73 SpellDescriptor 기반 효과 분류
-                // CC, Debuff, DOT 등을 SpellDescriptor로 감지
-                // ═══════════════════════════════════════════════════════════════
-
-                // 강력 CC (Stun, Paralysis, Sleep, Petrified) → CrowdControl
-                // 적을 타겟하고 해로운 효과일 때만 CC로 분류
-                if (hasHardCC && canTargetEnemies && effectOnEnemy == AbilityEffectOnUnit.Harmful)
-                    return AbilityTiming.CrowdControl;
-
-                // 위험한 효과 (PsychicPhenomena, Death) → DangerousAoE
-                if (hasDangerous && effectOnAlly == AbilityEffectOnUnit.Harmful)
-                    return AbilityTiming.DangerousAoE;
-
-                // ═══════════════════════════════════════════════════════════════
-                // Phase 2: 컴포넌트 기반 (높은 신뢰도)
-                // 능력의 실제 동작을 분석
-                // ═══════════════════════════════════════════════════════════════
-
-                // MultiTarget 능력 → FamiliarOnly (별도 처리 필요)
-                if (hasMultiTarget)
-                    return AbilityTiming.FamiliarOnly;
-
-                // ★ v3.8.62: BlueprintCache 캐시 사용 (GetComponent O(n) → O(1))
-                var runAction = BlueprintCache.GetCachedRunAction(bp);
-                if (runAction?.Actions?.Actions != null)
-                {
-                    var actions = runAction.Actions.Actions;
-
-                    // 보너스 능력 사용 추가 → PostFirstAction (Run and Gun 등)
-                    if (HasActionOfType<ContextActionAddBonusAbilityUsage>(actions))
-                        return AbilityTiming.PostFirstAction;
-
-                    // AP 회복 → PostFirstAction
-                    if (HasActionOfType<WarhammerContextActionRestoreActionPoints>(actions))
-                        return AbilityTiming.PostFirstAction;
-
-                    // 힐링 액션 → Healing
-                    if (HasActionOfType<ContextActionHealTarget>(actions))
-                        return AbilityTiming.Healing;
-
-                    // 부활 액션 → Healing (사망 타겟 가능 + 힐링)
-                    if (canTargetDead && effectOnAlly == AbilityEffectOnUnit.Helpful)
-                        return AbilityTiming.Healing;
-                }
-
-                // ★ v3.36.0: Phase 2.5 — MP 회복 능력 감지
-                // ContextAction에서 잡지 못한 MP 회복 능력 (버프 내부의 MP 회복 등)
-                // 자기 대상 + 적 불가인 경우에만 PostFirstAction으로 분류
-                if (canTargetSelf && !canTargetEnemies)
-                {
-                    float mpRecovery = CombatAPI.GetAbilityMPRecovery(ability);
-                    if (mpRecovery > 0)
-                        return AbilityTiming.PostFirstAction;
-                }
-
-                // ═══════════════════════════════════════════════════════════════
-                // Phase 3: AoE 분류 (게임 속성 활용)
-                // IsAoE, AoETargets, EffectOnAlly/Enemy 조합
-                // ═══════════════════════════════════════════════════════════════
-
-                if (isAoE || isAoEDamage || aoERadius > 0)
-                {
-                    // 아군에게 해로운 AoE → DangerousAoE
-                    if (effectOnAlly == AbilityEffectOnUnit.Harmful)
-                        return AbilityTiming.DangerousAoE;
-
-                    // AoETargets=Any 이고 적/아군 모두 영향 → DangerousAoE
-                    if (aoETargets == TargetType.Any && canTargetEnemies)
-                    {
-                        // 아군도 영향받을 수 있는지 체크
-                        if (effectOnAlly != AbilityEffectOnUnit.None)
-                            return AbilityTiming.DangerousAoE;
-                    }
-
-                    // AoETargets=Ally 이고 아군에게 이로움 → PreCombatBuff
-                    if (aoETargets == TargetType.Ally && effectOnAlly == AbilityEffectOnUnit.Helpful)
-                        return AbilityTiming.PreCombatBuff;
-
-                    // AoETargets=Enemy → 일반 AoE 공격 (Normal)
-                    // 수류탄, 버스트 등은 Normal로 처리
-                }
-
-                // ═══════════════════════════════════════════════════════════════
-                // Phase 4: 효과 + 타겟팅 조합 (중간 신뢰도)
-                // EffectOnAlly/Enemy와 타겟팅 조합
-                // ═══════════════════════════════════════════════════════════════
-
-                // 적에게 해롭고 아군에게도 해로움 → DangerousAoE
-                if (effectOnEnemy == AbilityEffectOnUnit.Harmful &&
-                    effectOnAlly == AbilityEffectOnUnit.Harmful &&
-                    !hasWeapon)
-                    return AbilityTiming.DangerousAoE;
-
-                // 비공격 + 적 타겟 + 적에게 해로움 → Debuff
-                if (notOffensive && canTargetEnemies && effectOnEnemy == AbilityEffectOnUnit.Harmful)
-                    return AbilityTiming.Debuff;
-
-                // ★ v3.7.73: SpellDescriptor 기반 디버프 감지
-                // 약한 CC (Fear, Confusion 등) 또는 일반 디버프는 Debuff로 분류
-                if ((hasSoftCC || hasDebuff) && canTargetEnemies && effectOnEnemy == AbilityEffectOnUnit.Harmful)
-                    return AbilityTiming.Debuff;
-
-                // 아군에게 이로움 + 적 타겟 불가 → Buff 계열
-                if (effectOnAlly == AbilityEffectOnUnit.Helpful && !canTargetEnemies && !hasWeapon)
-                {
-                    // 자기만 타겟 → PreAttackBuff
-                    if (canTargetSelf && !canTargetFriends)
-                        return AbilityTiming.PreAttackBuff;
-
-                    // 아군 타겟 가능 → PreCombatBuff
-                    if (canTargetFriends)
-                        return AbilityTiming.PreCombatBuff;
-                }
-
-                // 사이커 능력 특수 처리
-                if (isPsyker)
-                {
-                    // 사이커 + 아군에게 해로움 → DangerousAoE (Perils 등)
-                    if (effectOnAlly == AbilityEffectOnUnit.Harmful)
-                        return AbilityTiming.DangerousAoE;
-
-                    // 사이커 + 디버프 성격 → Debuff
-                    if (notOffensive && effectOnEnemy == AbilityEffectOnUnit.Harmful)
-                        return AbilityTiming.Debuff;
-                }
-
-                // ═══════════════════════════════════════════════════════════════
-                // Phase 5: 타겟팅 기반 (Range, Point)
-                // ═══════════════════════════════════════════════════════════════
-
-                // 위치 타겟 버프 (구역 배치 스킬)
-                if (canTargetPoint && !canTargetEnemies && !canTargetFriends && !hasWeapon)
-                {
-                    // Range=Unlimited → 전장 어디든 배치 가능한 구역 스킬
-                    if (range == AbilityRange.Unlimited)
-                        return AbilityTiming.PositionalBuff;
-
-                    // Range=Custom + 범위 큼 → 구역 스킬
-                    if (range == AbilityRange.Custom && classData.CustomRange > 10)
-                        return AbilityTiming.PositionalBuff;
-
-                    // 아군에게 이로움 → PositionalBuff
-                    if (effectOnAlly == AbilityEffectOnUnit.Helpful)
-                        return AbilityTiming.PositionalBuff;
-                }
-
-                // Personal 범위 + 자기 타겟 → 자기 버프
-                // ★ v3.7.65: 키워드 매칭 제거 - 방어 태세는 데이터베이스 플래그로 확인
-                if (range == AbilityRange.Personal && canTargetSelf && !canTargetEnemies && !hasWeapon)
-                {
-                    return AbilityTiming.PreAttackBuff;
-                }
-
-                // 아군만 타겟 가능 (적 불가, 무기 아님)
-                // ★ v3.7.65: 키워드 매칭 제거 - 방어/감시는 데이터베이스 플래그로 확인
-                if (canTargetFriends && !canTargetEnemies && !hasWeapon)
-                {
-                    return AbilityTiming.PreCombatBuff;
-                }
-
-                // ═══════════════════════════════════════════════════════════════
-                // Phase 6: 폴백 - 분류되지 않은 능력
-                // ★ v3.7.65: 키워드 매칭 완전 제거
-                // Reload, Taunt, Finisher 등은 데이터베이스에 GUID로 등록되어 있어야 함
-                // 여기까지 도달한 능력은 데이터베이스에 미등록된 것
-                // ═══════════════════════════════════════════════════════════════
-
-                // 기본값 - 미분류 능력
-                return AbilityTiming.Normal;
+                timing = AbilityTimingResolver.Resolve(bp);
+                Log.Persistence.Debug($"[AbilityDB] {bp.name} ({bp.AssetGuid}): {AbilityFacts.Of(bp).All} → {timing}");
             }
             catch (Exception ex)
             {
-                Log.Persistence.Error(ex, $"[AbilityDatabase] AutoDetectTiming error");
-                return AbilityTiming.Normal;
+                Log.Persistence.Error(ex, $"[AbilityDB] cannot classify {bp.name}");
+                timing = AbilityTiming.ManualOnly;
             }
-        }
 
-        /// <summary>
-        /// ★ v3.1.12: 액션 배열에서 특정 타입의 액션 존재 여부 확인
-        /// </summary>
-        private static bool HasActionOfType<T>(GameAction[] actions) where T : GameAction
-        {
-            if (actions == null) return false;
-            return actions.Any(a => a is T);
+            _resolvedTimings[bp] = timing;
+            return timing;
         }
 
         #endregion
@@ -1283,6 +960,8 @@ namespace CompanionAI_v3.Data
             // ★ v3.6.6: 실제 MP 회복 여부 확인
             // CombatAPI.GetAbilityMPRecovery()가 Blueprint에서 MP 회복량 분석
             // 전선 돌파 같은 스킬은 MP 회복이 없으므로 false 반환
+            // AP 까지 되돌려 주는 대담한 돌파는 이동용 회복이 아니라 별도의 행동 뒤 능력으로 평가한다.
+            if (AbilityFacts.Of(ability).Has(AbilityFact.SelfAP)) return false;
             float mpRecovery = CombatAPI.GetAbilityMPRecovery(ability);
             return mpRecovery > 0;
         }
@@ -1302,6 +981,26 @@ namespace CompanionAI_v3.Data
             return GetTiming(ability) == AbilityTiming.Taunt;
         }
 
+        /// <summary>강화 → 그 강화가 듣는 단 하나의 공격.</summary>
+        private static readonly Dictionary<string, string> SingleAbilityBoosts = new Dictionary<string, string>
+        {
+            { "9fd4fbefb64d41e194245fd940cc13d9", "e68ac4d106ab4202bcc9f518cbb3b4f2" }, // 집중 투척 → 열성의 투척
+        };
+
+        /// <summary>이 강화가 특정 공격에만 들으면 그 공격의 GUID, 아니면 null.</summary>
+        public static string GetBoostedAbility(AbilityData ability)
+        {
+            string guid = ability?.Blueprint?.AssetGuid?.ToString();
+            return guid != null && SingleAbilityBoosts.TryGetValue(guid, out var boosted) ? boosted : null;
+        }
+
+        /// <summary>지속 피해에 걸린 적에게만 효과가 있는가.</summary>
+        public static bool RequiresDot(AbilityData ability)
+        {
+            var info = GetInfo(ability);
+            return info != null && (info.Flags & AbilityFlags.RequiresDot) != 0;
+        }
+
         public static bool IsFinisher(AbilityData ability)
         {
             return GetTiming(ability) == AbilityTiming.Finisher;
@@ -1312,14 +1011,16 @@ namespace CompanionAI_v3.Data
             return GetTiming(ability) == AbilityTiming.HeroicAct;
         }
 
+        /// <summary>모멘텀으로 쓰는 궁극기인가 (영웅적 행위 또는 필사적 수단).</summary>
+        public static bool IsMomentumUltimate(AbilityData ability)
+        {
+            var timing = GetTiming(ability);
+            return timing == AbilityTiming.HeroicAct || timing == AbilityTiming.DesperateMeasure;
+        }
+
         public static bool IsHealing(AbilityData ability)
         {
             return GetTiming(ability) == AbilityTiming.Healing;
-        }
-
-        public static bool IsSelfDamage(AbilityData ability)
-        {
-            return GetTiming(ability) == AbilityTiming.SelfDamage;
         }
 
         public static bool IsDangerousAoE(AbilityData ability)
@@ -1371,41 +1072,8 @@ namespace CompanionAI_v3.Data
             return GetTiming(ability) == AbilityTiming.TurnEnding;
         }
 
-        /// <summary>
-        /// ★ v3.7.87: 타겟에게 추가 턴을 부여하는 능력인지 확인 (쳐부숴라 등)
-        /// ContextActionStartAdditionalTurn 컴포넌트를 가진 능력 감지
-        /// 이미 행동한 유닛에게 이 능력을 쓰면 낭비이므로 필터링에 사용
-        /// </summary>
-        public static bool IsTurnGrantAbility(AbilityData ability)
-        {
-            if (ability == null) return false;
-
-            try
-            {
-                var bp = ability.Blueprint;
-                if (bp == null) return false;
-
-                // ★ v3.8.62: BlueprintCache 캐시 사용 (GetComponent O(n) → O(1))
-                var runAction = BlueprintCache.GetCachedRunAction(bp);
-                if (runAction?.Actions?.Actions == null) return false;
-
-                foreach (var action in runAction.Actions.Actions)
-                {
-                    // ★ v3.8.59: 타입 안전 체크 (string 매칭 제거)
-                    if (action is ContextActionStartAdditionalTurn)
-                    {
-                        Log.Persistence.Debug($"[AbilityDB] IsTurnGrantAbility: {ability.Name} has ContextActionStartAdditionalTurn");
-                        return true;
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                Log.Persistence.Error(ex, $"[AbilityDB] IsTurnGrantAbility error for {ability.Name}");
-            }
-
-            return false;
-        }
+        /// <summary>아군에게 추가 턴을 주는 능력인가. 이미 행동한 유닛에게 쓰면 낭비라 대상 선별에 쓴다.</summary>
+        public static bool IsTurnGrantAbility(AbilityData ability) => AbilityFacts.Of(ability).Has(AbilityFact.AllyTurn);
 
         /// <summary>이동력만 주고 AP 는 주지 않는 추가 턴 부여인가 (LeaderMove_Ability: GrantedAP=0).</summary>
         public static bool IsMoveOnlyTurnGrant(AbilityData ability) => GetGuid(ability) == "cb64551ce0234a85880bd0d8da91637f";
@@ -1711,10 +1379,6 @@ namespace CompanionAI_v3.Data
             "2081944e0fd8481e84c30ec03cfdc04e", // ProperCare
             "d722bfac662c40f9b2a47dc6ea70d00a", // LargeMedikit
             "0a88bfaa16ff41ea847ea14f58b384da", // TraumaCare
-            "6aa84dbf3a3d4ae4a50db8425dc9e62e", // BasicMedikit
-            "12e98698daeb44748efed608fedc4645", // ExtendedMedikit
-            "c888846cba094af0a56f7036e3fc0854", // BlastMedikit
-            "7218ef4b24b04fe89ab460f960c0b769", // Medikit_Argenta
         };
 
         public static bool IsMedikit(AbilityData ability)

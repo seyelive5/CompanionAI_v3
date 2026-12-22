@@ -551,25 +551,11 @@ namespace CompanionAI_v3.Analysis
             {
                 Log.Analysis.Debug($"[Analyzer] No hittable enemies! (total={situation.Enemies.Count}, attacks={attacks?.Count ?? 0})");
 
-                // ★ v3.0.79: RangeFilter 폴백 - 필터링된 공격으로 못 맞추면 전체 공격으로 재시도
-                // 예: PreferMelee인데 일격이 쿨다운이면, 원거리 공격(죽음의 속삭임)도 허용
-                // ★ v3.5.12: Debuff 제외 - 빈틈 노리기 같은 디버프가 Hittable 계산에 포함되는 문제
+                // 사거리 선호 때문에 뺀 공격까지 넣어 다시 본다. 원거리 전용은 하드 제약이라 근접은 되살리지 않는다.
                 var allAttacks = CombatAPI.GetAvailableAbilities(unit)
                     .Where(a => a.Blueprint?.CanTargetEnemies == true || a.Weapon != null)
-                    .Where(a => !AbilityDatabase.IsReload(a))
-                    .Where(a => !AbilityDatabase.IsTurnEnding(a))
-                    .Where(a => !AbilityDatabase.IsHealing(a))
-                    .Where(a => !AbilityDatabase.IsGapCloser(a))  // ★ v3.0.83: GapCloser 제외
-                    .Where(a => !AbilityDatabase.IsMarker(a))     // ★ v3.0.84: Marker 제외 (실제 공격 아님)
-                    // 원거리 전용은 하드 제약이므로 폴백에서도 근접 공격을 되살리지 않는다
+                    .Where(a => CombatAPI.HasAttackTiming(a) && !AbilityDatabase.IsGapCloser(a))
                     .Where(a => situation.RangePreference != RangePreference.PreferRanged || !a.IsMelee)
-                    .Where(a => {
-                        var timing = AbilityDatabase.GetTiming(a);
-                        return timing != AbilityTiming.PreCombatBuff &&
-                               timing != AbilityTiming.PreAttackBuff &&
-                               timing != AbilityTiming.PositionalBuff &&
-                               timing != AbilityTiming.Debuff;  // ★ v3.5.12: Debuff 제외
-                    })
                     .ToList();
 
                 if (allAttacks.Count > attacks?.Count)
@@ -840,25 +826,6 @@ namespace CompanionAI_v3.Analysis
 
             foreach (var ability in allAbilities)
             {
-                // ★ LESSONS_LEARNED 10.3: Veil 체크 - 사이킥 능력 안전성
-                if (CombatAPI.IsPsychicAbility(ability) && !CombatAPI.IsPsychicSafeToUse(ability))
-                {
-                    Log.Analysis.Debug($"[Analyzer] Blocked psychic {CombatAPI.GetAbilityDisplayName(ability)}: Veil too high ({CombatAPI.GetVeilThickness()})");
-                    continue;  // 이 능력 스킵
-                }
-
-                // 자해(HP 코스트) 능력 게이트 — HP가 임계값 미만이면 어떤 분류 목록에도 넣지 않음.
-                // 정책은 CombatAPI.IsSelfDamageBlockedAtHP 로 중앙화(관통 원인 1: 분석기 수집과
-                // 플래너 raw 재조회 FindAnyAttackAbility/GetZeroAPAttacks 가 동일 게이트 공유).
-                // 임계값 = DB 등록값 우선(예: Bloodletting 60), 없으면 SC 기본값. 리플랜마다 재평가되어
-                // 연속 시전은 HP 하락과 함께 자연 중단. (미등록 자해가 threshold 0 버프로 분류돼 죽을 때까지
-                // 재시전되던 Kibellah 제보 케이스 차단.)
-                if (CombatAPI.IsSelfDamageBlockedAtHP(ability, situation.HPPercent))
-                {
-                    Log.Analysis.Info($"[Analyzer] Blocked self-damage {CombatAPI.GetAbilityDisplayName(ability)}: HP {situation.HPPercent:F0}% < threshold {CombatAPI.GetSelfDamageHPThreshold(ability):F0}%");
-                    continue;
-                }
-
                 var timing = AbilityDatabase.GetTiming(ability);
 
                 // ★ v3.0.20: 분류 과정 디버그 로깅
@@ -891,48 +858,11 @@ namespace CompanionAI_v3.Analysis
                         break;
 
                     case AbilityTiming.SelfDamage:
-                        // ★ v3.0.39: 자해 스킬 - HP 임계값 이상이면 버프로 사용 가능
-                        {
-                            float hpThreshold = AbilityDatabase.GetHPThreshold(ability);
-                            if (hpThreshold > 0 && situation.HPPercent < hpThreshold)
-                            {
-                                Log.Analysis.Debug($"[Analyzer] Blocked SelfDamage {CombatAPI.GetAbilityDisplayName(ability)}: HP {situation.HPPercent:F0}% < threshold {hpThreshold}%");
-                                break;  // HP 부족 - 추가하지 않음
-                            }
-                            // HP 충분하면 버프로 추가 (TurnPlanner에서 상황에 맞게 사용)
-                            if (!AllyStateCache.HasBuff(unit, ability))
-                            {
-                                situation.AvailableBuffs.Add(ability);
-                                Log.Analysis.Debug($"[Analyzer] SelfDamage available: {CombatAPI.GetAbilityDisplayName(ability)} (HP={situation.HPPercent:F0}% >= {hpThreshold}%)");
-                            }
-                        }
-                        break;
-
                     case AbilityTiming.PreCombatBuff:
                     case AbilityTiming.PreAttackBuff:
-                        // ★ v3.18.20: HP 임계값 체크 (OathOfVengeance 등 wound 소모 버프)
-                        {
-                            float hpThreshold = AbilityDatabase.GetHPThreshold(ability);
-                            if (hpThreshold > 0 && situation.HPPercent < hpThreshold)
-                            {
-                                Log.Analysis.Debug($"[Analyzer] Blocked {timing} {CombatAPI.GetAbilityDisplayName(ability)}: HP {situation.HPPercent:F0}% < threshold {hpThreshold}%");
-                                break;
-                            }
-                            // 이미 활성화된 버프 제외
-                            if (!AllyStateCache.HasBuff(unit, ability))
-                            {
-                                situation.AvailableBuffs.Add(ability);
-                                // ★ v3.9.20: PreCombatBuff 공격/방어 자동 분류 (진단 + 캐시 워밍)
-                                if (timing == AbilityTiming.PreCombatBuff)
-                                {
-                                    bool isDef = AbilityDatabase.IsDefensiveBuff(ability);
-                                    bool isOff = AbilityDatabase.IsOffensiveBuff(ability);
-                                    string buffType = isDef && isOff ? "Mixed"
-                                        : isDef ? "Defensive" : isOff ? "Offensive" : "Unclassified";
-                                    Log.Analysis.Debug($"[Analyzer] BuffClassify: {CombatAPI.GetAbilityDisplayName(ability)} → {buffType}");
-                                }
-                            }
-                        }
+                        if (AllyStateCache.HasBuff(unit, ability)) break;
+                        if (AbilityDatabase.GetBoostedAbility(ability) != null) situation.AvailableBoosts.Add(ability);
+                        else situation.AvailableBuffs.Add(ability);
                         break;
 
                     case AbilityTiming.PostFirstAction:
@@ -977,19 +907,9 @@ namespace CompanionAI_v3.Analysis
                         situation.AvailableStratagems.Add(ability);
                         break;
 
-                    // ★ v3.0.33: 마킹 스킬 (공격 전 적 지정)
-                    // ★ v3.0.42: HP 임계값 체크 추가 (BloodOath 등 HP 비용 마커)
+                    // 표식 (공격 전 적 지정)
                     case AbilityTiming.Marker:
-                        {
-                            float hpThreshold = AbilityDatabase.GetHPThreshold(ability);
-                            if (hpThreshold > 0 && situation.HPPercent < hpThreshold)
-                            {
-                                Log.Analysis.Debug($"[Analyzer] Blocked Marker {CombatAPI.GetAbilityDisplayName(ability)}: HP {situation.HPPercent:F0}% < threshold {hpThreshold}%");
-                                break;  // HP 부족 - 추가하지 않음
-                            }
-                            situation.AvailableMarkers.Add(ability);
-                            Log.Analysis.Debug($"[Analyzer] Marker available: {CombatAPI.GetAbilityDisplayName(ability)}");
-                        }
+                        situation.AvailableMarkers.Add(ability);
                         break;
 
                     // ★ v3.0.96: 특수 능력 처리 (DOT 강화, 연쇄 효과)
@@ -1002,27 +922,13 @@ namespace CompanionAI_v3.Analysis
                         Log.Analysis.Debug($"[Analyzer] Special attack added: {CombatAPI.GetAbilityDisplayName(ability)} (Timing={timing})");
                         break;
 
-                    // ★ v3.0.38: 명시적 타이밍 처리 추가
-                    // HeroicAct, DesperateMeasure, Taunt, RighteousFury -> AvailableBuffs
-                    // (TurnPlanner에서 AbilityDatabase.IsXXX()로 필터링)
+                    // 각 전용 단계가 AvailableBuffs 에서 분류로 골라 쓴다
                     case AbilityTiming.HeroicAct:
-                    case AbilityTiming.DesperateMeasure:  // ★ v3.21.4: Momentum 25 궁극기 — PlanUltimate에서 IsUltimateAbility()로 탐색
+                    case AbilityTiming.DesperateMeasure:
                     case AbilityTiming.Taunt:
                     case AbilityTiming.RighteousFury:
-                        situation.AvailableBuffs.Add(ability);
-                        break;
-
-                    // ★ v3.0.88: TurnEnding은 HP 임계값 체크 필요 (VeilOfBlades 등 HP 소모)
                     case AbilityTiming.TurnEnding:
-                        {
-                            float hpThreshold = AbilityDatabase.GetHPThreshold(ability);
-                            if (hpThreshold > 0 && situation.HPPercent < hpThreshold)
-                            {
-                                Log.Analysis.Debug($"[Analyzer] Blocked TurnEnding {CombatAPI.GetAbilityDisplayName(ability)}: HP {situation.HPPercent:F0}% < threshold {hpThreshold}%");
-                                break;  // HP 부족 - 추가하지 않음
-                            }
-                            situation.AvailableBuffs.Add(ability);
-                        }
+                        situation.AvailableBuffs.Add(ability);
                         break;
 
                     // Finisher, GapCloser -> AvailableAttacks
@@ -1038,12 +944,6 @@ namespace CompanionAI_v3.Analysis
                         if (Data.BlueprintCache.IsMultiTarget(ability))
                         {
                             Log.Analysis.Debug($"[Analyzer] Excluded MultiTarget ability (component): {CombatAPI.GetAbilityDisplayName(ability)}");
-                            break;
-                        }
-                        // ★ v3.7.27: 명시적 체크도 유지 (이름/GUID 기반)
-                        if (FamiliarAbilities.IsMultiTargetFamiliarAbility(ability))
-                        {
-                            Log.Analysis.Debug($"[Analyzer] Excluded MultiTarget familiar ability: {CombatAPI.GetAbilityDisplayName(ability)}");
                             break;
                         }
                         situation.AvailableAttacks.Add(ability);
@@ -1444,161 +1344,40 @@ namespace CompanionAI_v3.Analysis
                     return;
                 }
 
-                // 4. 사역마 의식 여부 확인
-                if (!FamiliarAPI.IsFamiliarConscious(unit))
-                {
-                    Log.Analysis.Debug($"[Analyzer] {unit.CharacterName}: Familiar {FamiliarAPI.GetFamiliarTypeName(situation.FamiliarType)} is unconscious");
-                    // 의식 없으면 Reactivate만 가능
-                    situation.FamiliarAbilities = FamiliarAbilities.CollectFamiliarAbilities(unit, situation.FamiliarType.Value)
-                        .Where(a => FamiliarAbilities.IsReactivateAbility(a))
-                        .ToList();
-                    return;
-                }
+                // 4. 지금 내릴 수 있는 명령
+                situation.FamiliarAbilities = FamiliarAbilities.Collect(unit);
+                string typeName = FamiliarAPI.GetFamiliarTypeName(situation.FamiliarType);
+                bool conscious = situation.Familiar.IsConscious;
 
-                // ★ v3.7.22: 순서 변경 - 먼저 능력 수집 후 Relocate 범위 확인
-                // 5. 사역마 관련 능력 수집 (먼저!)
-                situation.FamiliarAbilities = FamiliarAbilities.CollectFamiliarAbilities(
-                    unit, situation.FamiliarType.Value);
+                // 5. 둘레에 효과를 퍼뜨리는 사역마만 자리를 고른다.
+                bool relays = situation.FamiliarType == PetType.Raven || situation.FamiliarType == PetType.ServoskullSwarm;
+                if (conscious && relays) AnalyzeFamiliarRelocation(situation, unit);
 
-                // 6. Relocate 능력 범위 확인 (최적 위치 계산에 사용)
-                float relocateRangeMeters = 0f;
-                var relocateAbility = situation.FamiliarAbilities
-                    .FirstOrDefault(a => FamiliarAbilities.IsRelocateAbility(a, situation.FamiliarType));
-                if (relocateAbility != null)
-                {
-                    // 타일 → 미터 변환 (1 타일 ≈ 1.35m)
-                    int rangeTiles = GameInterface.CombatAPI.GetAbilityRangeInTiles(relocateAbility);
-                    relocateRangeMeters = rangeTiles * CombatAPI.GridCellSize;
-                    Log.Analysis.Debug($"[Analyzer] Relocate range: {rangeTiles} tiles ({relocateRangeMeters:F1}m)");
-                }
-
-                // ★ v3.8.58: 아군 상태 캐시 갱신 (Raven/Servo-Skull 버프 확산 커버리지 정확 계산)
-                if (situation.FamiliarType == PetType.Raven || situation.FamiliarType == PetType.ServoskullSwarm)
-                {
-                    AllyStateCache.Refresh(unit, situation.Allies);
-                }
-
-                // ★ v3.18.14: 키스톤 능력의 실제 AoE 반경으로 포지셔닝
-                // FamiliarAbilities는 사역마 고유 능력만 포함 (재배치, Hex 등)
-                // 실제 Warp Relay/Extrapolation 대상 능력(허약 AoE=2 등)은
-                // AvailableBuffs/AvailableDebuffs에 있으므로 함께 검사
-                float familiarEffectRadius = FamiliarPositioner.EFFECT_RADIUS_TILES;
-                float minAoE = float.MaxValue;
-                // 1. FamiliarAbilities 스캔 (사역마 고유 능력)
-                for (int i = 0; i < situation.FamiliarAbilities.Count; i++)
-                {
-                    var fa = situation.FamiliarAbilities[i];
-                    if (FamiliarAbilities.IsRelocateAbility(fa)) continue;
-                    float r = CombatAPI.GetAoERadius(fa);
-                    if (r > 0 && r < minAoE) minAoE = r;
-                }
-                // 2. AvailableBuffs/AvailableDebuffs/AvailableAttacks 스캔 (Warp Relay/Extrapolation 대상)
-                bool isRaven = situation.FamiliarType == PetType.Raven;
-                bool isServo = situation.FamiliarType == PetType.ServoskullSwarm;
-                if (isRaven || isServo)
-                {
-                    for (int i = 0; i < situation.AvailableBuffs.Count; i++)
-                    {
-                        var buff = situation.AvailableBuffs[i];
-                        if (isRaven && !FamiliarAbilities.IsWarpRelayTarget(buff)) continue;
-                        if (isServo && !FamiliarAbilities.IsExtrapolationTarget(buff)) continue;
-                        float r = CombatAPI.GetAoERadius(buff);
-                        if (r > 0 && r < minAoE) minAoE = r;
-                    }
-                    if (isRaven && situation.AvailableDebuffs != null)
-                    {
-                        for (int i = 0; i < situation.AvailableDebuffs.Count; i++)
-                        {
-                            if (!FamiliarAbilities.IsWarpRelayTarget(situation.AvailableDebuffs[i])) continue;
-                            float r = CombatAPI.GetAoERadius(situation.AvailableDebuffs[i]);
-                            if (r > 0 && r < minAoE) minAoE = r;
-                        }
-                    }
-                    if (isRaven && situation.AvailableAttacks != null)
-                    {
-                        for (int i = 0; i < situation.AvailableAttacks.Count; i++)
-                        {
-                            var atk = situation.AvailableAttacks[i];
-                            if (!FamiliarAbilities.IsWarpRelayTarget(atk)) continue;
-                            if (atk.Blueprint?.CanTargetEnemies != true) continue;
-                            float r = CombatAPI.GetAoERadius(atk);
-                            if (r > 0 && r < minAoE) minAoE = r;
-                        }
-                    }
-                }
-                if (minAoE < float.MaxValue)
-                {
-                    // ★ v3.40.6: 사역마의 버프 분배 오라(4타일)보다 작아지면 안 됨
-                    // 디버프 AoE(허약=2)가 오라 반경을 줄이면 → 아군 커버리지 과소평가 → 재배치 거부
-                    familiarEffectRadius = Math.Max(minAoE, FamiliarPositioner.EFFECT_RADIUS_TILES);
-                    Log.Analysis.Debug($"[Analyzer] Familiar effect radius: {familiarEffectRadius} tiles (min AoE={minAoE}, aura={FamiliarPositioner.EFFECT_RADIUS_TILES})");
-                }
-                situation.FamiliarEffectRadius = familiarEffectRadius;
-
-                // 7. 최적 위치 계산 (Relocate 범위 제한 + 실제 AoE 반경 적용)
-                situation.OptimalFamiliarPosition = FamiliarPositioner.FindOptimalPosition(
-                    unit,
-                    situation.FamiliarType.Value,
-                    situation.Allies,
-                    situation.Enemies,
-                    relocateRangeMeters,
-                    familiarEffectRadius);
-
-                // 8. ★ v3.7.22: 현재 위치의 커버리지 계산 (ShouldRelocate에 전달)
-                var validAllies = situation.Allies?.Where(a => a != null && a.IsConscious && !FamiliarAPI.IsFamiliar(a)).ToList()
-                    ?? new List<BaseUnitEntity>();
-                var validEnemies = situation.Enemies?.Where(e => e != null && e.IsConscious).ToList()
-                    ?? new List<BaseUnitEntity>();
-                // ★ v3.18.12: 실제 AoE 반경 사용 (하드코딩 EFFECT_RADIUS_TILES 제거)
-                int currentAlliesInRange = FamiliarAPI.CountAlliesInRadius(
-                    situation.FamiliarPosition, familiarEffectRadius, validAllies);
-                int currentEnemiesInRange = FamiliarAPI.CountEnemiesInRadius(
-                    situation.FamiliarPosition, familiarEffectRadius, validEnemies);
-
-                // 9. Relocate 필요 여부 판단 (커버리지 비교 기반)
-                float currentDist = Vector3.Distance(
-                    situation.FamiliarPosition,
-                    situation.OptimalFamiliarPosition.Position);
-                situation.NeedsFamiliarRelocate = FamiliarPositioner.ShouldRelocate(
-                    situation.Familiar,
-                    situation.OptimalFamiliarPosition,
-                    currentDist,
-                    currentAlliesInRange,
-                    currentEnemiesInRange);
-
-                // ★ v3.7.05: Relocate 필요하지만 능력이 쿨다운이면 false로 설정
-                if (situation.NeedsFamiliarRelocate)
-                {
-                    if (relocateAbility == null)
-                    {
-                        situation.NeedsFamiliarRelocate = false;
-                        Log.Analysis.Debug($"[Analyzer] NeedsFamiliarRelocate=false: No relocate ability found");
-                    }
-                    else
-                    {
-                        // 쿨다운 체크
-                        var unavailableReasons = relocateAbility.GetUnavailabilityReasons();
-                        if (unavailableReasons != null && unavailableReasons.Any())
-                        {
-                            situation.NeedsFamiliarRelocate = false;
-                            string reasons = string.Join(", ", unavailableReasons);
-                            Log.Analysis.Debug($"[Analyzer] NeedsFamiliarRelocate=false: Relocate unavailable ({reasons})");
-                        }
-                    }
-                }
-
-                // 10. 로깅
-                var typeName = FamiliarAPI.GetFamiliarTypeName(situation.FamiliarType);
-                Log.Analysis.Info($"[Analyzer] {unit.CharacterName}: Has {typeName}, " +
-                    $"Optimal=({situation.OptimalFamiliarPosition.AlliesInRange} allies, {situation.OptimalFamiliarPosition.EnemiesInRange} enemies), " +
-                    $"NeedsRelocate={situation.NeedsFamiliarRelocate}, " +
-                    $"FamiliarAbilities={situation.FamiliarAbilities.Count}");
+                Log.Analysis.Info($"[Analyzer] {unit.CharacterName}: {typeName} (conscious={conscious}, " +
+                    $"commands={situation.FamiliarAbilities.Count}, relocate={situation.NeedsFamiliarRelocate}, optimal={situation.OptimalFamiliarPosition})");
             }
             catch (Exception ex)
             {
                 Log.Analysis.Error(ex, $"[Analyzer] AnalyzeFamiliar error");
                 situation.HasFamiliar = false;
             }
+        }
+
+        private static void AnalyzeFamiliarRelocation(Situation situation, BaseUnitEntity master)
+        {
+            AllyStateCache.Refresh(master, situation.Allies);
+            var optimal = FamiliarPositioner.FindOptimalPosition(
+                master, situation.Familiar, situation.FamiliarType.Value, situation.Allies, situation.Enemies);
+            situation.OptimalFamiliarPosition = optimal;
+
+            bool canRelocate = CollectionHelper.Any(situation.FamiliarAbilities, a => FamiliarAbilities.Is(a, FamiliarCommand.Relocate));
+            if (!canRelocate) return;
+
+            const float radius = FamiliarPositioner.EFFECT_RADIUS_TILES;
+            situation.NeedsFamiliarRelocate = FamiliarPositioner.ShouldRelocate(
+                situation.Familiar, optimal, Vector3.Distance(situation.FamiliarPosition, optimal.Position),
+                FamiliarAPI.CountAlliesInRadius(situation.FamiliarPosition, radius, situation.Allies),
+                FamiliarAPI.CountEnemiesInRadius(situation.FamiliarPosition, radius, situation.Enemies));
         }
 
         #endregion

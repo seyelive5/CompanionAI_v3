@@ -71,7 +71,8 @@ namespace CompanionAI_v3.Planning.Planners
             bool safe = plannedNode != null
                 ? CombatHelpers.IsAttackSafeForTargetFromPosition(attack, casterPosition, unit, target, situation.Allies)
                 : CombatHelpers.IsAttackSafeForTarget(attack, unit, target, situation.Allies);
-            if (safe) return AttackBlockReason.None;
+            if (safe && AreaImpact.CountAlliesInEchoLine(attack, unit, casterPosition, target, situation.Allies)
+                <= AIConfig.GetAoEConfig().MaxPlayerAlliesHit) return AttackBlockReason.None;
 
             detail = "ally safety";
             return AttackBlockReason.AllyInDanger;

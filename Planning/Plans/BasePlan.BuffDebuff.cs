@@ -91,8 +91,8 @@ namespace CompanionAI_v3.Planning.Plans
         protected PlannedAction PlanPostAction(Situation situation, ref float remainingAP, bool attackPlanned = false)
             => BuffPlanner.PlanPostAction(situation, ref remainingAP, RoleName, attackPlanned);
 
-        protected PlannedAction PlanTurnEndingAbility(Situation situation, ref float remainingAP)
-            => BuffPlanner.PlanTurnEndingAbility(situation, ref remainingAP, RoleName);
+        protected PlannedAction PlanTurnEndingAbility(List<PlannedAction> actions, Situation situation, ref float remainingAP)
+            => TurnEndingPlanner.Plan(situation, ref remainingAP, RoleName, GetPlannedCasterPosition(actions, situation));
 
         protected bool IsEssentialBuff(AbilityData ability, Situation situation)
             => BuffPlanner.IsEssentialBuff(ability, situation);

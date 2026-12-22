@@ -56,31 +56,9 @@ namespace CompanionAI_v3.Planning.Plans
         protected PlannedAction PlanAoEAttack(Situation situation, ref float remainingAP, UnityEngine.Vector3? effectiveCasterPosition = null)
             => AttackPlanner.PlanAoEAttack(situation, ref remainingAP, RoleName, effectiveCasterPosition);
 
-        // ★ v3.1.29: Self-Targeted AOE 계획 (BladeDance 등)
-        protected PlannedAction PlanSelfTargetedAoE(Situation situation, ref float remainingAP)
-        {
-            // ★ v3.8.78: LINQ → CollectionHelper (0 할당)
-            // DangerousAoE 중 Self-Target 능력 찾기
-            CollectionHelper.FillWhere(situation.AvailableAttacks, _tempAbilities,
-                a => CombatAPI.IsSelfTargetedAoEAttack(a));
-
-            // AvailableAttacks에서 필터링되었을 수 있으니 전체에서 다시 찾기
-            if (_tempAbilities.Count == 0)
-            {
-                CollectionHelper.FillWhere(CombatAPI.GetAvailableAbilities(situation.Unit), _tempAbilities,
-                    a => CombatAPI.IsSelfTargetedAoEAttack(a));
-            }
-
-            if (_tempAbilities.Count == 0) return null;
-
-            for (int i = 0; i < _tempAbilities.Count; i++)
-            {
-                var result = AttackPlanner.PlanSelfTargetedAoEAttack(situation, _tempAbilities[i], ref remainingAP, RoleName);
-                if (result != null) return result;
-            }
-
-            return null;
-        }
+        /// <summary>제자리 광역 공격. 앞서 계획한 이동이 있으면 옮겨 간 자리에서 맞는 적을 센다.</summary>
+        protected PlannedAction PlanSelfTargetedAoE(List<PlannedAction> actions, Situation situation, ref float remainingAP)
+            => SelfAoEPlanner.Plan(situation, ref remainingAP, RoleName, GetPlannedCasterPosition(actions, situation));
 
         /// <summary>★ v3.8.96: 유닛 타겟 AoE 공격 계획 (Burst/Scatter/기타 모든 유닛 타겟 AoE)
         /// Phase 4.3(Self), 4.3b(Melee), 4.4(Point)에서 처리하지 않는 나머지 모든 AoE</summary>

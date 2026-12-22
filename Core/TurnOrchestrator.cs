@@ -342,32 +342,15 @@ namespace CompanionAI_v3.Core
 
             if (turnState.Plan == null || turnState.Plan.IsComplete)
             {
-                // ★ v3.9.14: AP 정체 감지 — AP가 줄지 않고 공격도 못 하면 무한루프 의심
                 float currentGameAP = CombatAPI.GetCurrentAP(unit);
-                if (turnState.APAtLastPlanStart >= 0)  // 첫 플랜이 아닌 경우만
+                if (turnState.IsStuckAtPlanStart(currentGameAP))
                 {
-                    bool apUnchanged = Math.Abs(currentGameAP - turnState.APAtLastPlanStart) < 0.01f;
-                    bool noAttack = !turnState.HasAttackedThisTurn;
-
-                    if (apUnchanged && noAttack)
-                    {
-                        turnState.StagnantPlanCount++;
-                        Log.Engine.Warn($"[Orchestrator] {unitName}: Stagnant plan #{turnState.StagnantPlanCount} " +
-                            $"(AP={currentGameAP:F1} unchanged, no attack)");
-
-                        if (turnState.StagnantPlanCount >= 3)
-                        {
-                            Log.Engine.Warn($"[Orchestrator] {unitName}: ★ Ending turn — {turnState.StagnantPlanCount} " +
-                                $"stagnant plans (AP={currentGameAP:F1}, actions={turnState.ActionCount})");
-                            return ExecutionResult.EndTurn("Stagnant AP - no progress");
-                        }
-                    }
-                    else
-                    {
-                        turnState.StagnantPlanCount = 0;  // 진전 있으면 리셋
-                    }
+                    Log.Engine.Warn($"[Orchestrator] {unitName}: Ending turn — {turnState.StagnantPlanCount} " +
+                        $"stagnant plans (AP={currentGameAP:F1}, actions={turnState.ActionCount})");
+                    return ExecutionResult.EndTurn("Stagnant AP - no progress");
                 }
-                turnState.APAtLastPlanStart = currentGameAP;
+                if (turnState.StagnantPlanCount > 0)
+                    Log.Engine.Warn($"[Orchestrator] {unitName}: Stagnant plan #{turnState.StagnantPlanCount} (AP={currentGameAP:F1} unchanged, nothing new done)");
 
                 Log.Engine.Info($"[Orchestrator] {unitName}: Creating new turn plan (continuation={turnState.Plan?.IsComplete ?? false})");
                 turnState.Plan = _planner.CreatePlan(situation, turnState);
@@ -616,27 +599,11 @@ namespace CompanionAI_v3.Core
             // ══════════════════════════════════════════════════
             if (!_judgeStarted && !LLMJudge.IsJudging)
             {
-                // AP 정체 감지 (일반 경로와 동일)
-                float currentGameAP = CombatAPI.GetCurrentAP(unit);
-                if (turnState.APAtLastPlanStart >= 0)
+                if (turnState.IsStuckAtPlanStart(CombatAPI.GetCurrentAP(unit)))
                 {
-                    bool apUnchanged = Math.Abs(currentGameAP - turnState.APAtLastPlanStart) < 0.01f;
-                    bool noAttack = !turnState.HasAttackedThisTurn;
-                    if (apUnchanged && noAttack)
-                    {
-                        turnState.StagnantPlanCount++;
-                        if (turnState.StagnantPlanCount >= 3)
-                        {
-                            Log.Engine.Warn($"[LLM Judge] {unitName}: Ending turn — {turnState.StagnantPlanCount} stagnant plans");
-                            return ExecutionResult.EndTurn("Stagnant AP - no progress");
-                        }
-                    }
-                    else
-                    {
-                        turnState.StagnantPlanCount = 0;
-                    }
+                    Log.Engine.Warn($"[LLM Judge] {unitName}: Ending turn — {turnState.StagnantPlanCount} stagnant plans");
+                    return ExecutionResult.EndTurn("Stagnant AP - no progress");
                 }
-                turnState.APAtLastPlanStart = currentGameAP;
 
                 // 후보 플랜 생성 (동기) — ScorerWeights 전달
                 var role = Analysis.RoleDetector.GetEffectiveRole(unit);
@@ -1821,9 +1788,6 @@ namespace CompanionAI_v3.Core
 
             // ★ v3.82.0: Training data 플러시
             TrainingDataCollector.FlushToFile();
-
-            // ★ v3.8.55: Raven support 사거리 캐시 정리
-            GameInterface.FamiliarAPI.ClearRangeCache();
 
             // ★ v3.8.48: 리플렉션 캐시 정리
             GameInterface.CustomBehaviourTreePatch.ClearTreeCache();

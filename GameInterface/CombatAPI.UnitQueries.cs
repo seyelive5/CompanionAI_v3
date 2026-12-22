@@ -893,36 +893,6 @@ namespace CompanionAI_v3.GameInterface
         }
 
         /// <summary>
-        /// Warp Relay 로 릴레이되는 능력의 리다이렉트 타겟 종류. null = AbilityRedirect 컴포넌트 없음
-        /// (릴레이가 아니거나 point-AoE 방식). 게임 AbilityData.IsValidTargetForRedirect 는 이 값으로
-        /// 재조준 대상을 필터 — Enemy 면 적만, Ally 면 아군만, Any 면 무제한(아군도 타격).
-        /// </summary>
-        public static TargetType? GetRelayRedirectTargetType(AbilityData ability)
-        {
-            try
-            {
-                var redirect = ability?.Blueprint?.GetComponent<AbilityRedirect>();
-                return redirect != null ? redirect.RedirectTargetType : (TargetType?)null;
-            }
-            catch (Exception ex)
-            {
-                // 무음 실패 금지: 기본 로그 레벨에서도 스택과 함께 남긴다. 반환 null 은 "재조준 없음"과
-                // 동일하므로, 오류가 무음으로 진단(Warp Relay friendly-fire 판정)을 오염시키지 않도록
-                // Error 로 가시화 — 진단 로그에 redirect=none 이 찍혀도 이 Error 로 오류였음을 식별 가능.
-                Log.Engine.Error(ex, $"[CombatAPI] GetRelayRedirectTargetType failed for {ability?.Name}");
-                return null;
-            }
-        }
-
-        /// <summary>릴레이 재조준이 적만 대상으로 하는지 (Enemy) — 그렇다면 아군 안전.</summary>
-        public static bool IsRelayRedirectEnemyOnly(AbilityData ability)
-            => GetRelayRedirectTargetType(ability) == TargetType.Enemy;
-
-        /// <summary>릴레이 재조준 종류 로그용 문자열 (없으면 "none/point-AoE").</summary>
-        public static string GetRelayRedirectTypeName(AbilityData ability)
-            => GetRelayRedirectTargetType(ability)?.ToString() ?? "none/point-AoE";
-
-        /// <summary>
         /// v3.117.30: Unit 이 친선 사격 자동 회피 (immunity) 보유 여부.
         ///
         /// 게임 native 메커니즘 (디컴파일 검증):

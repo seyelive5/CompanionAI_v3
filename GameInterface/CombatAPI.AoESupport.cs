@@ -168,6 +168,17 @@ namespace CompanionAI_v3.GameInterface
         }
 
         /// <summary>
+        /// 사역마가 제자리에서 실행하는 명령의 대상 (사역마 자신). 게임은 이런 명령에 대상 목록을 채워 넘기고,
+        /// 비워 두면 주인을 대상으로 실행한다. 해당하지 않으면 null.
+        /// </summary>
+        public static List<TargetWrapper> GetDelegatedTargets(AbilityData ability)
+        {
+            var first = ability.InitialTargetAbility;
+            if (ReferenceEquals(first, ability) || first.TargetAnchor != AbilityTargetAnchor.Owner) return null;
+            return new List<TargetWrapper> { new TargetWrapper(first.Caster) };
+        }
+
+        /// <summary>
         /// ★ v3.1.19: AOE 패턴 각도 조회 (Cone/Sector용, 단위: degree)
         /// Reflection 제거 - pattern.Angle 프로퍼티 직접 사용
         /// </summary>
@@ -327,32 +338,11 @@ namespace CompanionAI_v3.GameInterface
 
         #region Self-Targeted AOE (v3.1.23)
 
-        /// <summary>
-        /// ★ v3.1.23: 자신 타겟 AOE 공격인지 확인
-        /// Bladedance 같은 능력: Range=Personal, CanTargetSelf, 인접 유닛 공격
-        /// </summary>
+        /// <summary>대상을 고르지 않고 제자리에서 쓰는 광역 공격인가 (칼날 춤, 분쇄 등).</summary>
         public static bool IsSelfTargetedAoEAttack(AbilityData ability)
-        {
-            if (ability == null) return false;
-
-            try
-            {
-                var bp = ability.Blueprint;
-                if (bp == null) return false;
-
-                // Range=Personal + CanTargetSelf 체크
-                if (bp.Range != AbilityRange.Personal) return false;
-                if (!bp.CanTargetSelf) return false;
-
-                // DangerousAoE로 분류된 능력만
-                return AbilityDatabase.IsDangerousAoE(ability);
-            }
-            catch (Exception ex)
-            {
-                if (Main.IsDebugEnabled) Log.Engine.Error(ex, $"[CombatAPI] IsSelfTargetedAoEAttack failed for {ability?.Name}");
-                return false;
-            }
-        }
+            => ability?.Blueprint != null
+               && AbilityTimingResolver.IsSelfCast(ability.Blueprint)
+               && AbilityDatabase.IsDangerousAoE(ability);
 
         /// <summary>
         /// ★ v3.8.50: 근접 AOE 능력 감지 (유닛 타겟형)

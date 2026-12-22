@@ -156,11 +156,33 @@ namespace CompanionAI_v3.Core
         /// <summary>★ v3.9.06: 빈 큐 EndTurn 시 안전 재계획 횟수 (최대 1회)</summary>
         public int EmptyPlanEndCount { get; set; }
 
-        /// <summary>★ v3.9.14: 마지막 계획 생성 시점의 게임 AP (정체 감지용)</summary>
-        public float APAtLastPlanStart { get; set; } = -1f;
+        /// <summary>마지막 계획 생성 시점의 게임 AP (정체 감지용)</summary>
+        public float APAtLastPlanStart { get; private set; } = -1f;
 
-        /// <summary>★ v3.9.14: AP 정체 연속 횟수 (AP 변화 없고 공격 안 했으면 +1, 3회 시 EndTurn)</summary>
-        public int StagnantPlanCount { get; set; }
+        /// <summary>진전 없는 계획이 이어진 횟수.</summary>
+        public int StagnantPlanCount { get; private set; }
+
+        /// <summary>마지막 계획을 세울 때까지 성공한 능력의 가짓수. 0 AP 능력도 처음 쓴 것이면 진전이다.</summary>
+        private int _abilitiesAtLastPlanStart;
+
+        /// <summary>새 계획을 세우기 전에 부른다. 직전 계획이 AP 도 안 쓰고 공격도 새 능력도 없었으면 정체로 센다.</summary>
+        /// <returns>정체가 세 번 이어져 턴을 끝내야 하면 true</returns>
+        public bool IsStuckAtPlanStart(float currentAP)
+        {
+            var used = new HashSet<string>();
+            foreach (var action in ExecutedActions)
+            {
+                if (action.WasSuccessful == true && action.Ability != null) used.Add(action.Ability.Blueprint.AssetGuid.ToString());
+            }
+
+            bool isFirstPlan = APAtLastPlanStart < 0;
+            bool progressed = Math.Abs(currentAP - APAtLastPlanStart) >= 0.01f
+                              || HasAttackedThisTurn || used.Count > _abilitiesAtLastPlanStart;
+            StagnantPlanCount = isFirstPlan || progressed ? 0 : StagnantPlanCount + 1;
+            APAtLastPlanStart = currentAP;
+            _abilitiesAtLastPlanStart = used.Count;
+            return StagnantPlanCount >= 3;
+        }
 
         /// <summary>
         /// 이번 턴 이동 설정(SetupMovement) 실패 횟수 — 목적지를 게임 이동 변형으로 변환하지 못한 횟수.
@@ -335,15 +357,15 @@ namespace CompanionAI_v3.Core
         }
 
         /// <summary>
-        /// 이번 턴에 조건을 만족하는 능력을 성공적으로 사용했는지 (replan 생존 — ExecutedActions 기반).
-        /// 플랜-로컬 bool 은 replan 이 버리므로, 턴 단위 사실(예: Warp Relay 사용)은 이걸로 조회한다.
+        /// 이번 턴에 조건을 만족하는 행동을 성공적으로 했는지.
+        /// 플랜 안의 변수는 다시 계획하면 사라지므로, 턴 단위 사실은 이걸로 조회한다.
         /// </summary>
-        public bool HasExecutedAbilityMatching(Func<AbilityData, bool> predicate)
+        public bool HasExecuted(Func<PlannedAction, bool> predicate)
         {
             if (predicate == null) return false;
             foreach (var action in ExecutedActions)
             {
-                if (action.WasSuccessful == true && action.Ability != null && predicate(action.Ability))
+                if (action.WasSuccessful == true && predicate(action))
                     return true;
             }
             return false;

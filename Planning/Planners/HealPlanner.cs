@@ -4,10 +4,13 @@ using System.Linq;
 using Kingmaker.EntitySystem.Entities;
 using Kingmaker.Pathfinding;
 using Kingmaker.UnitLogic.Abilities;
+using Kingmaker.UnitLogic.Abilities.Blueprints;
+using Kingmaker.UnitLogic.Mechanics.Actions;
 using Kingmaker.Utility;
 using UnityEngine;
 using CompanionAI_v3.Core;
 using CompanionAI_v3.Analysis;
+using CompanionAI_v3.Data;
 using CompanionAI_v3.GameInterface;
 using CompanionAI_v3.Settings;
 using CompanionAI_v3.Logging;
@@ -82,9 +85,8 @@ namespace CompanionAI_v3.Planning.Planners
                 return null;
             }
 
-            // ★ v3.12.2: ScoreHeal 기반 최적 힐 선택 (기존 first-available 대체)
-            var targetWrapper = new TargetWrapper(ally);
             AbilityData bestHeal = null;
+            BaseUnitEntity bestTarget = null;
             float bestScore = float.MinValue;
             float bestCost = 0f;
 
@@ -94,26 +96,63 @@ namespace CompanionAI_v3.Planning.Planners
                 float cost = CombatAPI.GetAbilityAPCost(heal);
                 if (cost > remainingAP) continue;
 
-                string reason;
-                if (!CombatAPI.CanUseAbilityOn(heal, targetWrapper, out reason)) continue;
+                var group = GetGroupHeal(heal);
+                if (group != null && !IsHealedByGroup(group, ally)) continue;
+
+                var target = group != null ? situation.Unit : ally;
+                if (!CombatAPI.CanUseAbilityOn(heal, new TargetWrapper(target), out _)) continue;
 
                 float score = UtilityScorer.ScoreHeal(heal, ally, situation);
+                if (group != null) score += CountOtherWounded(group, ally, situation) * SC.GroupHealExtraAllyScore;
                 if (score > bestScore)
                 {
                     bestScore = score;
                     bestHeal = heal;
+                    bestTarget = target;
                     bestCost = cost;
                 }
             }
 
             if (bestHeal == null) return null;
 
-            // ★ v3.5.10: 힐 대상 예약
-            TeamBlackboard.Instance.ReserveHeal(ally);
+            // 예약은 시전 대상으로 풀리므로, 자신에게 거는 집단 치유는 예약하지 않는다.
+            if (bestTarget == ally) TeamBlackboard.Instance.ReserveHeal(ally);
 
             remainingAP -= bestCost;
             Log.Planning.Info($"[{roleName}] Heal ally: {bestHeal.Name} -> {ally.CharacterName} (score={bestScore:F1})");
-            return PlannedAction.Heal(bestHeal, ally, $"Heal {ally.CharacterName}", bestCost);
+            return PlannedAction.Heal(bestHeal, bestTarget, $"Heal {ally.CharacterName}", bestCost);
+        }
+
+        /// <summary>자신에게 시전하지만 전투 중인 아군을 한꺼번에 치유하는 능력이면 그 액션, 아니면 null.</summary>
+        private static ContextActionOnAllUnitsInCombat GetGroupHeal(AbilityData heal)
+        {
+            if (heal.Blueprint.Range != AbilityRange.Personal || !AbilityFacts.Of(heal).Has(AbilityFact.Everywhere)) return null;
+
+            var actions = BlueprintCache.GetCachedRunAction(heal.Blueprint)?.Actions?.Actions;
+            return actions?.OfType<ContextActionOnAllUnitsInCombat>().FirstOrDefault(a => a.OnlyAllies);
+        }
+
+        /// <summary>집단 치유는 정해진 버프(황제의 말씀)를 받고 있는 아군에게만 듣는다.</summary>
+        private static bool IsHealedByGroup(ContextActionOnAllUnitsInCombat group, BaseUnitEntity ally)
+        {
+            bool restricted = false;
+            foreach (var fact in group.FilterHaveAnyFact)
+            {
+                restricted = true;
+                if (fact != null && ally.Facts.Contains(fact)) return true;
+            }
+            return !restricted;
+        }
+
+        private static int CountOtherWounded(ContextActionOnAllUnitsInCombat group, BaseUnitEntity ally, Situation situation)
+        {
+            int count = 0;
+            foreach (var other in situation.CombatantAllies)
+            {
+                if (other == null || other == ally || !other.IsConscious) continue;
+                if (CombatCache.GetHPPercent(other) < SC.GroupHealWoundedHP && IsHealedByGroup(group, other)) count++;
+            }
+            return count;
         }
 
         /// <summary>

@@ -566,8 +566,7 @@ namespace CompanionAI_v3.Planning.Planners
             // 4. CC 부여 버프 (Devastating Attack, On the Ground 등)
             // 보스/엘리트 상대 시 더 가치 높음
             // ═══════════════════════════════════════════════
-            var classData = CombatAPI.GetClassificationData(buff);
-            if (classData.HasCC || classData.HasHardCC)
+            if (AbilityFacts.Of(buff).Has(AbilityFact.EnemyHardCC))
             {
                 var bestTarget = situation.BestTarget;
                 if (bestTarget != null)
@@ -620,16 +619,10 @@ namespace CompanionAI_v3.Planning.Planners
             // ═══════════════════════════════════════════════
             // 8. SelfDamage HP 안전 마진 (★ v3.40.2)
             // HP가 임계값 바로 위면 감점 (위험), 여유 있으면 가산
-            // F10: 등록 SelfDamage 뿐 아니라 컴포넌트 감지 자해(v3.118.3 미등록 wounds 버프)도 검사.
-            //   AutoDetect 가 SelfDamage 를 안 줘서 미등록은 PreCombatBuff 로 분류 → 이 마진이 통째로
-            //   빠지던 갭. 임계값 = 등록값(>0) 우선, 없으면 SC 기본값.
             // ═══════════════════════════════════════════════
-            bool isSelfDamageBuff = (info != null && info.Timing == AbilityTiming.SelfDamage)
-                || CombatAPI.IsSelfDamagingAbility(buff);
-            if (isSelfDamageBuff)
+            if (CombatAPI.IsSelfDamagingAbility(buff))
             {
-                float sdThreshold = (info != null && info.HPThreshold > 0) ? info.HPThreshold : Settings.SC.SelfDamageDefaultHPThreshold;
-                float hpMargin = situation.HPPercent - sdThreshold;
+                float hpMargin = situation.HPPercent - CombatAPI.GetRequiredHPPercent(buff);
                 if (hpMargin < 10f)
                     score -= 30f;  // HP 임계값 +10% 미만: 위험
                 else if (hpMargin >= 30f)
@@ -743,12 +736,16 @@ namespace CompanionAI_v3.Planning.Planners
         }
 
         /// <summary>
-        /// Heroic Act 계획 (DPS 전용)
+        /// 영웅적 행위 계획. 모멘텀이 낮아 그것이 막히면 같은 효과의 필사적 수단을 쓴다(대가가 있어 뒤로 미룬다).
+        /// filter 를 주면 그 조건에 맞는 것만 본다.
         /// </summary>
-        public static PlannedAction PlanHeroicAct(Situation situation, ref float remainingAP, string roleName, HashSet<string> plannedBuffGuids = null)
+        public static PlannedAction PlanHeroicAct(
+            Situation situation, ref float remainingAP, string roleName, HashSet<string> plannedBuffGuids = null,
+            Func<AbilityData, bool> filter = null)
         {
             var heroicAbilities = situation.AvailableBuffs
-                .Where(a => AbilityDatabase.IsHeroicAct(a))
+                .Where(a => AbilityDatabase.IsMomentumUltimate(a) && (filter == null || filter(a)))
+                .OrderBy(a => AbilityDatabase.IsHeroicAct(a) ? 0 : 1)
                 .ToList();
 
             if (heroicAbilities.Count == 0) return null;
@@ -832,8 +829,7 @@ namespace CompanionAI_v3.Planning.Planners
                 }
 
                 // ★ v3.26.0: CC 저항률 체크 — 고저항 적에게 CC 스킬 억제
-                var classData = CombatAPI.GetClassificationData(debuff);
-                if (classData != null && (classData.HasHardCC || classData.HasCC))
+                if (AbilityFacts.Of(debuff).Has(AbilityFact.EnemyHardCC))
                 {
                     float resistance = CombatAPI.EstimateCCResistance(target);
                     if (resistance > Settings.SC.CCResistanceHighThreshold)
@@ -1527,129 +1523,6 @@ namespace CompanionAI_v3.Planning.Planners
                     $"PostAction: {bestAbility.Name}", cost);
             }
 
-            return null;
-        }
-
-        /// <summary>
-        /// 턴 종료 능력
-        /// ★ v3.0.88: 디버그 로깅 추가
-        /// ★ v3.0.89: PointTarget 능력 지원 (VeilOfBlades 등)
-        /// ★ v3.5.15: 그룹 쿨다운 체크 추가 (WeaponAttackAbilityGroup 등)
-        /// </summary>
-        public static PlannedAction PlanTurnEndingAbility(Situation situation, ref float remainingAP, string roleName)
-        {
-            var turnEndingAbilities = situation.AvailableBuffs
-                .Where(a => AbilityDatabase.IsTurnEnding(a))
-                .ToList();
-
-            // ★ v3.0.88: 디버그 로깅
-            if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] PlanTurnEnding: TurnEndingAbilities={turnEndingAbilities.Count}, AP={remainingAP:F1}");
-
-            if (turnEndingAbilities.Count == 0)
-            {
-                if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] PlanTurnEnding: No TurnEnding abilities in AvailableBuffs");
-                return null;
-            }
-
-            if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] PlanTurnEnding: Found: {string.Join(", ", turnEndingAbilities.Select(a => a.Name))}");
-
-            // ★ v3.5.15: 그룹 쿨다운으로 인해 사용 불가능한 능력 필터링
-            turnEndingAbilities = turnEndingAbilities
-                .Where(a => !CombatAPI.IsAbilityOnCooldownWithGroups(a))
-                .ToList();
-
-            if (turnEndingAbilities.Count == 0)
-            {
-                if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] PlanTurnEnding: All TurnEnding abilities on cooldown (including group cooldowns)");
-                return null;
-            }
-
-            foreach (var ability in turnEndingAbilities)
-            {
-                float cost = CombatAPI.GetAbilityAPCost(ability);
-                if (cost > remainingAP)
-                {
-                    if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] PlanTurnEnding: {ability.Name} skipped - AP cost {cost:F1} > remaining {remainingAP:F1}");
-                    continue;
-                }
-
-                // ★ v3.5.22: SpringAttack 능력(Acrobatic Artistry) 조건 체크
-                // 갭클로저 사용 이력이 있거나 시작 위치에서 이동한 경우에만 사용
-                if (AbilityDatabase.IsSpringAttackAbility(ability))
-                {
-                    if (!CombatAPI.CanUseSpringAttackAbility(situation.Unit))
-                    {
-                        if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] PlanTurnEnding: {ability.Name} skipped - no gap closer used and at start position");
-                        continue;
-                    }
-                    Log.Planning.Info($"[{roleName}] SpringAttack condition met - can use {ability.Name}");
-                }
-
-                // ★ v3.0.89: PointTarget vs SelfTarget 분기
-                // VeilOfBlades 등: CanTargetPoint=True, CanTargetSelf=False → 위치 타겟
-                // ★ v3.1.28: CanTargetSelf=False인 경우 자기 위치 대신 오프셋 위치 사용
-                bool isPointTarget = ability.Blueprint?.CanTargetPoint == true && ability.Blueprint?.CanTargetSelf != true;
-                bool canTargetSelf = ability.Blueprint?.CanTargetSelf ?? true;
-
-                // ★ v3.8.88: AbilityDatabase PointTarget 플래그 (오버워치 등)
-                var dbInfo = AbilityDatabase.GetInfo(ability);
-                if (dbInfo != null && (dbInfo.Flags & AbilityFlags.PointTarget) != 0)
-                    isPointTarget = true;
-
-                // ★ v3.8.88: 오버워치는 원뿔 방향 정의 → 더 먼 타겟 포인트 필요
-                bool isOverwatchStyle = isPointTarget && AbilityDatabase.IsDefensiveStance(ability);
-                float offsetDistance = isOverwatchStyle ? 5f : 1.5f;
-
-                Vector3 targetPoint = situation.Unit.Position;
-                if (isPointTarget && (!canTargetSelf || isOverwatchStyle))
-                {
-                    // ★ v3.1.28: 적 방향으로 오프셋 (CannotTargetSelf 회피 / 오버워치 원뿔 방향)
-                    var nearestEnemy = situation.NearestEnemy;
-                    if (nearestEnemy != null)
-                    {
-                        var direction = (nearestEnemy.Position - situation.Unit.Position).normalized;
-                        if (direction.sqrMagnitude > 0.01f)
-                        {
-                            targetPoint = situation.Unit.Position + direction * offsetDistance;
-                        }
-                        else
-                        {
-                            targetPoint = situation.Unit.Position + Vector3.forward * offsetDistance;
-                        }
-                    }
-                    else
-                    {
-                        targetPoint = situation.Unit.Position + Vector3.forward * offsetDistance;
-                    }
-                    if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] PlanTurnEnding: {ability.Name} using offset point ({targetPoint.x:F1},{targetPoint.z:F1}){(isOverwatchStyle ? " [Overwatch cone]" : "")}");
-                }
-
-                TargetWrapper target = isPointTarget ? new TargetWrapper(targetPoint) : new TargetWrapper(situation.Unit);
-                if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] PlanTurnEnding: {ability.Name} isPointTarget={isPointTarget}, canTargetSelf={canTargetSelf}");
-
-                string reason;
-                if (CombatAPI.CanUseAbilityOn(ability, target, out reason))
-                {
-                    remainingAP -= cost;
-                    Log.Planning.Info($"[{roleName}] Turn ending: {ability.Name}");
-
-                    // ★ v3.0.89: PointTarget이면 PositionalAction 반환
-                    // ★ v3.1.28: targetPoint 사용 (오프셋 적용된 위치)
-                    // TurnEnding 버프(Overwatch/Veil of Blades 등 구역 선점형)는 적이 없어도 시전이 정상
-                    // → requiresEnemyOccupancy:false 로 빈 자리 AoE 게이트에서 제외 (기능 사멸 방지).
-                    if (isPointTarget)
-                    {
-                        return PlannedAction.PositionalAttack(ability, targetPoint, "Turn ending ability (point)", cost, requiresEnemyOccupancy: false);
-                    }
-                    return PlannedAction.Buff(ability, situation.Unit, "Turn ending ability", cost);
-                }
-                else
-                {
-                    if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] PlanTurnEnding: {ability.Name} CanUseAbilityOn=false, reason={reason}");
-                }
-            }
-
-            if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] PlanTurnEnding: All abilities failed");
             return null;
         }
 

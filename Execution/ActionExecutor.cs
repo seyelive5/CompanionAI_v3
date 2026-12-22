@@ -136,58 +136,14 @@ namespace CompanionAI_v3.Execution
                 return ExecutionResult.Failure("Ability is null");
             }
 
-            // ★ v3.7.20: 사역마 타겟 재해석 - stale 참조 방지
-            // 계획 시점에 저장된 사역마 엔티티 참조가 실행 시점에 유효하지 않을 수 있음
-            // ★ v3.7.78: Point 타겟 능력은 사역마 위치로, Unit 타겟 능력은 사역마 유닛으로
-            // - Point 타겟 (Psychic Scream 등 AOE): 사역마 위치에 캐스트 (Warp Relay)
-            // - Unit 타겟: 사역마 유닛에 캐스트 (과충전/Momentum 이후에만 허용)
-            if (action.IsFamiliarTarget)
+            string stale = FamiliarCommandCheck.WhyStale(action, situation);
+            if (stale != null)
             {
-                var caster = ability.Caster as BaseUnitEntity;
-                var freshFamiliar = FamiliarAPI.GetFamiliar(caster);
-                if (freshFamiliar != null)
-                {
-                    // ★ v3.8.55: Warp Relay 디버프/공격 실행 전 Raven 주변 적 수 재확인
-                    // 재배치 실패 시 Raven이 아군 근처에 머물 → 디버프 낭비 방지
-                    // ★ v3.18.10: 능력의 실제 AoE 반경 사용 (EFFECT_RADIUS_TILES는 포지셔닝용 범용 반경)
-                    if (action.Type == ActionType.Attack || action.Type == ActionType.Debuff)
-                    {
-                        var validEnemies = situation?.Enemies?.FindAll(e => e != null && e.IsConscious);
-                        float abilityAoE = CombatAPI.GetAoERadius(ability);
-                        float checkRadius = (abilityAoE > 0) ? abilityAoE : FamiliarPositioner.EFFECT_RADIUS_TILES;
-                        int enemiesNearRaven = validEnemies != null
-                            ? FamiliarAPI.CountEnemiesInRadius(freshFamiliar.Position, checkRadius, validEnemies)
-                            : 0;
-
-                        if (enemiesNearRaven < 1)
-                        {
-                            Log.Engine.Info($"[Executor] ★ Warp Relay SKIPPED - Raven at ({freshFamiliar.Position.x:F1}, {freshFamiliar.Position.z:F1}) " +
-                                $"has 0 enemies in range ({checkRadius:F1} tiles" + (abilityAoE > 0 ? $", AoE={abilityAoE:F1}" : ", generic") + ")");
-                            return ExecutionResult.Failure("No enemies near familiar for Warp Relay");
-                        }
-                        Log.Engine.Debug($"[Executor] Warp Relay check OK: {enemiesNearRaven} enemies near Raven (radius={checkRadius:F1} tiles)");
-                    }
-
-                    // ★ v3.7.78: Point 타겟 능력 여부 체크
-                    if (CombatAPI.IsPointTargetAbility(ability))
-                    {
-                        // AOE 능력은 사역마 위치에 캐스트
-                        target = new TargetWrapper(freshFamiliar.Position);
-                        Log.Engine.Debug($"[Executor] Familiar target re-resolved to POSITION: ({freshFamiliar.Position.x:F1}, {freshFamiliar.Position.y:F1}, {freshFamiliar.Position.z:F1})");
-                    }
-                    else
-                    {
-                        // Unit 타겟 능력은 사역마 유닛에 캐스트
-                        target = new TargetWrapper(freshFamiliar);
-                        Log.Engine.Debug($"[Executor] Familiar target re-resolved to UNIT: {freshFamiliar.CharacterName}");
-                    }
-                }
-                else
-                {
-                    Log.Engine.Warn($"[Executor] Familiar target stale and cannot be re-resolved");
-                    return ExecutionResult.Failure("Familiar not available");
-                }
+                Log.Engine.Warn($"[Executor] {ability.Name} aborted: {stale}");
+                return ExecutionResult.Failure($"Familiar command unavailable: {stale}");
             }
+            // 사역마 유닛 참조는 계획과 실행 사이에 바뀔 수 있으므로 다시 찾는다.
+            if (action.IsFamiliarTarget) target = new TargetWrapper(FamiliarAPI.GetFamiliar(ability.Caster as BaseUnitEntity));
 
             if (target == null)
             {
@@ -256,11 +212,28 @@ namespace CompanionAI_v3.Execution
                 Log.Engine.Debug($"[Executor] Execution-time reachability OK: {ability.Name} -> {targetUnit.CharacterName}");
             }
 
+            // 제자리 광역·착지 공격: 앞선 행동으로 주변 적이 사라졌거나 아군이 끼어들었으면 쓰지 않는다.
+            if (AreaImpact.HitsNobody(action, situation?.Enemies))
+            {
+                Log.Engine.Warn($"[Executor] {ability.Name} aborted: no enemy around the caster any more");
+                return ExecutionResult.Failure("No enemies in area around caster");
+            }
+            bool selfAttack = action.Type == ActionType.Attack && casterUnit != null && targetUnit == casterUnit;
+            if (selfAttack)
+            {
+                AreaImpact.CountSelfCast(ability, casterUnit, casterUnit.Position, situation?.Enemies, CombatAPI.GetAllies(casterUnit), out _, out int alliesHit);
+                if (alliesHit > Settings.AIConfig.GetAoEConfig().MaxPlayerAlliesHit)
+                {
+                    Log.Engine.Warn($"[Executor] {ability.Name} aborted: would hit {alliesHit} allies");
+                    return ExecutionResult.Failure("AoE unsafe at execution position");
+                }
+            }
+
             // AoE 친선 사격 execution-time 재검증 (defense-in-depth).
             //   v3.117.16/18/19 부터 plan 자체가 destination-aware (effectiveCasterPosition 전달) 로 정확 판정.
             //   이 레이어는 plan↔execute drift 시나리오 가드: 이동 부분 실패 (path obstruction),
             //   캐스터 push/pull effect, plan-time destination 계산 회귀 등. 평상시 no-op.
-            if (action.Type == ActionType.Attack
+            if (action.Type == ActionType.Attack && !selfAttack
                 && casterUnit != null && targetUnit != null
                 && (action.AllTargets == null || action.AllTargets.Count == 0))
             {
@@ -320,7 +293,7 @@ namespace CompanionAI_v3.Execution
 
             // ★ v3.5.00: 공격 시 타겟 스냅샷 저장 + 예상 피해량 기록
             var targetEntity = target.Entity as BaseUnitEntity;
-            if (action.Type == ActionType.Attack && targetEntity != null)
+            if (action.Type == ActionType.Attack && targetEntity != null && !selfAttack)
             {
                 // 공격 전 타겟 상태 저장
                 string targetId = targetEntity.UniqueId;
@@ -380,19 +353,18 @@ namespace CompanionAI_v3.Execution
             //   replan 사이 적 이동·사망으로 라인이 비면 빈 라인에 시전됨.
             //   replan 1-3c 와 같은 헬퍼(ChargeLineHitsAnyEnemy = FindBestAerialRushPath 수락 기준의 Bresenham)로
             //   재확인 → 방식 불일치 false-abort 없음. 판정 불가(null)는 fail-open. RequiresEnemyOccupancy=false 는 제외.
-            if (action.Type == ActionType.Attack
-                && action.RequiresEnemyOccupancy
+            if (action.RequiresEnemyOccupancy
                 && PointTargetingHelper.ChargeLineHitsAnyEnemy(action.AllTargets, situation?.Enemies) == false)
             {
                 Log.Engine.Warn($"[Executor] MultiTarget charge aborted: {ability.Name} P1→P2 line no longer hits any enemy — plan↔execute drift");
                 return ExecutionResult.Failure("No enemies in charge path at execution");
             }
 
-            // ★ v3.7.25: MultiTarget 능력 처리
-            if (action.AllTargets != null && action.AllTargets.Count > 0)
+            var allTargets = action.AllTargets ?? CombatAPI.GetDelegatedTargets(ability);
+            if (allTargets != null)
             {
-                Log.Engine.Info($"[Executor] Cast MultiTarget: {ability.Name} ({action.AllTargets.Count} targets)");
-                return ExecutionResult.CastAbilityMultiTarget(ability, action.AllTargets);
+                Log.Engine.Info($"[Executor] Cast: {ability.Name} ({allTargets.Count} explicit targets)");
+                return ExecutionResult.CastAbilityMultiTarget(ability, target, allTargets);
             }
 
             // ★ v3.7.83: Point-target 능력 추가 로깅 (Relocate 등 실패 원인 파악)
@@ -417,24 +389,6 @@ namespace CompanionAI_v3.Execution
                 else
                 {
                     Log.Engine.Debug($"[Executor]   Target node: NULL (invalid position?)");
-                }
-
-                // Familiar 관련 추가 진단
-                if (FamiliarAPI.HasFamiliar(caster))
-                {
-                    var familiar = FamiliarAPI.GetFamiliar(caster);
-                    Log.Engine.Debug($"[Executor]   Familiar: {familiar?.CharacterName}, Conscious={familiar?.IsConscious}, Pos=({familiar?.Position.x:F1}, {familiar?.Position.y:F1}, {familiar?.Position.z:F1})");
-
-                    // 현재 위치에서 타겟까지 거리
-                    if (familiar != null)
-                    {
-                        float distToTarget = UnityEngine.Vector3.Distance(familiar.Position, target.Point);
-                        // ★ v3.8.55: support range 대비 거리 표시
-                        float supportRange = FamiliarAPI.GetRavenSupportRangeMeters(familiar);
-                        bool withinRange = distToTarget <= supportRange;
-                        Log.Engine.Debug($"[Executor]   Familiar distance to target: {distToTarget:F1}m ({CombatAPI.MetersToTiles(distToTarget):F1} tiles) " +
-                            $"[support range={supportRange:F1}m, {(withinRange ? "OK" : "★ OUT OF RANGE")}]");
-                    }
                 }
             }
 

@@ -1,0 +1,231 @@
+using System;
+using System.Collections.Generic;
+using Kingmaker.Blueprints;
+using Kingmaker.EntitySystem.Entities;
+using Kingmaker.EntitySystem.Stats.Base;
+using Kingmaker.Pathfinding;
+using Kingmaker.RuleSystem.Rules;
+using Kingmaker.UnitLogic;
+using Kingmaker.UnitLogic.Abilities;
+using Kingmaker.UnitLogic.Abilities.Components;
+using Kingmaker.Utility;
+using Pathfinding;
+using UnityEngine;
+using CompanionAI_v3.Core;
+using CompanionAI_v3.Data;
+using CompanionAI_v3.Logging;
+using CompanionAI_v3.Settings;
+
+namespace CompanionAI_v3.GameInterface
+{
+    /// <summary>도약·돌진이 시전자를 옮기면서 누구를 맞히는가.</summary>
+    public enum LandingHit
+    {
+        /// <summary>이동만 한다.</summary>
+        None,
+        /// <summary>착지한 자리의 인접 칸.</summary>
+        Around,
+        /// <summary>지나간 길 위.</summary>
+        Line
+    }
+
+    /// <summary>
+    /// 시전자를 중심으로 퍼지는 공격(제자리 광역, 도약 착지, 울림)이 누구에게 닿는지 센다.
+    /// 이런 공격은 게임의 패턴 계산에 나오지 않거나 일부만 나오므로 능력 종류별 게임 규칙을 그대로 따른다.
+    /// </summary>
+    public static class AreaImpact
+    {
+        private const int Adjacent = 1;
+
+        /// <summary>casterPosition 에서 제자리 광역을 썼을 때 실제로 효과를 받는 적과 다치는 아군 수.</summary>
+        public static void CountSelfCast(
+            AbilityData ability, BaseUnitEntity caster, Vector3 casterPosition,
+            List<BaseUnitEntity> enemies, List<BaseUnitEntity> allies,
+            out int enemyHits, out int allyHits)
+        {
+            enemyHits = 0;
+            allyHits = 0;
+            try
+            {
+                var facts = AbilityFacts.Of(ability);
+                var reaches = BuildReach(ability, facts, caster, casterPosition, enemies, allies);
+                enemyHits = Count(enemies, e => reaches(e) && IsAffected(ability, facts, caster, casterPosition, e));
+                if (facts.Has(AbilityFact.AllyDamage))
+                    allyHits = Count(allies, a => a != caster && reaches(a));
+            }
+            catch (Exception ex)
+            {
+                Log.Engine.Error(ex, $"[AreaImpact] CountSelfCast failed for {ability?.Name}");
+            }
+        }
+
+        /// <summary>origin 에서 landing 으로 옮겨 갈 때 맞는 적과 다치는 아군 수.</summary>
+        public static void CountLanding(
+            AbilityData ability, BaseUnitEntity caster, Vector3 origin, Vector3 landing,
+            List<BaseUnitEntity> enemies, List<BaseUnitEntity> allies,
+            out int enemyHits, out int allyHits)
+        {
+            enemyHits = 0;
+            allyHits = 0;
+            var hit = GetLandingHit(ability);
+            if (hit == LandingHit.None) return;
+
+            Func<BaseUnitEntity, bool> reaches;
+            if (hit == LandingHit.Around) reaches = u => DistanceFrom(landing, caster, u) <= Adjacent;
+            else reaches = u => IsOnPath(origin, landing, caster, u);
+
+            enemyHits = Count(enemies, e => reaches(e) && !CombatAPI.IsTargetImmuneToDamage(e, caster));
+            if (AbilityFacts.Of(ability).Has(AbilityFact.AllyDamage))
+                allyHits = Count(allies, a => a != caster && reaches(a));
+        }
+
+        public static LandingHit GetLandingHit(AbilityData ability)
+        {
+            var facts = AbilityFacts.Of(ability);
+            if (!facts.HasAny(AbilityFact.EnemyDamage | AbilityFact.EnemyDot | AbilityFact.EnemyHardCC)) return LandingHit.None;
+            var movement = ability.Blueprint.GetComponent<AbilityCustomDirectMovement>();
+            return movement != null && movement.DamageAllUnitsInLine ? LandingHit.Line : LandingHit.Around;
+        }
+
+        /// <summary>
+        /// 계획된 공격이 이제 아무도 맞히지 못하는가. 앞선 행동으로 주변 적이 죽거나 밀려났을 때를 잡는다.
+        /// 판정 대상이 아닌 행동이면 false.
+        /// </summary>
+        public static bool HitsNobody(PlannedAction action, List<BaseUnitEntity> enemies)
+        {
+            if (action?.Ability == null || action.Type != ActionType.Attack || action.Target == null) return false;
+            var caster = action.Ability.Caster as BaseUnitEntity;
+            if (caster == null || enemies == null || action.IsFamiliarTarget) return false;
+
+            int hits;
+            if (action.Target.Entity == caster)
+                CountSelfCast(action.Ability, caster, caster.Position, enemies, null, out hits, out _);
+            else if (action.Target.Entity == null && AbilityDatabase.IsGapCloser(action.Ability)
+                     && GetLandingHit(action.Ability) == LandingHit.Around)
+                CountLanding(action.Ability, caster, caster.Position, action.Target.Point, enemies, null, out hits, out _);
+            else
+                return false;
+            return hits == 0;
+        }
+
+        /// <summary>대상 너머로 뻗는 울림이 다치게 하는 아군 수 (힘 보너스 칸만큼 시전자 반대쪽으로 간다).</summary>
+        public static int CountAlliesInEchoLine(
+            AbilityData ability, BaseUnitEntity caster, Vector3 casterPosition,
+            BaseUnitEntity target, List<BaseUnitEntity> allies)
+        {
+            if (!AbilityFacts.Of(ability).Has(AbilityFact.EchoLine)) return 0;
+
+            Vector3 away = target.Position - casterPosition;
+            away.y = 0f;
+            if (away.sqrMagnitude < 0.01f) return 0;
+            int length = caster.Stats.GetAttributeOptional(StatType.WarhammerStrength)?.WarhammerBonus ?? 0;
+            Vector3 end = target.Position + away.normalized * (length * CombatAPI.GridCellSize);
+            return Count(allies, a => a != caster && a != target && IsOnPath(target.Position, end, null, a));
+        }
+
+        private static Func<BaseUnitEntity, bool> BuildReach(
+            AbilityData ability, AbilityFacts facts, BaseUnitEntity caster, Vector3 casterPosition,
+            List<BaseUnitEntity> enemies, List<BaseUnitEntity> allies)
+        {
+            if (ability.Blueprint.GetComponent<AbilityCustomBladeDance>() != null)
+                return u => DistanceFrom(casterPosition, caster, u) <= Adjacent;
+
+            if (facts.Has(AbilityFact.EchoAround))
+            {
+                // 전투 중인 모두에게 '맞으면 다시 울린다' 를 걸고 시작하는 능력만 연쇄한다.
+                var reached = CollectEcho(ability, caster, casterPosition, enemies, allies, facts.Has(AbilityFact.Everywhere));
+                return reached.Contains;
+            }
+
+            var pattern = CombatAPI.GetAffectedNodes(ability, casterPosition, casterPosition);
+            if (!pattern.IsEmpty)
+                return u =>
+                {
+                    foreach (var node in u.GetOccupiedNodes())
+                        if (pattern.Contains(node)) return true;
+                    return false;
+                };
+
+            float radius = Mathf.Max(Adjacent, CombatAPI.GetAoERadius(ability));
+            return u => DistanceFrom(casterPosition, caster, u) <= radius;
+        }
+
+        private static HashSet<BaseUnitEntity> CollectEcho(
+            AbilityData ability, BaseUnitEntity caster, Vector3 casterPosition,
+            List<BaseUnitEntity> enemies, List<BaseUnitEntity> allies, bool chains)
+        {
+            var rule = RuleCalculatePatternContour.Calculate(caster, ability);
+            var waiting = new List<BaseUnitEntity>();
+            foreach (var group in new[] { enemies, allies })
+            {
+                if (group == null) continue;
+                foreach (var unit in group)
+                    if (unit != null && unit != caster && unit.IsConscious) waiting.Add(unit);
+            }
+
+            var reached = new HashSet<BaseUnitEntity>();
+            var sources = new Queue<List<CustomGridNodeBase>>();
+            sources.Enqueue(new List<CustomGridNodeBase>(caster.GetOccupiedNodes(casterPosition)));
+            while (sources.Count > 0)
+            {
+                var source = sources.Dequeue();
+                for (int i = waiting.Count - 1; i >= 0; i--)
+                {
+                    var cells = new List<CustomGridNodeBase>(waiting[i].GetOccupiedNodes());
+                    if (!IsInContour(source, cells, rule.Range, rule.IncludeDiagonal)) continue;
+                    reached.Add(waiting[i]);
+                    waiting.RemoveAt(i);
+                    if (chains) sources.Enqueue(cells);
+                }
+            }
+            return reached;
+        }
+
+        private static bool IsInContour(List<CustomGridNodeBase> source, List<CustomGridNodeBase> cells, int range, bool diagonal)
+        {
+            foreach (var from in source)
+            {
+                foreach (var to in cells)
+                {
+                    int dx = Math.Abs(from.XCoordinateInGrid - to.XCoordinateInGrid);
+                    int dz = Math.Abs(from.ZCoordinateInGrid - to.ZCoordinateInGrid);
+                    if ((diagonal ? Math.Max(dx, dz) : dx + dz) <= range) return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool IsAffected(
+            AbilityData ability, AbilityFacts facts, BaseUnitEntity caster, Vector3 casterPosition, BaseUnitEntity enemy)
+        {
+            if (facts.Has(AbilityFact.EnemyDamage) && CombatAPI.IsTargetImmuneToDamage(enemy, caster)) return false;
+            if (AbilityDatabase.RequiresDot(ability) && !SpecialAbilityHandler.HasDoT(enemy)) return false;
+            // 끌어당기는 능력은 이미 붙어 있는 적에게는 할 일이 없다.
+            return !facts.Has(AbilityFact.EnemyPull) || DistanceFrom(casterPosition, caster, enemy) > Adjacent;
+        }
+
+        private static int DistanceFrom(Vector3 position, BaseUnitEntity caster, BaseUnitEntity unit)
+            => WarhammerGeometryUtils.DistanceToInCells(position, caster.SizeRect, unit.Position, unit.SizeRect);
+
+        private static bool IsOnPath(Vector3 from, Vector3 to, BaseUnitEntity mover, BaseUnitEntity unit)
+        {
+            var size = mover?.SizeRect ?? new IntRect(0, 0, 0, 0);
+            int steps = Mathf.CeilToInt(CombatAPI.MetersToTiles(Vector3.Distance(from, to)) * 2f);
+            for (int i = 1; i <= steps; i++)
+            {
+                var point = Vector3.Lerp(from, to, (float)i / steps);
+                if (WarhammerGeometryUtils.DistanceToInCells(point, size, unit.Position, unit.SizeRect) == 0) return true;
+            }
+            return false;
+        }
+
+        private static int Count(List<BaseUnitEntity> units, Func<BaseUnitEntity, bool> matches)
+        {
+            if (units == null) return 0;
+            int count = 0;
+            foreach (var unit in units)
+                if (unit != null && unit.IsConscious && matches(unit)) count++;
+            return count;
+        }
+    }
+}

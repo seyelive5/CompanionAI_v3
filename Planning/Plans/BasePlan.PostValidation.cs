@@ -32,6 +32,8 @@ namespace CompanionAI_v3.Planning.Plans
             ref bool didPlanAttack,
             ref float remainingAP)
         {
+            RemoveBuffsLostByMoving(actions, ref remainingAP);
+
             // 행동은 순서대로 실행되므로, 각 공격은 "그 시점에 서 있을 자리"에서 검증한다.
             // 이동 앞에 놓인 공격까지 목적지로 검증하면 멀쩡한 공격이 지워진다.
             var invalidAttacks = new List<PlannedAction>();
@@ -40,7 +42,7 @@ namespace CompanionAI_v3.Planning.Plans
 
             foreach (var action in actions)
             {
-                if (!IsReachableFrom(action, currentPosition, out string reason))
+                if (!IsReachableFrom(action, situation, currentPosition, out string reason))
                 {
                     invalidAttacks.Add(action);
                     Log.Planning.Warn($"[{RoleName}] Attack validation FAILED: {action.Ability.Name} -> {action.Target?.Entity} " +
@@ -86,12 +88,63 @@ namespace CompanionAI_v3.Planning.Plans
             return invalidAttacks.Count;
         }
 
-        private static bool IsReachableFrom(PlannedAction action, UnityEngine.Vector3 position, out string reason)
+        /// <summary>특정 공격에만 듣는 강화를, 그 공격이 계획에 있고 AP 가 남을 때 바로 앞에 끼워 넣는다.</summary>
+        protected void InsertAttackBoosts(List<PlannedAction> actions, Situation situation, ref float remainingAP)
+        {
+            foreach (var boost in situation.AvailableBoosts)
+            {
+                float cost = CombatAPI.GetAbilityAPCost(boost);
+                if (cost > remainingAP) continue;
+
+                string boosted = AbilityDatabase.GetBoostedAbility(boost);
+                int index = actions.FindIndex(a => a.Ability?.Blueprint?.AssetGuid?.ToString() == boosted);
+                if (index < 0 || !CombatAPI.CanUseAbilityOn(boost, new TargetWrapper(situation.Unit), out _)) continue;
+
+                actions.Insert(index, PlannedAction.Buff(
+                    boost, situation.Unit, $"Boost {actions[index].Ability.Name}", cost));
+                remainingAP -= cost;
+                Log.Planning.Info($"[{RoleName}] Boost {boost.Name} before {actions[index + 1].Ability.Name}");
+            }
+        }
+
+        /// <summary>움직이면 사라지는 버프(최적의 위치) 뒤에 이동이 있으면 버프를 뺀다. AP 만 버리기 때문이다.</summary>
+        private void RemoveBuffsLostByMoving(List<PlannedAction> actions, ref float remainingAP)
+        {
+            bool movesLater = false;
+            for (int i = actions.Count - 1; i >= 0; i--)
+            {
+                var action = actions[i];
+                if (action.Type == ActionType.Move
+                    || (action.Type == ActionType.Attack && action.Ability != null && AbilityDatabase.IsGapCloser(action.Ability)))
+                {
+                    movesLater = true;
+                    continue;
+                }
+                if (!movesLater || action.Type != ActionType.Buff || action.Ability == null) continue;
+                if (!AbilityFacts.Of(action.Ability).Has(AbilityFact.LostOnMove)) continue;
+
+                actions.RemoveAt(i);
+                remainingAP += action.APCost;
+                Log.Planning.Info($"[{RoleName}] Removed {action.Ability.Name}: the plan moves afterwards and would lose it");
+            }
+        }
+
+        private static bool IsReachableFrom(
+            PlannedAction action, Situation situation, UnityEngine.Vector3 position, out string reason)
         {
             reason = null;
             if (action.Type != ActionType.Attack && action.Type != ActionType.Debuff) return true;
             if (action.Ability == null) return true;
+            // 중계는 앞선 재배치로 사역마가 옮겨 간 자리에서 계획했다. 실제 위치는 실행 직전에 확인한다.
+            if (action.IsFamiliarTarget) return true;
             if (!(action.Target?.Entity is BaseUnitEntity target)) return true;  // Point 타겟은 실행 직전 패턴 검사가 담당
+
+            if (target == situation.Unit)
+            {
+                AreaImpact.CountSelfCast(action.Ability, situation.Unit, position, situation.Enemies, null, out int hits, out _);
+                reason = "nobody around";
+                return hits > 0;
+            }
 
             var node = position.GetNearestNodeXZ() as CustomGridNodeBase;
             return node == null || CombatAPI.CanTargetFromPosition(action.Ability, node, target, out reason);

@@ -96,5 +96,18 @@ namespace CompanionAI_v3.GameInterface
                 return used.Blueprint == candidate.Blueprint;
             }
         }
+
+        /// <summary>used 를 차례로 쓰고 나면 재사용 대기(같은 그룹의 공유 대기 포함)에 걸리고 남은 보너스 사용도 없는가.</summary>
+        public static bool IsSpentAfter(List<AbilityData> used, AbilityData ability)
+        {
+            // 이미 대기 중이면 보너스 사용으로만 쓸 수 있다. 대기를 공유하지 않는 행동도 그 보너스를 먼저 쓸 수 있다.
+            if (ability.IsOnCooldown) return !HasBonusUseAfter(used, ability);
+
+            foreach (var earlier in used)
+            {
+                if (PutsOnCooldown(earlier, ability)) return !HasBonusUseAfter(used, ability);
+            }
+            return false;
+        }
     }
 }

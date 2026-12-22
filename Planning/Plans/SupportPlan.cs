@@ -64,11 +64,12 @@ namespace CompanionAI_v3.Planning.Plans
                 }
             }
 
-            // ★ v3.12.0: Phase 1.75 공통 Familiar 처리 (Support: GUID 추적 + 보호 능력 포함)
-            HashSet<string> usedKeystoneAbilityGuids;
-            bool usedWarpRelay = ExecuteFamiliarSupportPhase(
-                actions, situation, turnState, ref remainingAP,
-                supportMode: true, out usedKeystoneAbilityGuids);
+            // Phase 1.75: 사역마
+            var plannedAbilityGuids = new HashSet<string>();
+            var familiarPlan = ExecuteFamiliarPhase(
+                actions, situation, ref remainingAP, ref remainingMP, plannedAbilityGuids,
+                budget.PostMoveReserved, protectFirst: true);
+            if (familiarPlan != null) return familiarPlan;
 
             // ★ v3.8.67: ClearMP 선제 후퇴는 Phase 5.8에서 처리
             // 일반 후퇴는 Phase 8.5에서 처리
@@ -87,18 +88,6 @@ namespace CompanionAI_v3.Planning.Plans
             // 사용자 설정값 기반 + Curve 연속 보정 (~-21 ~ +15)
             float confidenceModifier = (defenseNeed - 1.0f) * 30f;
             float healThreshold = Math.Max(20f, Math.Min(80f, userHealSetting + confidenceModifier));
-
-            // ★ v3.7.12: Vitality Signal (Servo-Skull AoE 힐) - 개별 힐보다 우선
-            // 여러 아군이 부상 시 효율적
-            if (situation.FamiliarType == PetType.ServoskullSwarm)
-            {
-                var vitalitySignal = PlanFamiliarVitalitySignal(situation, ref remainingAP);
-                if (vitalitySignal != null)
-                {
-                    actions.Add(vitalitySignal);
-                    Log.Planning.Info($"[Support] Phase 2: Vitality Signal (AoE heal) planned");
-                }
-            }
 
             var woundedAlly = TeamBlackboard.Instance.GetMostWoundedAlly();
             if (woundedAlly == null || CombatCache.GetHPPercent(woundedAlly) >= healThreshold)
@@ -165,8 +154,8 @@ namespace CompanionAI_v3.Planning.Plans
             }
 
             // Phase 4: 아군 버프 (Tank > DPS > 기타 우선순위)
-            // 키스톤 단계에서 이미 쓴 버프는 제외한다 (실패한 것은 아군에게 시전).
-            var allyBuffTracking = new AllyBuffTracking(usedKeystoneAbilityGuids);
+            // 사역마로 이미 퍼뜨린 버프는 제외한다.
+            var allyBuffTracking = new AllyBuffTracking(plannedAbilityGuids);
             PlanAllyBuffs(actions, situation, ref remainingAP, allyBuffTracking);
 
             // ★ v3.6.2: Phase 4.3 - AOE 버프 (아군 2명 이상 근처, 6타일 ≈ 8m)
@@ -228,9 +217,7 @@ namespace CompanionAI_v3.Planning.Plans
             bool didPlanAttack = false;
             // ★ v3.8.44: 공격 실패 이유 추적 (이동 Phase에 전달)
             var attackContext = new AttackPhaseContext();
-            // Phase 5.5 AoE 능력을 Phase 6 제외 목록에 등록하기 위해 AoE phase 앞에서 선언
             var plannedTargetIds = new HashSet<string>();
-            var plannedAbilityGuids = new HashSet<string>();
             if (situation.HasLivingEnemies && situation.HasAoEAttacks)
             {
                 bool useAoEOptimization = situation.CharacterSettings?.UseAoEOptimization ?? true;
@@ -388,11 +375,6 @@ namespace CompanionAI_v3.Planning.Plans
                 if (attackAction.Ability != null)
                     remainingMP = Math.Max(0f, remainingMP - CombatAPI.GetAbilityMPCost(attackAction.Ability));
 
-                // ★ v3.40.2: Push recovery — 밀어내기 공격 후 갭클로저 삽입
-                var pushRecovery = TryPlanPushRecoveryGapCloser(situation, attackAction, ref remainingAP, ref remainingMP, budget);
-                if (pushRecovery != null)
-                    actions.Add(pushRecovery);
-
                 var targetEntity = attackAction.Target?.Entity as BaseUnitEntity;
                 // ★ v3.6.22: Hittable 적이 2명 이상일 때만 타겟 제외
                 if (targetEntity != null)
@@ -428,7 +410,8 @@ namespace CompanionAI_v3.Planning.Plans
             HandleHittableMismatch(situation, didPlanAttack, attackContext);
 
             // ★ v3.36.0: Phase 6.5 — 0 AP 공격 소진
-            PlanZeroAPAttacks(actions, situation, plannedAbilityGuids, GetPlannedCasterPosition(actions, situation));
+            if (PlanZeroAPAttacks(actions, situation, plannedAbilityGuids, GetPlannedCasterPosition(actions, situation)))
+                didPlanAttack = true;
 
             // Phase 7: PostFirstAction
             // ★ v3.5.80: didPlanAttack 전달
@@ -633,17 +616,14 @@ namespace CompanionAI_v3.Planning.Plans
                 actions.AddRange(postAttackActions);
             }
 
-            // ★ v3.1.24: Phase 10 - 최종 AP 활용 (모든 시도 실패 후)
-            // ★ v3.9.06: actions.Count > 0 제한 제거 - DPSPlan v3.8.84와 통일
-            // 디버프/마커는 다른 행동 없이도 팀에 기여
-            if (remainingAP >= 1f)
+            InsertAttackBoosts(actions, situation, ref remainingAP);
+
+            // Phase 10: 남은 AP 활용. 디버프·마커는 다른 행동 없이도 팀에 도움이 된다.
+            var finalAction = PlanFinalAPUtilization(actions, situation, ref remainingAP);
+            if (finalAction != null)
             {
-                var finalAction = PlanFinalAPUtilization(situation, ref remainingAP);
-                if (finalAction != null)
-                {
-                    actions.Add(finalAction);
-                    Log.Planning.Info($"[Support] Phase 10: Final AP utilization - {finalAction.Ability?.Name}");
-                }
+                actions.Add(finalAction);
+                Log.Planning.Info($"[Support] Phase 10: Final AP utilization - {finalAction.Ability?.Name}");
             }
 
             // ★ v3.8.68: Post-plan 공격 검증 + 복구 (TurnEnding 전에 실행)
@@ -669,7 +649,7 @@ namespace CompanionAI_v3.Planning.Plans
 
             // ★ v3.5.35: Phase 11 - 턴 종료 스킬 (항상 마지막!)
             // TurnEnding 능력은 턴을 즉시 종료하므로 반드시 마지막에 배치
-            var turnEndAction = PlanTurnEndingAbility(situation, ref remainingAP);
+            var turnEndAction = PlanTurnEndingAbility(actions, situation, ref remainingAP);
             if (turnEndAction != null)
             {
                 actions.Add(turnEndAction);

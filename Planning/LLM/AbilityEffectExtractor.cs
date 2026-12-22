@@ -170,6 +170,8 @@ namespace CompanionAI_v3.Planning.LLM
                     return "crowd control — stun/paralysis";
                 case AbilityTiming.Grenade:
                     return "grenade — thrown explosive";
+                case AbilityTiming.ManualOnly:
+                    return "never used by the AI";
                 default:
                     return ""; // Normal: no special timing label
             }

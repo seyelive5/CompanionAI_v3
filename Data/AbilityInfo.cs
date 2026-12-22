@@ -11,42 +11,6 @@ namespace CompanionAI_v3.Data
     // ═══════════════════════════════════════════════════════════════════════════
 
     /// <summary>
-    /// ★ v3.7.73: 효과 분류 마스크
-    /// SpellDescriptor 플래그를 그룹화하여 빠른 분류에 사용
-    /// </summary>
-    public static class EffectMasks
-    {
-        // DoT 효과 (지속 피해)
-        public const SpellDescriptor DOT = SpellDescriptor.Fire | SpellDescriptor.Acid |
-            SpellDescriptor.Poison | SpellDescriptor.Bleed;
-
-        // CC 효과 - 강력 (행동 완전 차단)
-        public const SpellDescriptor HardCC = SpellDescriptor.Stun | SpellDescriptor.Paralysis |
-            SpellDescriptor.Sleep | SpellDescriptor.Petrified;
-
-        // CC 효과 - 약함 (행동 제한)
-        public const SpellDescriptor SoftCC = SpellDescriptor.Fear | SpellDescriptor.Confusion |
-            SpellDescriptor.Blindness | SpellDescriptor.Daze | SpellDescriptor.Charm |
-            SpellDescriptor.MovementImpairing;
-
-        // 모든 CC 효과
-        public const SpellDescriptor AllCC = HardCC | SoftCC;
-
-        // 디버프 효과 (상태이상)
-        public const SpellDescriptor Debuffs = SpellDescriptor.Sickened | SpellDescriptor.Shaken |
-            SpellDescriptor.Fatigue | SpellDescriptor.Exhausted | SpellDescriptor.Nauseated |
-            SpellDescriptor.Frightened | SpellDescriptor.Staggered | SpellDescriptor.Curse |
-            SpellDescriptor.StatDebuff;
-
-        // 위험 효과 (사이킥 현상 등)
-        public const SpellDescriptor Dangerous = SpellDescriptor.PsychicPhenomena | SpellDescriptor.Death;
-
-        // 원소 피해
-        public const SpellDescriptor Elemental = SpellDescriptor.Fire | SpellDescriptor.Cold |
-            SpellDescriptor.Electricity | SpellDescriptor.Acid | SpellDescriptor.Sonic;
-    }
-
-    /// <summary>
     /// 스킬 사용 타이밍 분류
     /// </summary>
     public enum AbilityTiming
@@ -127,8 +91,11 @@ namespace CompanionAI_v3.Data
         /// <summary>★ v3.7.73: CC 스킬 - 군중 제어 (Stun, Paralysis 등)</summary>
         CrowdControl,
 
-        /// <summary>★ v3.7.73: 수류탄 - AbilityTag.ThrowingGrenade 기반</summary>
+        /// <summary>수류탄 - AbilityTag.ThrowingGrenade 기반</summary>
         Grenade,
+
+        /// <summary>AI 가 스스로 쓰지 않는다 - 손해가 남거나 이득을 확인하지 못한 능력</summary>
+        ManualOnly,
     }
 
     /// <summary>
@@ -176,7 +143,8 @@ namespace CompanionAI_v3.Data
         IsDefensiveBuff = 1L << 33,     // ★ v3.9.20: 방어 버프 (Toughness, Evasion, TempHP 등 부여)
         IsOffensiveBuff = 1L << 34,     // ★ v3.9.20: 공격 버프 (BS, WS, Strength, AP 등 부여)
         IsCautiousApproach = 1L << 35,  // ★ v3.40.0: 신중한 접근 (방어 스탠스)
-        IsConfidentApproach = 1L << 36, // ★ v3.40.0: 적극적 접근 (공격 스탠스)
+        IsConfidentApproach = 1L << 36, // 적극적 접근 (공격 스탠스)
+        RequiresDot = 1L << 37,         // 지속 피해에 걸린 적에게만 효과
     }
 
     /// <summary>
@@ -223,9 +191,6 @@ namespace CompanionAI_v3.Data
         /// <summary>능력 소스 - Weapon, PsychicPower, NavigatorPower, SkillCheck 등</summary>
         public WarhammerAbilityParamsSource ParamsSource { get; set; }
 
-        /// <summary>SpellDescriptor - 효과 플래그 (Fire, Poison, Stun 등)</summary>
-        public SpellDescriptor SpellDescriptor { get; set; }
-
         // ═══════════════════════════════════════════════════════════════
         // 공격 특성 (게임 API 직접)
         // ═══════════════════════════════════════════════════════════════
@@ -250,7 +215,6 @@ namespace CompanionAI_v3.Data
         // ═══════════════════════════════════════════════════════════════
 
         public AbilityRange Range { get; set; }
-        public int RangeCells { get; set; }
         public int MinRangeCells { get; set; }
         public int CustomRange { get; set; }
         public bool CanTargetEnemies { get; set; }
@@ -277,7 +241,6 @@ namespace CompanionAI_v3.Data
 
         public bool IsHeroicAct { get; set; }
         public bool IsDesperateMeasure { get; set; }
-        public bool IsStratagem { get; set; }
         public bool IsMomentum { get; set; }
 
         // ═══════════════════════════════════════════════════════════════
@@ -303,21 +266,6 @@ namespace CompanionAI_v3.Data
         // ═══════════════════════════════════════════════════════════════
         // 분석된 분류 (우리 로직으로 계산)
         // ═══════════════════════════════════════════════════════════════
-
-        /// <summary>DoT 효과 있음</summary>
-        public bool HasDOT => (SpellDescriptor & EffectMasks.DOT) != 0;
-
-        /// <summary>CC 효과 있음</summary>
-        public bool HasCC => (SpellDescriptor & EffectMasks.AllCC) != 0;
-
-        /// <summary>강력 CC 효과 있음 (Stun, Paralysis, Sleep)</summary>
-        public bool HasHardCC => (SpellDescriptor & EffectMasks.HardCC) != 0;
-
-        /// <summary>디버프 효과 있음</summary>
-        public bool HasDebuff => (SpellDescriptor & EffectMasks.Debuffs) != 0;
-
-        /// <summary>위험 효과 있음 (사이킥 현상 등)</summary>
-        public bool HasDangerousEffect => (SpellDescriptor & EffectMasks.Dangerous) != 0;
 
         /// <summary>사이킥 능력 (AbilityParamsSource 플래그 또는 Blueprint 속성)</summary>
         public bool IsPsychic => IsPsykerAbility ||
@@ -364,48 +312,5 @@ namespace CompanionAI_v3.Data
             }
         }
 
-        /// <summary>AbilityFlags 플래그 계산</summary>
-        public AbilityFlags ComputedFlags
-        {
-            get
-            {
-                var flags = AbilityFlags.None;
-
-                // 타겟팅
-                if (CanTargetSelf && !CanTargetEnemies && !CanTargetFriends) flags |= AbilityFlags.SelfTargetOnly;
-                if (CanTargetEnemies) flags |= AbilityFlags.EnemyTarget;
-                if (CanTargetFriends) flags |= AbilityFlags.AllyTarget;
-                if (CanTargetPoint) flags |= AbilityFlags.PointTarget;
-
-                // 공격 타입
-                if (IsAoE || AoERadius > 0) flags |= AbilityFlags.IsAoE;
-                if (IsPsychic) flags |= AbilityFlags.IsPsychic;
-                if (IsWeaponAbility) flags |= AbilityFlags.IsWeaponAttack;
-                if (IsNavigator) flags |= AbilityFlags.IsNavigator;
-                if (IsGrenade) flags |= AbilityFlags.IsGrenade;
-                if (IsTrap) flags |= AbilityFlags.IsTrap;
-                if (IsDrug) flags |= AbilityFlags.IsDrug;
-
-                // 효과
-                if (HasDOT) flags |= AbilityFlags.HasDOT;
-                if (HasCC) flags |= AbilityFlags.HasCC;
-                if (HasDebuff) flags |= AbilityFlags.HasDebuff;
-                if (HasDangerousEffect) flags |= AbilityFlags.HasPsychicPhenomena;
-                if (EffectOnAlly == AbilityEffectOnUnit.Harmful) flags |= AbilityFlags.Dangerous;
-
-                // 공격 방식
-                if (IsMelee) flags |= AbilityFlags.IsMelee;
-                if (IsRanged) flags |= AbilityFlags.IsRanged;
-                if (IsBurst) flags |= AbilityFlags.IsBurst;
-                if (IsScatter) flags |= AbilityFlags.IsScatter;
-                if (IsSingleShot) flags |= AbilityFlags.IsSingleShot;
-
-                // 기타
-                if (MinRangeCells > 0) flags |= AbilityFlags.HasMinRange;
-                if (IsFreeAction) flags |= AbilityFlags.IsFreeAction;
-
-                return flags;
-            }
-        }
     }
 }
