@@ -63,15 +63,17 @@ namespace CompanionAI_v3.Planning.Planners
         private static List<BaseUnitEntity> CollectTargets(Situation situation)
         {
             var targets = new List<BaseUnitEntity>();
-            AddTarget(targets, situation.BestTarget);
-            AddTarget(targets, situation.NearestEnemy);
-            foreach (var enemy in situation.Enemies) AddTarget(targets, enemy);
+            AddTarget(targets, situation.BestTarget, situation.Unit);
+            AddTarget(targets, situation.NearestEnemy, situation.Unit);
+            foreach (var enemy in situation.Enemies) AddTarget(targets, enemy, situation.Unit);
             return targets;
         }
 
-        private static void AddTarget(List<BaseUnitEntity> targets, BaseUnitEntity enemy)
+        /// <summary>궁극기의 피해 종류는 주 무기와 다를 수 있으므로, 어떤 공격도 통하지 않는 적만 뺀다.</summary>
+        private static void AddTarget(List<BaseUnitEntity> targets, BaseUnitEntity enemy, BaseUnitEntity attacker)
         {
-            if (enemy != null && enemy.IsConscious && !targets.Contains(enemy)) targets.Add(enemy);
+            if (enemy == null || !enemy.IsConscious || targets.Contains(enemy)) return;
+            if (!CombatAPI.IsTargetInvulnerable(enemy, attacker)) targets.Add(enemy);
         }
     }
 }

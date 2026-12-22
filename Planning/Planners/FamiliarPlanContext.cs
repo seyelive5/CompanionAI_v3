@@ -81,12 +81,14 @@ namespace CompanionAI_v3.Planning.Planners
         /// 이 차례에 쓸 때의 AP. 게임이 알려 주는 비용에는 지금 걸린 할인이 들어 있지만, 할인은 명령을 내릴 때마다
         /// 소모되므로(과충전은 중첩 하나, 나머지는 전부) 계획에 이미 넣은 명령이 쓴 몫을 되돌려 계산한다.
         /// </summary>
-        public float CostOf(AbilityData ability)
+        /// <param name="after">아직 계획에 넣지 않았지만 이 명령보다 먼저 내릴 명령. 할인을 먼저 써 버린다.</param>
+        public float CostOf(AbilityData ability, AbilityData after = null)
         {
             float cost = CombatAPI.GetEffectiveAPCost(ability);
             if (CombatAPI.HasBonusUsage(ability) || !FamiliarAbilities.IsDiscountedByOvercharge(ability)) return cost;
 
             int used = CollectionHelper.CountWhere(PlannedAbilities, FamiliarAbilities.IsDiscountedByOvercharge);
+            if (after != null && FamiliarAbilities.IsDiscountedByOvercharge(after)) used++;
             if (used == 0) return cost;
 
             int overcharge = CombatAPI.GetBuffRank(Master, FamiliarAbilities.OverchargeBuff);
@@ -109,6 +111,19 @@ namespace CompanionAI_v3.Planning.Planners
         public bool IsSpent(AbilityData ability) => CombatAPI.IsSpentAfter(PlannedAbilities, ability);
 
         public bool CanAfford(AbilityData ability, float reserve = 0f) => CostOf(ability) <= RemainingAP - reserve;
+
+        /// <summary>
+        /// followUp 바로 앞에 끼워 넣을 준비 명령. 이 명령이 할인을 먼저 쓰고 난 뒤의 followUp 비용과 주인의 공격 몫이 남을 때만 준다.
+        /// </summary>
+        public AbilityData FindLeadIn(FamiliarCommand command, AbilityData followUp)
+        {
+            var leadIn = Find(command, AttackReserve);
+            return leadIn != null && CanAffordBefore(leadIn, followUp) ? leadIn : null;
+        }
+
+        /// <summary>first 를 먼저 내려도 followUp 과 주인의 공격 몫이 남는가.</summary>
+        public bool CanAffordBefore(AbilityData first, AbilityData followUp)
+            => CanAfford(first, AttackReserve + CostOf(followUp, after: first));
 
         /// <summary>지금 내릴 수 있고 AP 도 되며 이번 계획에서 아직 내리지 않은 명령. 없으면 null.</summary>
         public AbilityData Find(FamiliarCommand command, float reserve = 0f)

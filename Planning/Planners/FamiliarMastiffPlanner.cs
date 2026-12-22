@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Kingmaker.EntitySystem.Entities;
+using Kingmaker.UnitLogic.Abilities;
 using CompanionAI_v3.Core;
 using CompanionAI_v3.Data;
 using CompanionAI_v3.GameInterface;
@@ -76,14 +77,13 @@ namespace CompanionAI_v3.Planning.Planners
             {
                 if (!ctx.CanUseOn(order, enemy)) continue;
 
-                PlanCharge(ctx, enemy, ctx.CostOf(order));
+                PlanCharge(ctx, enemy, order);
 
                 // 물어뜯기는 체포를 끊으므로 반드시 먼저 쓰고, 주인이 공격할 AP 는 남긴다.
-                float reserve = ctx.AttackReserve + (apprehend != null ? ctx.CostOf(apprehend) : 0f);
                 if (apprehend == null) ctx.Command(bite, enemy, $"Bite {enemy.CharacterName}");
                 else
                 {
-                    if (bite != null && ctx.CanAfford(bite, reserve) && ctx.CanUseOn(bite, enemy))
+                    if (bite != null && ctx.CanAffordBefore(bite, apprehend) && ctx.CanUseOn(bite, enemy))
                         ctx.Command(bite, enemy, $"Bite {enemy.CharacterName} before apprehending");
                     ctx.Command(apprehend, enemy, $"Apprehend {enemy.CharacterName}");
                 }
@@ -95,21 +95,20 @@ namespace CompanionAI_v3.Planning.Planners
         /// <summary>
         /// 멀리 달려야 하면 달리기 강화를 먼저 건다: 고급 추적은 지나는 칸마다 피해가 늘고, '질주하라!' 는 적 사이를 지나가게 한다.
         /// </summary>
-        private static void PlanCharge(FamiliarPlanContext ctx, BaseUnitEntity enemy, float orderCost)
+        private static void PlanCharge(FamiliarPlanContext ctx, BaseUnitEntity enemy, AbilityData order)
         {
             float distance = CombatCache.GetDistanceInTiles(ctx.Pet, enemy);
             float stride = CombatAPI.GetNextTurnMP(ctx.Pet);
             if (stride <= 0f || distance < stride * 0.5f) return;
 
-            float reserve = ctx.AttackReserve + orderCost;
-            var tracking = ctx.Find(FamiliarCommand.AdvancedTracking, reserve);
+            var tracking = ctx.FindLeadIn(FamiliarCommand.AdvancedTracking, order);
             if (tracking != null)
             {
                 ctx.Command(tracking, $"Long charge ({distance:F0} tiles)");
                 return;
             }
 
-            var run = ctx.Find(FamiliarCommand.Run, reserve);
+            var run = ctx.FindLeadIn(FamiliarCommand.Run, order);
             if (run != null) ctx.Command(run, $"Long charge ({distance:F0} tiles)");
         }
 

@@ -1067,8 +1067,9 @@ namespace CompanionAI_v3.Planning.Planners
 
                 if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] {buff.Name} ({zoneType}): radius={aoERadius:F1}m, targetGroup={targetGroup.Count} units");
 
+                // 같은 크기의 구역 둘이 겹치지 않으려면 중심이 지름(2r + 1)칸 떨어져야 한다.
                 var position = CombatAPI.FindZonePosition(
-                    buff, preferredPosition, plannedZoneCells, Mathf.CeilToInt(aoERadius * 2f));
+                    buff, preferredPosition, plannedZoneCells, Mathf.CeilToInt(aoERadius * 2f) + 1);
                 if (position.HasValue)
                 {
                     var targetPosition = position.Value;

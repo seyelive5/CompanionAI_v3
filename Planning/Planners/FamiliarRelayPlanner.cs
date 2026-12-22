@@ -311,7 +311,7 @@ namespace CompanionAI_v3.Planning.Planners
         {
             bool replaces = CombatAPI.HasBuff(ctx.Pet, PrioritySignalBuff) || CombatAPI.HasBuff(ctx.Pet, ProvokeSignalBuff);
             if (!replaces) return;
-            var tracking = ctx.Find(FamiliarCommand.AdvancedTracking, ctx.AttackReserve + ctx.CostOf(signal));
+            var tracking = ctx.FindLeadIn(FamiliarCommand.AdvancedTracking, signal);
             if (tracking != null) ctx.Command(tracking, "Keep the current signal for one more round");
         }
 

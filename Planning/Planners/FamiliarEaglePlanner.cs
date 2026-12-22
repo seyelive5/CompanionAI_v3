@@ -236,12 +236,11 @@ namespace CompanionAI_v3.Planning.Planners
             }
             if (target == null) return false;
 
-            float cost = ctx.CostOf(ability);
-            var tracking = bestBehind > 0 ? ctx.Find(FamiliarCommand.AdvancedTracking, ctx.AttackReserve + cost) : null;
+            var tracking = bestBehind > 0 ? ctx.FindLeadIn(FamiliarCommand.AdvancedTracking, ability) : null;
             if (tracking != null) ctx.Command(tracking, "Turn the obstructed enemy's shots on its allies");
 
             ctx.Add(PlannedAction.TwoTargetCommand(ability, new TargetWrapper(target), cell,
-                $"Obstruct {target.CharacterName} ({bestBehind} enemies behind)", cost));
+                $"Obstruct {target.CharacterName} ({bestBehind} enemies behind)", ctx.CostOf(ability)));
             ctx.PetPosition = cell;
             ctx.PetGuarding = true;
             return true;

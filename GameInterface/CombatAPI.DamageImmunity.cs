@@ -65,7 +65,8 @@ namespace CompanionAI_v3.GameInterface
 
             try
             {
-                HashSet<EntityFact> variableReductions = null;
+                var lastingReductions = new HashSet<EntityFact>();
+                bool hasVariableReduction = false;
                 bool hasLastingNullifier = false, hasShieldToBreak = false;
 
                 foreach (var fact in target.Facts.List)
@@ -75,7 +76,11 @@ namespace CompanionAI_v3.GameInterface
                     {
                         case DamageReduction.Total: return true;
                         case DamageReduction.Variable:
-                            (variableReductions = variableReductions ?? new HashSet<EntityFact>()).Add(fact);
+                            hasVariableReduction = true;
+                            lastingReductions.Add(fact);
+                            break;
+                        case DamageReduction.Fixed:
+                            lastingReductions.Add(fact);
                             break;
                     }
                     if (!MayAlwaysNullify(fact)) continue;
@@ -84,7 +89,7 @@ namespace CompanionAI_v3.GameInterface
                 }
                 // 게임은 모든 무효화 확률을 합쳐서 답하므로, 벗겨 낼 보호막이 섞여 있으면 그 답으로는 구분할 수 없다.
                 hasLastingNullifier &= !hasShieldToBreak;
-                if (variableReductions == null && !hasLastingNullifier) return false;
+                if (!hasVariableReduction && !hasLastingNullifier) return false;
 
                 var attack = GetFirstWeaponAttack(attacker, secondHand: false);
                 if (attack == null) return false;
@@ -93,7 +98,7 @@ namespace CompanionAI_v3.GameInterface
                 {
                     var damage = new CalculateDamageParams(attacker, target, attack).Trigger().ResultDamage;
                     if (damage == null) return false;
-                    if (variableReductions != null && IsReducedToZero(damage, variableReductions)) return true;
+                    if (hasVariableReduction && IsReducedToZero(damage, target, lastingReductions)) return true;
                     return hasLastingNullifier && AbilityDataHelper.IsDamageNullifyGuaranteed(attack, target, damage);
                 }
             }
@@ -104,7 +109,8 @@ namespace CompanionAI_v3.GameInterface
             }
         }
 
-        private enum DamageReduction { None, Total, Variable }
+        /// <summary>언제나 걸려 있는 피해 감소. 뒤로 갈수록 세게 친다.</summary>
+        private enum DamageReduction { None, Fixed, Variable, Total }
 
         private static DamageReduction ReadDamageReduction(EntityFact fact)
         {
@@ -133,22 +139,24 @@ namespace CompanionAI_v3.GameInterface
         private static DamageReduction ClassifyMultiplier(ContextValue value)
         {
             if (value.ValueType != ContextValueType.Simple) return DamageReduction.Variable;
-            return value.Value <= 0 ? DamageReduction.Total : DamageReduction.None;
+            return value.Value <= 0 ? DamageReduction.Total : DamageReduction.Fixed;
         }
 
         /// <summary>가산 보정은 다른 보너스와 더해지므로 값 하나로 면역을 정할 수 없다. 합계는 게임의 계산 결과에서 본다.</summary>
         private static DamageReduction ClassifyBonus(ContextValue value)
-            => value.ValueType == ContextValueType.Simple && value.Value > NoDamageBonus ? DamageReduction.None : DamageReduction.Variable;
+            => value.ValueType == ContextValueType.Simple && value.Value > NoDamageBonus ? DamageReduction.Fixed : DamageReduction.Variable;
 
-        private static DamageReduction Worse(DamageReduction a, DamageReduction b)
-        {
-            if (a == DamageReduction.Total || b == DamageReduction.Total) return DamageReduction.Total;
-            return a == DamageReduction.Variable ? a : b;
-        }
+        private static DamageReduction Worse(DamageReduction a, DamageReduction b) => a > b ? a : b;
 
-        private static bool IsReducedToZero(DamageData damage, HashSet<EntityFact> facts)
-            => damage.Modifiers.PercentMultipliersExtraList.Any(m => m.Value <= 0 && m.Fact != null && facts.Contains(m.Fact))
-                || damage.Modifiers.PercentModifiersList.Sum(m => m.Value) <= NoDamageBonus;
+        /// <summary>
+        /// 계산 결과에는 첫 공격·특정 방향처럼 이번 한 번만 듣는 효과도 섞여 있다.
+        /// 표적에게 걸린 효과 가운데 언제나 듣는 것(lasting)만 센다.
+        /// </summary>
+        private static bool IsReducedToZero(DamageData damage, BaseUnitEntity target, HashSet<EntityFact> lasting)
+            => damage.Modifiers.PercentMultipliersExtraList.Any(m => m.Value <= 0 && m.Fact != null && lasting.Contains(m.Fact))
+                || damage.Modifiers.PercentModifiersList
+                    .Where(m => m.Fact == null || m.Fact.Owner != target || lasting.Contains(m.Fact))
+                    .Sum(m => m.Value) <= NoDamageBonus;
 
         private static readonly FieldInfo _nullifyChances = typeof(WarhammerIncomingDamageNullifier)
             .GetField("m_NullifyChances", BindingFlags.NonPublic | BindingFlags.Instance);
