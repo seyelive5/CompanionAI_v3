@@ -221,7 +221,7 @@ namespace CompanionAI_v3.GameInterface
 
                             // 무기 아닌 공격성 능력 (사이킥 공격 등)
                             if (abilityData.Weapon != null) continue;
-                            if (!IsOffensiveAbility(abilityData)) continue;
+                            if (!IsDirectOffense(abilityData, includeDangerousAoE)) continue;
 
                             // 근접 스킬 제외
                             if (abilityData.IsMelee) continue;
@@ -268,7 +268,7 @@ namespace CompanionAI_v3.GameInterface
                         var abilityData = ability?.Data;
                         if (abilityData == null) continue;
 
-                        if (IsOffensiveAbility(abilityData))
+                        if (IsDirectOffense(abilityData, includeDangerousAoE))
                         {
                             // 원거리 전용은 최종 폴백에서도 근접 배제 (위 사이킥 패스와 동일 기준)
                             if (preference == RangePreference.PreferRanged && abilityData.IsMelee) continue;
@@ -298,6 +298,35 @@ namespace CompanionAI_v3.GameInterface
             }
 
             return null;
+        }
+
+        /// <summary>
+        /// 적에게 직접 쓰는 공격인가. 디버프·표식·버프는 적을 겨냥하더라도 주 공격이 아니다.
+        /// 아군도 맞을 수 있는 광역 공격(카시아의 응시 등)은 includeDangerousAoE 일 때만 인정한다.
+        /// </summary>
+        private static bool IsDirectOffense(AbilityData ability, bool includeDangerousAoE)
+        {
+            bool hitsAlliesToo = includeDangerousAoE && ability.Blueprint?.CanTargetEnemies == true && AbilityDatabase.IsDangerousAoE(ability);
+            if (!hitsAlliesToo && !IsOffensiveAbility(ability)) return false;
+
+            switch (AbilityDatabase.GetTiming(ability))
+            {
+                case AbilityTiming.Debuff:
+                case AbilityTiming.CrowdControl:
+                case AbilityTiming.Marker:
+                case AbilityTiming.PreCombatBuff:
+                case AbilityTiming.PreAttackBuff:
+                case AbilityTiming.PositionalBuff:
+                case AbilityTiming.Stratagem:
+                case AbilityTiming.Healing:
+                case AbilityTiming.Taunt:
+                case AbilityTiming.Reload:
+                case AbilityTiming.TurnEnding:
+                case AbilityTiming.FamiliarOnly:
+                    return false;
+                default:
+                    return true;
+            }
         }
 
         /// <summary>

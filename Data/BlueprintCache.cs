@@ -1,4 +1,5 @@
 using Kingmaker.Blueprints;
+using Kingmaker.Mechanics.Actions;
 using Kingmaker.UnitLogic.Abilities;
 using Kingmaker.UnitLogic.Abilities.Blueprints;
 using Kingmaker.UnitLogic.Abilities.Components;
@@ -417,6 +418,21 @@ namespace CompanionAI_v3.Data
                 _runActionCache[guid] = runAction;
             }
             return runAction;
+        }
+
+        /// <summary>맞은 대상을 다른 칸으로 옮길 수 있는 능력인가 (공포로 달아나게 하기, 밀치기 등).</summary>
+        public static bool DisplacesTarget(AbilityData ability)
+        {
+            var elements = ability?.Blueprint?.ElementsArray;
+            if (elements == null) return false;
+
+            foreach (var element in elements)
+            {
+                if (element is ContextActionMoveOutsideZone || element is ContextActionPush
+                    || element is ContextActionMoveFromCasterByLine || element is ContextActionMoveToCoverFromCaster)
+                    return true;
+            }
+            return false;
         }
 
         public static List<AbilityBlueprintInfo> GetByCategory(AbilityCategory category)

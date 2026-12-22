@@ -149,7 +149,7 @@ namespace CompanionAI_v3.Planning.Plans
                 //   이동 없이 가능한 다음 옵션이 있으면 채택, 없으면 도발 자체 스킵.
                 //   v3.111.13: 유지 이유 — "return null" 패턴 아님 (대체 옵션 선택 로직).
                 //   push-down 불가 — SmartTaunt의 tauntOptions 순회 컨텍스트에서만 의미.
-                if (situation.IsExtraTurn && bestOption != null && bestOption.RequiresMove)
+                if (situation.IsImmobileExtraTurn && bestOption != null && bestOption.RequiresMove)
                 {
                     Log.Planning.Info($"[Tank] SmartTaunt: Skip best option - extra turn + requires move (AP={situation.CurrentAP:F1}, MP={situation.CurrentMP:F1})");
                     bestOption = null;
@@ -325,7 +325,7 @@ namespace CompanionAI_v3.Planning.Plans
             {
                 actions.Add(selfAoEAction);
                 didPlanAttack = true;
-                ExcludePlannedAbilityGuid(selfAoEAction, situation, plannedAbilityGuids);
+                ExcludeSpentAttacks(selfAoEAction, actions, situation, plannedAbilityGuids);
                 Log.Planning.Info($"[Tank] Phase 4.8a: Self-Targeted AOE planned");
             }
 
@@ -338,7 +338,7 @@ namespace CompanionAI_v3.Planning.Plans
                 {
                     actions.Add(meleeAoEAction);
                     didPlanAttack = true;
-                    ExcludePlannedAbilityGuid(meleeAoEAction, situation, plannedAbilityGuids);
+                    ExcludeSpentAttacks(meleeAoEAction, actions, situation, plannedAbilityGuids);
                     Log.Planning.Info($"[Tank] Phase 4.8b: Melee AOE planned");
                 }
             }
@@ -392,7 +392,7 @@ namespace CompanionAI_v3.Planning.Plans
                     {
                         actions.Add(aoE);
                         didPlanAttack = true;
-                        ExcludePlannedAbilityGuid(aoE, situation, plannedAbilityGuids);
+                        ExcludeSpentAttacks(aoE, actions, situation, plannedAbilityGuids);
                         Log.Planning.Info($"[Tank] Phase 4.8c: Point-target AOE planned");
                     }
 
@@ -404,7 +404,7 @@ namespace CompanionAI_v3.Planning.Plans
                         {
                             actions.Add(unitAoE);
                             didPlanAttack = true;
-                            ExcludePlannedAbilityGuid(unitAoE, situation, plannedAbilityGuids);
+                            ExcludeSpentAttacks(unitAoE, actions, situation, plannedAbilityGuids);
                             Log.Planning.Info($"[Tank] Phase 4.8c: Unit-targeted AOE planned");
                         }
                     }
@@ -422,7 +422,7 @@ namespace CompanionAI_v3.Planning.Plans
                     actions.Add(aoEMoveAction);
                     actions.Add(aoEAttackAction);
                     didPlanAttack = true;
-                    ExcludePlannedAbilityGuid(aoEAttackAction, situation, plannedAbilityGuids);
+                    ExcludeSpentAttacks(aoEAttackAction, actions, situation, plannedAbilityGuids);
 
                     var moveDest = aoEMoveAction.MoveDestination ?? aoEMoveAction.Target?.Point;
                     if (moveDest.HasValue)
@@ -496,6 +496,7 @@ namespace CompanionAI_v3.Planning.Plans
             int attacksPlanned = 0;
 
             // ★ v3.19.2: APBudget.CanAfford()로 강제 — TurnEnding + Strategy 예약을 중앙 검증
+            ExcludeSpentAttacks(actions, situation, plannedAbilityGuids);
             while (budget.CanAfford(0, remainingAP) && situation.HasHittableEnemies && attacksPlanned < MAX_ATTACKS_PER_PLAN)
             {
                 // 앞서 뽑힌 공격이 돌진이면 다음 공격은 착지점에서 나간다
@@ -565,13 +566,7 @@ namespace CompanionAI_v3.Planning.Plans
                     }
                 }
 
-                // ★ v3.8.30: 적이 1명일 때는 능력도 제외하지 않음 (동일 능력으로 재공격 허용)
-                if (attackAction.Ability != null && situation.HittableEnemies.Count > 1)
-                {
-                    var guid = attackAction.Ability.Blueprint?.AssetGuid?.ToString();
-                    if (!string.IsNullOrEmpty(guid))
-                        plannedAbilityGuids.Add(guid);
-                }
+                ExcludeSpentAttacks(attackAction, actions, situation, plannedAbilityGuids);
             }
 
             // ★ v3.18.22: TurnEnding AP 복원

@@ -257,11 +257,19 @@ namespace CompanionAI_v3.GameInterface
         }
 
         /// <summary>
-        /// ★ v3.5.74: 무기 공격 유형 분류 (게임 API 기반 - 문자열 폴백 제거)
+        /// 근접/원거리를 가르는 무기 공격 유형.
+        /// 게임은 근접 단타도 SingleShot 으로, 근접 휩쓸기도 AoE 로 표시하므로 발사 방식보다 근접 여부를 먼저 본다.
         /// </summary>
         public static WeaponAttackType GetWeaponAttackType(AbilityData ability)
         {
             if (ability == null) return WeaponAttackType.Unknown;
+            if (ability.IsMelee && !IsGrenadeOrExplosive(ability)) return WeaponAttackType.Melee;
+            return GetDeliveryType(ability);
+        }
+
+        /// <summary>단발·점사·광역 같은 발사 방식. 근접 단타는 Single, 근접 휩쓸기는 Scatter 로 나온다.</summary>
+        private static WeaponAttackType GetDeliveryType(AbilityData ability)
+        {
 
             // ★ v3.5.74: v3.5.73 AttackCategory API 활용
             var category = CombatAPI.GetAttackCategory(ability);
@@ -312,7 +320,8 @@ namespace CompanionAI_v3.GameInterface
             List<BaseUnitEntity> allEnemies,
             List<BaseUnitEntity> allies)
         {
-            var attackType = GetWeaponAttackType(ability);
+            // 휩쓸기와 단타의 우선순위가 다르므로 근접 여부가 아니라 발사 방식으로 고른다.
+            var attackType = GetDeliveryType(ability);
             // ★ v3.5.98: 타일 단위 사용 (기존 5m → 4타일, 3m → 2타일)
             int enemiesNear = target != null ? CountEnemiesNearPosition(target.Position, allEnemies, 4f) : 1;
             int alliesNear = target != null ? CountAlliesNearEnemy(caster, target, allies, 2f) : 0;

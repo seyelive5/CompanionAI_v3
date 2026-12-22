@@ -255,6 +255,8 @@ namespace CompanionAI_v3.Planning.Plans
                 }
                 if (alreadyPlanned) continue;
 
+                if (IsSpentAfter(GetPlannedAbilities(actions), attack)) continue;
+
                 // 사용 가능 여부 검증
                 // v3.117.63: GetUnavailabilityReasons() 반환 IEnumerable → .Any() 사용
                 if (attack.GetUnavailabilityReasons().Any()) continue;

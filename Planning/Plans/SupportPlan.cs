@@ -214,7 +214,7 @@ namespace CompanionAI_v3.Planning.Plans
             if (situation.NearestEnemy != null
                 && !CombatAPI.IsTargetImmuneToDamage(situation.NearestEnemy, situation.Unit))
             {
-                var debuffAction = PlanDebuff(situation, situation.NearestEnemy, ref remainingAP);
+                var debuffAction = PlanDebuff(situation, situation.NearestEnemy, ref remainingAP, attackFollows: situation.HasHittableEnemies);
                 if (debuffAction != null)
                 {
                     actions.Add(debuffAction);
@@ -277,7 +277,7 @@ namespace CompanionAI_v3.Planning.Plans
                     {
                         actions.Add(aoE);
                         didPlanAttack = true;
-                        ExcludePlannedAbilityGuid(aoE, situation, plannedAbilityGuids);
+                        ExcludeSpentAttacks(aoE, actions, situation, plannedAbilityGuids);
                         Log.Planning.Info($"[Support] Phase 5.5: Point-target AOE planned");
                     }
 
@@ -289,7 +289,7 @@ namespace CompanionAI_v3.Planning.Plans
                         {
                             actions.Add(unitAoE);
                             didPlanAttack = true;
-                            ExcludePlannedAbilityGuid(unitAoE, situation, plannedAbilityGuids);
+                            ExcludeSpentAttacks(unitAoE, actions, situation, plannedAbilityGuids);
                             Log.Planning.Info($"[Support] Phase 5.5b: Unit-targeted AOE planned");
                         }
                     }
@@ -307,7 +307,7 @@ namespace CompanionAI_v3.Planning.Plans
                     actions.Add(aoEMoveAction);
                     actions.Add(aoEAttackAction);
                     didPlanAttack = true;
-                    ExcludePlannedAbilityGuid(aoEAttackAction, situation, plannedAbilityGuids);
+                    ExcludeSpentAttacks(aoEAttackAction, actions, situation, plannedAbilityGuids);
 
                     var moveDest = aoEMoveAction.MoveDestination ?? aoEMoveAction.Target?.Point;
                     if (moveDest.HasValue)
@@ -372,6 +372,7 @@ namespace CompanionAI_v3.Planning.Plans
             var rangedContext = new AttackPhaseContext { ExcludeMelee = true };
 
             // ★ v3.19.2: APBudget.CanAfford()로 강제 — TurnEnding + Strategy 예약을 중앙 검증
+            ExcludeSpentAttacks(actions, situation, plannedAbilityGuids);
             while (budget.CanAfford(0, remainingAP) && situation.HasHittableEnemies && attacksPlanned < MAX_ATTACKS_PER_PLAN)
             {
                 // 앞서 뽑힌 공격이 돌진이면 다음 공격은 착지점에서 나간다
@@ -406,13 +407,7 @@ namespace CompanionAI_v3.Planning.Plans
                     }
                 }
 
-                // ★ v3.8.30: 적이 1명일 때는 능력도 제외하지 않음 (동일 능력으로 재공격 허용)
-                if (attackAction.Ability != null && situation.HittableEnemies.Count > 1)
-                {
-                    var guid = attackAction.Ability.Blueprint?.AssetGuid?.ToString();
-                    if (!string.IsNullOrEmpty(guid))
-                        plannedAbilityGuids.Add(guid);
-                }
+                ExcludeSpentAttacks(attackAction, actions, situation, plannedAbilityGuids);
             }
 
             // ★ v3.19.2: TurnEnding AP 복원 불필요 — budget.CanAfford()가 예약을 내부 처리
@@ -585,7 +580,7 @@ namespace CompanionAI_v3.Planning.Plans
             // ★ v3.9.22: GapCloser는 MP 없이도 진입 허용 (AP 기반 이동)
             // ★ v3.111.13: ExtraTurn 가드 유지 — PlanMoveOrGapCloser는 push-down 대상 아님
             //   (5개 호출부 중 일부는 일반 턴 approach에 필수이므로 blanket gate 금지).
-            else if (!situation.IsExtraTurn && !hasMoveInPlan && needsMovement && ((canMove && remainingMP > 0) || hasGapClosers))
+            else if (!situation.IsImmobileExtraTurn && !hasMoveInPlan && needsMovement && ((canMove && remainingMP > 0) || hasGapClosers))
             {
                 Log.Planning.Info($"[Support] Phase 9: Trying move (attack planned={didPlanAttack}, predictedMP={remainingMP:F1})");
                 // ★ v3.0.90: 공격 실패 시 forceMove=true로 이동 강제
@@ -740,7 +735,7 @@ namespace CompanionAI_v3.Planning.Plans
             if (remainingMP <= 0) return null;
             // ★ v3.111.13: 임시턴 스킵 — AP/MP 부족으로 이동 실패 → fallback 버그.
             //   v3.111.9 sprinkle(Phase 9) push-down.
-            if (situation.IsExtraTurn)
+            if (situation.IsImmobileExtraTurn)
             {
                 if (Main.IsDebugEnabled) Log.Planning.Debug($"[Support] PlanMoveTowardAllies: skip (extra turn)");
                 return null;

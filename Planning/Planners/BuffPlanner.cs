@@ -806,7 +806,7 @@ namespace CompanionAI_v3.Planning.Planners
         /// <summary>
         /// 디버프 계획
         /// </summary>
-        public static PlannedAction PlanDebuff(Situation situation, BaseUnitEntity target, ref float remainingAP, string roleName, HashSet<string> plannedGuids = null)
+        public static PlannedAction PlanDebuff(Situation situation, BaseUnitEntity target, ref float remainingAP, string roleName, HashSet<string> plannedGuids = null, bool attackFollows = false)
         {
             var debuffs = situation.AvailableDebuffs;
             if (debuffs.Count == 0) return null;
@@ -824,6 +824,12 @@ namespace CompanionAI_v3.Planning.Planners
                 if (plannedGuids != null && plannedGuids.Contains(debuffGuid)) continue;
 
                 if (AllyStateCache.HasBuff(target, debuff)) continue;
+
+                if (attackFollows && BlueprintCache.DisplacesTarget(debuff))
+                {
+                    if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] Debuff {debuff.Name} deferred: would move the target before the attack");
+                    continue;
+                }
 
                 // ★ v3.26.0: CC 저항률 체크 — 고저항 적에게 CC 스킬 억제
                 var classData = CombatAPI.GetClassificationData(debuff);

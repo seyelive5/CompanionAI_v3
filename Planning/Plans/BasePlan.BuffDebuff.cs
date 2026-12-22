@@ -71,8 +71,9 @@ namespace CompanionAI_v3.Planning.Plans
         protected PlannedAction PlanUltimate(Situation situation, ref float remainingAP)
             => BuffPlanner.PlanUltimate(situation, ref remainingAP, RoleName);
 
-        protected PlannedAction PlanDebuff(Situation situation, BaseUnitEntity target, ref float remainingAP)
-            => BuffPlanner.PlanDebuff(situation, target, ref remainingAP, RoleName, _plannedBuffGuids);
+        /// <param name="attackFollows">뒤이어 이 적들을 공격할 계획이면 true — 대상을 자리에서 옮기는 디버프는 미룬다.</param>
+        protected PlannedAction PlanDebuff(Situation situation, BaseUnitEntity target, ref float remainingAP, bool attackFollows = false)
+            => BuffPlanner.PlanDebuff(situation, target, ref remainingAP, RoleName, _plannedBuffGuids, attackFollows);
 
         protected PlannedAction PlanMarker(Situation situation, BaseUnitEntity target, ref float remainingAP)
             => BuffPlanner.PlanMarker(situation, target, ref remainingAP, RoleName);
@@ -280,6 +281,7 @@ namespace CompanionAI_v3.Planning.Plans
 
                 // ★ v3.7.87: 턴 전달 능력인지 확인 (쳐부숴라 등)
                 bool isTurnGrant = AbilityDatabase.IsTurnGrantAbility(buff);
+                bool isMoveOnlyTurn = isTurnGrant && AbilityDatabase.IsMoveOnlyTurnGrant(buff);
 
                 // ★ v3.28.0: Officer BringItDown → 캐리 유닛 최우선
                 // BringItDown은 아군에게 사용하는 공격 강화 버프 → DPS 캐리에게 집중
@@ -337,6 +339,12 @@ namespace CompanionAI_v3.Planning.Plans
                         continue;
                     }
 
+                    if (isMoveOnlyTurn && !GainsFromMoveOnlyTurn(target, situation.Enemies))
+                    {
+                        if (Main.IsDebugEnabled) Log.Planning.Debug($"[{RoleName}] Skip {buff.Name} -> {target.CharacterName}: already where it needs to be");
+                        continue;
+                    }
+
                     // ★ v3.8.16: 턴 전달 능력이 이미 이 턴에 계획된 대상에게 중복 사용 방지
                     // 같은 계획 단계에서 같은 대상에게 여러 번 쳐부숴라 계획 방지
                     if (isTurnGrant && tracking != null && tracking.TurnGrantTargets.Contains(targetId))
@@ -366,6 +374,31 @@ namespace CompanionAI_v3.Planning.Plans
 
             return null;
         }
+
+        /// <summary>
+        /// 이동력만 주고 AP 는 주지 않는 추가 턴이 이 아군에게 쓸모 있나.
+        /// 근접 유닛은 아직 적에게 붙지 못했을 때, 원거리 유닛은 적이 너무 가까울 때만 얻는 것이 있다.
+        /// </summary>
+        private static bool GainsFromMoveOnlyTurn(BaseUnitEntity ally, List<BaseUnitEntity> enemies)
+        {
+            float nearest = float.MaxValue;
+            foreach (var enemy in enemies)
+            {
+                if (enemy == null || enemy.LifeState.IsDead) continue;
+                nearest = System.Math.Min(nearest, CombatCache.GetDistanceInTiles(ally, enemy));
+            }
+            if (nearest == float.MaxValue) return false;
+
+            var preference = CombatAPI.GetRangePreference(ally);
+            bool ranged = preference == RangePreference.PreferRanged
+                || (preference == RangePreference.Adaptive && CombatAPI.HasRangedWeapon(ally) && !CombatAPI.HasMeleeWeapon(ally));
+            if (!ranged) return nearest > MELEE_CONTACT_TILES;
+
+            // 산탄·지팡이는 최소 안전 거리가 0 이지만, 적이 바로 붙어 있으면 물러날 이유가 있다.
+            return nearest < System.Math.Max(CombatAPI.GetWeaponRangeProfile(ally).ClampedMinSafeDistance, MELEE_CONTACT_TILES);
+        }
+
+        private const float MELEE_CONTACT_TILES = 2f;
 
         /// <summary>이 계획에 이미 든 버프를 쓰고 나면 buff 가 재사용 대기에 걸리는가.</summary>
         private static bool IsOnPlannedCooldown(AbilityData buff, string buffGuid)

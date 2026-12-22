@@ -16,6 +16,7 @@ using Kingmaker.Pathfinding;                     // CustomGraphHelper (Flanking)
 using Kingmaker.RuleSystem;                      // Rulebook (Hit Chance)
 using Kingmaker.RuleSystem.Rules;                // RuleCalculateHitChances (Hit Chance)
 using Kingmaker.UnitLogic.Abilities;             // AbilityData
+using Kingmaker.UnitLogic.Mechanics.Actions;     // ContextActionAttackWithFirstWeaponAbility
 using Kingmaker.UnitLogic.Parts;                 // WarhammerCombatSide (Flanking)
 using Kingmaker.Utility;                         // TargetWrapper
 using Kingmaker.View.Covers;                     // LosCalculations (Hit Chance CoverType)
@@ -127,6 +128,8 @@ namespace CompanionAI_v3.GameInterface
 
                 // ★ 게임 API: AbilityDataHelper.GetDamagePrediction()
                 var prediction = ability.GetDamagePrediction(target, caster.Position, null);
+                if (prediction == null || prediction.MaxDamage <= 0)
+                    prediction = FindDeliveredWeaponAttack(ability, caster)?.GetDamagePrediction(target, caster.Position, null) ?? prediction;
                 if (prediction == null) return (0, 0, 0);
 
                 return (prediction.MinDamage, prediction.MaxDamage, prediction.Penetration);
@@ -142,6 +145,26 @@ namespace CompanionAI_v3.GameInterface
                 else if (Main.IsDebugEnabled) Log.Engine.Error(ex, $"[CombatAPI] GetDamagePrediction error");
                 return (0, 0, 0);
             }
+        }
+
+        /// <summary>
+        /// 순간이동 후 무기로 베는 증강(워프 베기)처럼 무기 공격을 대신 실행하는 능력의 그 무기 공격.
+        /// 게임의 피해 예측은 이런 능력의 전달 단계 안쪽을 보지 않아 0 을 돌려준다.
+        /// 무기를 고르는 규칙은 ContextActionAttackWithFirstWeaponAbility.GetAbility 와 같다.
+        /// </summary>
+        private static AbilityData FindDeliveredWeaponAttack(AbilityData ability, BaseUnitEntity caster)
+        {
+            var elements = ability.Blueprint?.ElementsArray;
+            if (elements == null) return null;
+
+            foreach (var element in elements)
+            {
+                if (!(element is ContextActionAttackWithFirstWeaponAbility attack)) continue;
+                var weapon = attack.useSecondWeapon ? caster.GetSecondaryHandWeapon() : caster.GetFirstWeapon();
+                var delivered = (weapon?.Shield?.Abilities ?? weapon?.Abilities)?.FirstOrDefault()?.Data;
+                if (delivered != null && delivered.Blueprint != ability.Blueprint) return delivered;
+            }
+            return null;
         }
 
         /// <summary>

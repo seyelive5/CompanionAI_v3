@@ -502,7 +502,7 @@ namespace CompanionAI_v3.Planning.Plans
                 {
                     actions.Add(meleeAoEAction);
                     didPlanAttack = true;
-                    ExcludePlannedAbilityGuid(meleeAoEAction, situation, plannedAbilityGuids);
+                    ExcludeSpentAttacks(meleeAoEAction, actions, situation, plannedAbilityGuids);
                     Log.Planning.Info($"[DPS] Phase 4.3b: Melee AOE planned");
                 }
             }
@@ -561,7 +561,7 @@ namespace CompanionAI_v3.Planning.Plans
                     {
                         actions.Add(aoE);
                         didPlanAttack = true;
-                        ExcludePlannedAbilityGuid(aoE, situation, plannedAbilityGuids);
+                        ExcludeSpentAttacks(aoE, actions, situation, plannedAbilityGuids);
                         Log.Planning.Info($"[DPS] Phase 4.4: Point-target AOE planned{(effPos.HasValue ? " (from destination)" : "")}");
                     }
 
@@ -573,7 +573,7 @@ namespace CompanionAI_v3.Planning.Plans
                         {
                             actions.Add(unitAoE);
                             didPlanAttack = true;
-                            ExcludePlannedAbilityGuid(unitAoE, situation, plannedAbilityGuids);
+                            ExcludeSpentAttacks(unitAoE, actions, situation, plannedAbilityGuids);
                             Log.Planning.Info($"[DPS] Phase 4.4b: Unit-targeted AOE planned{(effPos.HasValue ? " (from destination)" : "")}");
                         }
                     }
@@ -592,7 +592,7 @@ namespace CompanionAI_v3.Planning.Plans
                     actions.Add(aoEMoveAction);
                     actions.Add(aoEAttackAction);
                     didPlanAttack = true;
-                    ExcludePlannedAbilityGuid(aoEAttackAction, situation, plannedAbilityGuids);
+                    ExcludeSpentAttacks(aoEAttackAction, actions, situation, plannedAbilityGuids);
 
                     var moveDest = aoEMoveAction.MoveDestination ?? aoEMoveAction.Target?.Point;
                     if (moveDest.HasValue)
@@ -745,7 +745,7 @@ namespace CompanionAI_v3.Planning.Plans
                 situation.AvailableDebuffs.Count > 0 && situation.NearestEnemy != null
                 && !CombatAPI.IsTargetImmuneToDamage(situation.BestTarget ?? situation.NearestEnemy, situation.Unit))
             {
-                var preAttackDebuff = PlanDebuff(situation, situation.BestTarget ?? situation.NearestEnemy, ref remainingAP);
+                var preAttackDebuff = PlanDebuff(situation, situation.BestTarget ?? situation.NearestEnemy, ref remainingAP, attackFollows: situation.HasHittableEnemies);
                 if (preAttackDebuff != null)
                 {
                     actions.Add(preAttackDebuff);
@@ -781,6 +781,7 @@ namespace CompanionAI_v3.Planning.Plans
             // AttackPlanner.PlanAttack()이 GetEffectiveAPCost()로 AP 체크하므로 안전
             // ★ v3.19.2: APBudget.CanAfford()로 강제 — TurnEnding + Strategy 예약을 중앙 검증
             // 기존 수동 remainingAP -= turnEndingReservedAP 패턴 → CanAfford() 단일 체크로 교체
+            ExcludeSpentAttacks(actions, situation, plannedAbilityGuids);
             while (budget.CanAfford(0, remainingAP) && situation.HasHittableEnemies && attacksPlanned < MAX_ATTACKS_PER_PLAN)
             {
                 // 앞서 뽑힌 공격이 돌진이면 다음 공격은 착지점에서 나간다
@@ -878,14 +879,7 @@ namespace CompanionAI_v3.Planning.Plans
                     }
                 }
 
-                // ★ v3.8.30: 적이 1명일 때는 능력도 제외하지 않음 (동일 능력으로 재공격 허용)
-                // 기존 로직은 타겟만 제외했지만 능력은 항상 제외 → 주력 공격 1개인 캐릭터가 한 번만 공격
-                if (attackAction.Ability != null && situation.HittableEnemies.Count > 1)
-                {
-                    var guid = attackAction.Ability.Blueprint?.AssetGuid?.ToString();
-                    if (!string.IsNullOrEmpty(guid))
-                        plannedAbilityGuids.Add(guid);
-                }
+                ExcludeSpentAttacks(attackAction, actions, situation, plannedAbilityGuids);
             }
 
             // ★ v3.19.2: TurnEnding AP 복원 불필요 — budget.CanAfford()가 예약을 내부 처리
@@ -1083,7 +1077,7 @@ namespace CompanionAI_v3.Planning.Plans
             //   v3.111.13: 유지 이유 — 이 분기는 PlanMoveOrGapCloser(gap-closer 포함)를 호출하는데
             //   PlanMoveOrGapCloser는 5개 호출부 중 일반 턴 approach에 필수인 경로가 있어
             //   blanket push-down 금지. 본 분기만 ExtraTurn에서 스킵.
-            if (situation.IsExtraTurn && !hasMoveInPlan && needsMovement)
+            if (situation.IsImmobileExtraTurn && !hasMoveInPlan && needsMovement)
             {
                 Log.Planning.Info($"[DPS] Phase 8: Skip reposition — extra turn (AP={situation.CurrentAP:F1}, MP={situation.CurrentMP:F1})");
             }

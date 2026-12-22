@@ -1407,6 +1407,9 @@ namespace CompanionAI_v3.Data
             return false;
         }
 
+        /// <summary>이동력만 주고 AP 는 주지 않는 추가 턴 부여인가 (LeaderMove_Ability: GrantedAP=0).</summary>
+        public static bool IsMoveOnlyTurnGrant(AbilityData ability) => GetGuid(ability) == "cb64551ce0234a85880bd0d8da91637f";
+
         /// <summary>
         /// ★ v3.7.65: 방어 태세 능력인지 확인 (StalwartDefense, DefensiveStance, Bulwark, Overwatch 등)
         /// 키워드 매칭 제거 → GUID 데이터베이스 플래그 기반 확인

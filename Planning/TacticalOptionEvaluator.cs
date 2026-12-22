@@ -412,10 +412,29 @@ namespace CompanionAI_v3.Planning
                 return option;
             }
 
-            option.DestinationNode = bestPosition.Node;
-            option.DestinationPosition = bestPosition.Position;
             option.HittableEnemyCount = bestPosition.HittableEnemyCount;
             option.IsViable = true;
+
+            // 지금 선 칸이 가장 좋다면 이동할 것이 없다. 제자리 공격과 공격 후 후퇴는 다른 두 옵션이 비교한다.
+            bool staysInPlace = bestPosition.Node == unit.Position.GetNearestNodeXZ();
+            if (staysInPlace && currentHittable > 0)
+            {
+                option.IsViable = false;
+                option.Score = -1000f;
+                option.Reason = "Already at the best position";
+                return option;
+            }
+
+            if (staysInPlace)
+            {
+                // 여기서 닿는 공격이 DangerousAoE 뿐이라 다른 두 옵션이 빠진 경우.
+                option.Strategy = TacticalStrategy.AttackFromCurrent;
+            }
+            else
+            {
+                option.DestinationNode = bestPosition.Node;
+                option.DestinationPosition = bestPosition.Position;
+            }
 
             // 스코어 계산
             // ★ v3.9.50: MoveToAttack 점수 개선
@@ -424,7 +443,7 @@ namespace CompanionAI_v3.Planning
             float hittableScore = bestPosition.HittableEnemyCount * W_HITTABLE;
             float improvementBonus = (bestPosition.HittableEnemyCount - currentHittable) * W_HITTABLE_IMPROVEMENT;
             float positionQuality = bestPosition.TotalScore * 0.8f;
-            float moveCost = -W_MOVE_COST;
+            float moveCost = staysInPlace ? 0f : -W_MOVE_COST;
 
             // hittable 감소 시에만 페널티 (같으면 중립 - 위치 개선 이동 허용)
             if (bestPosition.HittableEnemyCount < currentHittable)
@@ -441,7 +460,7 @@ namespace CompanionAI_v3.Planning
 
             // ★ v3.24.0: Overwatch 구역 내 이동 페널티
             // 현재 Overwatch 구역 안에 있으면 이동 시 Overwatch 공격 트리거
-            if (situation.IsInEnemyOverwatchZone && situation.EnemyOverwatchCount > 0)
+            if (!staysInPlace && situation.IsInEnemyOverwatchZone && situation.EnemyOverwatchCount > 0)
             {
                 float owPenalty = situation.EnemyOverwatchCount * SC.OverwatchMovePenalty;
                 option.Score -= owPenalty;

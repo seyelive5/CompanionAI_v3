@@ -20,7 +20,7 @@ namespace CompanionAI_v3.GameInterface
     /// AP 기반 추측 대신 게임 이벤트 활용
     /// </summary>
     public class TurnEventHandler : ITurnStartHandler, ITurnEndHandler,
-        IInterruptTurnStartHandler, IInterruptTurnEndHandler, ITurnBasedModeHandler, IDamageHandler, IUnitDeathHandler
+        IInterruptTurnStartHandler, IInterruptTurnEndHandler, ITurnBasedModeHandler, ITurnBasedModeResumeHandler, IDamageHandler, IUnitDeathHandler
     {
         private static TurnEventHandler _instance;
         private bool _isSubscribed = false;
@@ -215,31 +215,47 @@ namespace CompanionAI_v3.GameInterface
             else
             {
                 Log.Engine.Info("[TurnEventHandler] Combat started");
+                PrepareCombat();
+            }
+        }
 
-                // ★ v3.111.19 Phase D.5: Defense-in-depth — combat end cleanup이 누락되는 경로
-                //   (게임 crash, save/load, 비정상 종료 등)에서 stale cache 방지.
-                //   정상 흐름에서는 OnCombatEnd → ClearPool에서 이미 Clear됨.
-                EnemyMoveCache.Clear();
+        /// <summary>
+        /// ITurnBasedModeResumeHandler - 전투 중 저장을 불러오면 게임은 "전투 시작" 대신 이것만 보낸다.
+        /// 컷신 등으로 턴 컨트롤러가 다시 켜질 때도 오므로 이미 진행 중인 전투의 기록은 지우지 않는다.
+        /// </summary>
+        public void HandleTurnBasedModeResumed()
+        {
+            if (!Main.Enabled || TeamBlackboard.Instance.IsCombatActive) return;
 
-                // ★ v3.82.0: LLM Scorer Cache + Pre-compute 초기화
-                Planning.LLM.LLMScorerCache.Clear();
-                Planning.LLM.LLMPreCompute.Clear();
+            Log.Engine.Info("[TurnEventHandler] Combat resumed from a save");
+            PrepareCombat();
+        }
 
-                // ★ v3.2.10: TeamBlackboard 초기화
-                TeamBlackboard.Instance.InitializeCombat();
+        private static void PrepareCombat()
+        {
+            // ★ v3.111.19 Phase D.5: Defense-in-depth — combat end cleanup이 누락되는 경로
+            //   (게임 crash, save/load, 비정상 종료 등)에서 stale cache 방지.
+            //   정상 흐름에서는 OnCombatEnd → ClearPool에서 이미 Clear됨.
+            EnemyMoveCache.Clear();
 
-                // ★ v3.7.62: BattlefieldGrid 초기화 - 전장 맵 구조 캐싱
-                try
-                {
-                    var allUnits = Game.Instance?.TurnController?.AllUnits?
-                        .OfType<BaseUnitEntity>()
-                        .ToList() ?? new System.Collections.Generic.List<BaseUnitEntity>();
-                    BattlefieldGrid.Instance.InitializeFromCombat(allUnits);
-                }
-                catch (System.Exception ex)
-                {
-                    Log.Engine.Error($"[TurnEventHandler] BattlefieldGrid init failed: {ex.Message}");
-                }
+            // ★ v3.82.0: LLM Scorer Cache + Pre-compute 초기화
+            Planning.LLM.LLMScorerCache.Clear();
+            Planning.LLM.LLMPreCompute.Clear();
+
+            // ★ v3.2.10: TeamBlackboard 초기화
+            TeamBlackboard.Instance.InitializeCombat();
+
+            // ★ v3.7.62: BattlefieldGrid 초기화 - 전장 맵 구조 캐싱
+            try
+            {
+                var allUnits = Game.Instance?.TurnController?.AllUnits?
+                    .OfType<BaseUnitEntity>()
+                    .ToList() ?? new System.Collections.Generic.List<BaseUnitEntity>();
+                BattlefieldGrid.Instance.InitializeFromCombat(allUnits);
+            }
+            catch (System.Exception ex)
+            {
+                Log.Engine.Error($"[TurnEventHandler] BattlefieldGrid init failed: {ex.Message}");
             }
         }
 

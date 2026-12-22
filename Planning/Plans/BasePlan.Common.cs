@@ -17,16 +17,54 @@ namespace CompanionAI_v3.Planning.Plans
         #region Common Methods (not delegated)
 
         /// <summary>
-        /// AoE phase 에서 계획된 능력의 GUID 를 공격 제외 목록에 등록 — Phase 5 공격 루프가
-        /// 같은 턴에 동일 AoE 를 다시 선택하는 중복 시전 방지.
-        /// 단일 hittable 적일 때는 동일 능력 재공격 허용 정책(Phase 5 루프와 동일 기준)에 따라 등록하지 않음.
+        /// 방금 계획한 공격 때문에 이번 계획에서 더 쓰지 않을 공격을 제외 목록에 넣는다.
+        /// 공격할 적이 여럿이면 다른 공격도 쓰도록 같은 공격을 되풀이하지 않는다.
         /// </summary>
-        protected static void ExcludePlannedAbilityGuid(PlannedAction action, Situation situation, HashSet<string> excludeAbilityGuids)
+        /// <param name="actions">방금 계획한 공격까지 들어 있는 계획.</param>
+        protected static void ExcludeSpentAttacks(PlannedAction action, List<PlannedAction> actions, Situation situation, HashSet<string> excludeAbilityGuids)
         {
             if (action?.Ability == null || excludeAbilityGuids == null) return;
-            if (situation.HittableEnemies.Count <= 1) return;
-            string guid = action.Ability.Blueprint?.AssetGuid?.ToString();
-            if (!string.IsNullOrEmpty(guid)) excludeAbilityGuids.Add(guid);
+
+            if (situation.HittableEnemies.Count > 1) AddGuid(action.Ability, excludeAbilityGuids);
+            ExcludeSpentAttacks(actions, situation, excludeAbilityGuids);
+        }
+
+        /// <summary>지금까지의 계획(킬 시퀀스·마무리 포함)을 실행하고 나면 쓸 수 없는 공격을 제외 목록에 넣는다.</summary>
+        protected static void ExcludeSpentAttacks(List<PlannedAction> actions, Situation situation, HashSet<string> excludeAbilityGuids)
+        {
+            var used = GetPlannedAbilities(actions);
+            if (used.Count == 0) return;
+
+            foreach (var attack in situation.AvailableAttacks)
+            {
+                if (IsSpentAfter(used, attack)) AddGuid(attack, excludeAbilityGuids);
+            }
+        }
+
+        protected static List<AbilityData> GetPlannedAbilities(List<PlannedAction> actions)
+        {
+            var abilities = new List<AbilityData>(actions.Count);
+            foreach (var planned in actions)
+            {
+                if (planned.Ability != null) abilities.Add(planned.Ability);
+            }
+            return abilities;
+        }
+
+        /// <summary>used 를 차례로 쓰고 나면 재사용 대기(같은 그룹의 공유 대기 포함)에 걸리고 남은 보너스 사용도 없는가.</summary>
+        protected static bool IsSpentAfter(List<AbilityData> used, AbilityData attack)
+        {
+            foreach (var ability in used)
+            {
+                if (CombatAPI.PutsOnCooldown(ability, attack)) return !CombatAPI.HasBonusUseAfter(used, attack);
+            }
+            return false;
+        }
+
+        private static void AddGuid(AbilityData ability, HashSet<string> guids)
+        {
+            string guid = ability?.Blueprint?.AssetGuid?.ToString();
+            if (!string.IsNullOrEmpty(guid)) guids.Add(guid);
         }
 
         /// <summary>

@@ -55,6 +55,9 @@ namespace CompanionAI_v3.Core
         /// <summary>현재 처리 중인 유닛 ID</summary>
         private string _currentUnitId;
 
+        // 지금 여러 프레임에 나눠 계산 중인 위치 탐색
+        private MovementAPI.RangedPositionSearch _activePrecompute;
+
         /// <summary>★ v3.5.00: 마지막으로 처리한 라운드 (TeamBlackboard.OnRoundStart 호출용)</summary>
         private int _lastProcessedRound = -1;
 
@@ -253,8 +256,9 @@ namespace CompanionAI_v3.Core
             if (turnState.PrecomputeFrames == 0 || turnState.PrecomputeState?.IsDiscarded == true)
                 turnState.PrecomputeState = Planning.TacticalOptionEvaluator.BeginPrecompute(turnState.PendingSituation);
 
-            bool done = turnState.PrecomputeState == null
-                || turnState.PrecomputeState.Step(Settings.SC.FrameSpreadBudgetMs);
+            _activePrecompute = turnState.PrecomputeState;
+            MachineSpirit.CoroutineRunner.EnsureInstance();  // OnFrame 을 불러 주는 오브젝트 (Machine Spirit 을 꺼도 필요)
+            bool done = _activePrecompute == null || _activePrecompute.StepOncePerFrame(Settings.SC.FrameSpreadBudgetMs);
 
             turnState.PrecomputeFrames++;
 
@@ -262,6 +266,7 @@ namespace CompanionAI_v3.Core
             {
                 if (!done)
                     Log.Engine.Warn($"[Orchestrator] {unitName}: Precompute timeout ({turnState.PrecomputeFrames}f) — proceeding to plan");
+                _activePrecompute = null;
                 turnState.PrecomputeState = null;
                 turnState.PrecomputeFrames = 0;
                 turnState.CurrentComputePhase = ComputePhase.WaitingForPlan;
@@ -269,6 +274,34 @@ namespace CompanionAI_v3.Core
             }
 
             return ExecutionResult.Waiting("Precomputing positions");
+        }
+
+        /// <summary>
+        /// 화면 프레임마다 호출된다. 게임은 AI 를 몇 프레임에 한 번만 부르므로, 그 사이 프레임에도 위치 탐색을
+        /// 이어서 계산해야 턴 시작을 기다리는 시간이 줄어든다.
+        /// </summary>
+        public void OnFrame()
+        {
+            var search = _activePrecompute;
+            if (search == null) return;
+            // 다른 유닛의 턴(끼어든 추가 턴 포함)이 되면 멈춘다. 이어 갈 필요가 있으면 PrecomputePhase 가 다시 건다.
+            bool isUnitsTurn = Game.Instance?.TurnController?.CurrentUnit == search.Unit;
+            if (!Main.Enabled || !isUnitsTurn || search.Done || search.IsDiscarded)
+            {
+                _activePrecompute = null;
+                return;
+            }
+
+            try
+            {
+                search.StepOncePerFrame(Settings.SC.FrameSpreadBudgetMs);
+            }
+            catch (Exception ex)
+            {
+                // 매 프레임 되풀이되지 않게 놓아준다. 남은 계산은 AI 틱(PrecomputePhase)이 이어 간다.
+                _activePrecompute = null;
+                Log.Engine.Error(ex, "[Orchestrator] Position search step failed");
+            }
         }
 
         /// <summary>
@@ -1635,7 +1668,9 @@ namespace CompanionAI_v3.Core
                     .ToList();
                 if (allUnits != null && allUnits.Count > 0)
                 {
-                    Analysis.BattlefieldGrid.Instance.ExpandIfNeeded(allUnits);
+                    var grid = Analysis.BattlefieldGrid.Instance;
+                    if (grid.IsValid) grid.ExpandIfNeeded(allUnits);
+                    else grid.InitializeFromCombat(allUnits);
                 }
             }
             catch (Exception ex)
@@ -1762,6 +1797,7 @@ namespace CompanionAI_v3.Core
             CombatReportCollector.Instance.OnCombatEnd("Victory");
             _turnStates.Clear();
             _suspendedTurnStates.Clear();
+            _activePrecompute = null;
             ClearTurnCaches();
             _currentUnitId = null;
             _lastProcessedRound = -1;  // ★ v3.5.00: 라운드 추적 초기화

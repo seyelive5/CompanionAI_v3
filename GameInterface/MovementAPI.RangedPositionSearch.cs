@@ -78,9 +78,6 @@ namespace CompanionAI_v3.GameInterface
                 score.AttackScore = (score.HasLosToEnemy ? 20f : 0f) + GetHittableBonus(score.HittableEnemyCount);
         }
 
-        private static bool CanHurtAllies(AbilityData attack) =>
-            attack?.Blueprint?.CanTargetFriends == true || AbilityDatabase.IsDangerousAoE(attack);
-
         /// <summary>
         /// 원거리 공격 위치 탐색 한 건. 후보 칸 평가와 후처리를 모두 시간 예산 단위로 나눠 진행할 수 있으며,
         /// 칸끼리 독립적으로 계산하므로 나눠도 결과는 같다.
@@ -123,6 +120,7 @@ namespace CompanionAI_v3.GameInterface
             private long aoeTicks;
             private long longestStepTicks;
             private int steps;
+            private int lastStepFrame = -1;
 
             private struct RangedAoE
             {
@@ -131,6 +129,7 @@ namespace CompanionAI_v3.GameInterface
             }
 
             internal BestPositionKey Key { get; }
+            internal BaseUnitEntity Unit => unit;
             public bool Done { get; private set; }
 
             /// <summary>끝나기 전에 캐시가 비워졌거나 다른 탐색으로 바뀌어 더 진행할 의미가 없는가.</summary>
@@ -168,8 +167,16 @@ namespace CompanionAI_v3.GameInterface
                 return Best?.Clone();
             }
 
+            /// <summary>이번 화면 프레임에 아직 계산하지 않았으면 budgetMs 만큼 계산한다. 탐색이 끝났으면 true.</summary>
+            public bool StepOncePerFrame(float budgetMs)
+            {
+                if (Done || lastStepFrame == Time.frameCount) return Done;
+                lastStepFrame = Time.frameCount;
+                return Step(budgetMs);
+            }
+
             /// <summary>budgetMs 만큼 계산한다. 탐색이 끝났으면 true.</summary>
-            public bool Step(float budgetMs)
+            private bool Step(float budgetMs)
             {
                 if (Done) return true;
 
@@ -265,17 +272,16 @@ namespace CompanionAI_v3.GameInterface
                 }
 
                 rangedAoEs = CollectRangedAoEs();
-                if (CanHurtAllies(primaryAttack) || rangedAoEs.Count > 0)
-                    allies = CombatAPI.GetAllies(unit);
+                allies = CombatAPI.GetAllies(unit);
             }
 
             private List<RangedAoE> CollectRangedAoEs()
             {
                 var result = new List<RangedAoE>();
-                var abilities = CombatAPI.GetAvailableAbilities(unit);
-                if (abilities == null) return result;
+                // 분석기가 공격으로 분류한 것만 센다. 전체 능력에서 고르면 버프 구역·표식까지 "적을 여럿 맞히는 공격"이 된다.
+                if (situation?.AvailableAttacks == null) return result;
 
-                foreach (var ability in abilities)
+                foreach (var ability in situation.AvailableAttacks)
                 {
                     if (ability == null || ability.IsMelee) continue;
                     if (!ability.IsAOE && !CombatAPI.IsBurstAttack(ability) && !CombatAPI.IsScatterAttack(ability)) continue;

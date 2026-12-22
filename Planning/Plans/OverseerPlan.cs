@@ -753,7 +753,7 @@ namespace CompanionAI_v3.Planning.Plans
                 {
                     actions.Add(meleeAoE);
                     didPlanAoE = true;
-                    ExcludePlannedAbilityGuid(meleeAoE, situation, plannedAbilityGuids);
+                    ExcludeSpentAttacks(meleeAoE, actions, situation, plannedAbilityGuids);
                     Log.Planning.Info($"[Overseer] Phase 4.96: Melee AoE planned");
                 }
             }
@@ -772,7 +772,7 @@ namespace CompanionAI_v3.Planning.Plans
                 {
                     actions.Add(aoE);
                     didPlanAoE = true;
-                    ExcludePlannedAbilityGuid(aoE, situation, plannedAbilityGuids);
+                    ExcludeSpentAttacks(aoE, actions, situation, plannedAbilityGuids);
                     Log.Planning.Info($"[Overseer] Phase 4.97: Point-target AoE planned{(effPos.HasValue ? " (from destination)" : "")}");
                 }
                 if (!didPlanAoE)
@@ -782,7 +782,7 @@ namespace CompanionAI_v3.Planning.Plans
                     {
                         actions.Add(unitAoE);
                         didPlanAoE = true;
-                        ExcludePlannedAbilityGuid(unitAoE, situation, plannedAbilityGuids);
+                        ExcludeSpentAttacks(unitAoE, actions, situation, plannedAbilityGuids);
                         Log.Planning.Info($"[Overseer] Phase 4.97b: Unit-targeted AoE planned{(effPos.HasValue ? " (from destination)" : "")}");
                     }
                 }
@@ -798,6 +798,7 @@ namespace CompanionAI_v3.Planning.Plans
             int attacksPlanned = 0;
 
             // ★ v3.19.2: APBudget.CanAfford()로 강제 — TurnEnding + Strategy 예약을 중앙 검증
+            ExcludeSpentAttacks(actions, situation, plannedAbilityGuids);
             while (budget.CanAfford(0, remainingAP) && situation.HasHittableEnemies && attacksPlanned < MAX_ATTACKS_PER_PLAN)
             {
                 // 앞서 뽑힌 공격이 돌진이면 다음 공격은 착지점에서 나간다
@@ -831,12 +832,7 @@ namespace CompanionAI_v3.Planning.Plans
                 if (targetEntity != null && situation.HittableEnemies.Count > 1)
                     plannedTargetIds.Add(targetEntity.UniqueId);
 
-                if (attackAction.Ability != null && situation.HittableEnemies.Count > 1)
-                {
-                    var guid = attackAction.Ability.Blueprint?.AssetGuid?.ToString();
-                    if (!string.IsNullOrEmpty(guid))
-                        plannedAbilityGuids.Add(guid);
-                }
+                ExcludeSpentAttacks(attackAction, actions, situation, plannedAbilityGuids);
             }
 
             // ★ v3.19.2: TurnEnding AP 복원 불필요 — budget.CanAfford()가 예약을 내부 처리
@@ -1495,7 +1491,7 @@ namespace CompanionAI_v3.Planning.Plans
         {
             // ★ v3.111.13: 임시턴 스킵 — AP/MP 부족으로 Raven 사거리 밖 재배치 실패.
             //   v3.111.8 sprinkle(Phase 3.5.5, Phase 4.6) push-down.
-            if (situation.IsExtraTurn)
+            if (situation.IsImmobileExtraTurn)
             {
                 if (Main.IsDebugEnabled) Log.Planning.Debug($"[Overseer] RavenAggressiveRelocate: skip (extra turn, AP={situation.CurrentAP:F1}, MP={situation.CurrentMP:F1})");
                 return null;

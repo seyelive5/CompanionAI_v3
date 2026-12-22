@@ -77,15 +77,14 @@ namespace CompanionAI_v3.Diagnostics
                 string abilityGuid = rule.Ability?.Blueprint?.AssetGuid?.ToString() ?? "(no guid)";
 
                 // v3.117.31: 추가 진단 — chain 메커니즘 추적용
-                string weaponName = "(none)";
-                try {
-                    var w = attacker.Body?.PrimaryHand?.MaybeWeapon?.Blueprint;
-                    weaponName = w?.name ?? "(none)";
-                } catch { }
+                string weaponName = attacker.Body?.PrimaryHand?.MaybeWeapon?.Blueprint?.name ?? "(none)";
 
-                Log.Analysis.Warn(
-                    $"[FriendlyFire] DETECTED: {attacker.CharacterName} → {target.CharacterName} " +
-                    $"with {abilityName} ({abilityGuid}) [equippedWeapon={weaponName}]");
+                // 절연 버프처럼 피해가 0 으로 막힌 명중은 사고가 아니다.
+                int damage = rule.ResultDamageValue;
+                string detail = $"{attacker.CharacterName} → {target.CharacterName} " +
+                    $"with {abilityName} ({abilityGuid}) [equippedWeapon={weaponName}, damage={damage}]";
+                if (damage > 0) Log.Analysis.Warn($"[FriendlyFire] DETECTED: {detail}");
+                else Log.Analysis.Debug($"[FriendlyFire] Harmless hit: {detail}");
             }
             catch (Exception ex)
             {

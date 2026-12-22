@@ -41,6 +41,9 @@ namespace CompanionAI_v3.Analysis
         /// </summary>
         public bool IsExtraTurn { get; set; }
 
+        /// <summary>움직일 수 없는 추가 턴인가. "이동, 이동, 이동!"처럼 이동력을 주는 추가 턴은 보통 턴처럼 움직인다.</summary>
+        public bool IsImmobileExtraTurn => IsExtraTurn && CurrentMP <= 0f;
+
         #endregion
 
         #region Settings

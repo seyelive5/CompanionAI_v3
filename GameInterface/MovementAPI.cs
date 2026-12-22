@@ -176,8 +176,7 @@ namespace CompanionAI_v3.GameInterface
                 primaryAttack = CombatAPI.FindAnyAttackAbility(unit, CombatAPI.GetRangePreference(unit), includeDangerousAoE: true);
 
             // 옮겨 갈 자리와 같은 기준으로 비교하려면 여기도 실제 공격 가능 수를 써야 한다.
-            ReplaceVisibleWithHittable(score, unit, enemies, primaryAttack,
-                CanHurtAllies(primaryAttack) ? CombatAPI.GetAllies(unit) : null);
+            ReplaceVisibleWithHittable(score, unit, enemies, primaryAttack, CombatAPI.GetAllies(unit));
             ApplyBlackboardScores(score, score.Position, role);
 
             bool isScatter = CombatAPI.IsScatterAttack(primaryAttack);

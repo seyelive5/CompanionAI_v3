@@ -1377,6 +1377,7 @@ namespace CompanionAI_v3.MachineSpirit
 
         private void Update()
         {
+            Core.TurnOrchestrator.Instance.OnFrame();
             MachineSpirit.Update();
         }
 

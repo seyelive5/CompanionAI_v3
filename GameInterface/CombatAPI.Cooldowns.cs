@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using HarmonyLib;
 using Kingmaker.EntitySystem.Entities;
 using Kingmaker.RuleSystem;
 using Kingmaker.RuleSystem.Rules;
@@ -10,6 +12,56 @@ namespace CompanionAI_v3.GameInterface
 {
     public static partial class CombatAPI
     {
+        // 게임 업데이트로 필드가 바뀌어도 CombatAPI 전체의 초기화가 실패하지 않도록 처음 쓸 때 찾는다.
+        private static class BonusUsesField
+        {
+            internal static readonly AccessTools.FieldRef<UnitPartBonusAbility, List<UnitPartBonusAbility.BonusAbilityData>> Ref =
+                AccessTools.FieldRefAccess<UnitPartBonusAbility, List<UnitPartBonusAbility.BonusAbilityData>>("m_Bonuses");
+        }
+
+        /// <summary>
+        /// used 를 차례로 쓴 뒤에도 재사용 대기를 무시하고 ability 를 쓸 보너스가 남는가.
+        /// UnitPartBonusAbility 와 같은 규칙: 능력을 쓸 때마다(대기 여부와 무관) 조건이 맞는 보너스 중
+        /// 비용이 가장 낮은 것이 하나 줄고, 무료 행동은 보너스를 쓰지 않는다.
+        /// </summary>
+        public static bool HasBonusUseAfter(IEnumerable<AbilityData> used, AbilityData ability)
+        {
+            var part = ability?.Caster?.GetBonusAbilityUseOptional();
+            if (part == null) return false;
+
+            try
+            {
+                var bonuses = BonusUsesField.Ref(part);
+                var left = new int[bonuses.Count];
+                for (int i = 0; i < left.Length; i++) left[i] = bonuses[i].Count;
+
+                foreach (var spent in used)
+                {
+                    int index = FindBonusUse(bonuses, left, spent);
+                    if (index >= 0) left[index]--;
+                }
+                return FindBonusUse(bonuses, left, ability) >= 0;
+            }
+            catch (Exception ex)
+            {
+                Log.Engine.Error(ex, $"[CombatAPI] HasBonusUseAfter failed for {ability.Name}");
+                return false;
+            }
+        }
+
+        private static int FindBonusUse(List<UnitPartBonusAbility.BonusAbilityData> bonuses, int[] left, AbilityData ability)
+        {
+            if (ability.IsFreeAction) return -1;
+
+            int best = -1;
+            for (int i = 0; i < left.Length; i++)
+            {
+                if (left[i] <= 0 || !bonuses[i].IsCorrectAbility(ability)) continue;
+                if (best < 0 || bonuses[i].CostBonus < bonuses[best].CostBonus) best = i;
+            }
+            return best;
+        }
+
         /// <summary>
         /// used 를 한 번 쓰고 나면 candidate 가 재사용 대기에 걸리는가.
         /// 게임의 PartAbilityCooldowns.StartCooldown 과 같은 규칙(자체 대기 + 공유 그룹 대기)으로 판정한다.

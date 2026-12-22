@@ -561,6 +561,8 @@ namespace CompanionAI_v3.Analysis
                     .Where(a => !AbilityDatabase.IsHealing(a))
                     .Where(a => !AbilityDatabase.IsGapCloser(a))  // ★ v3.0.83: GapCloser 제외
                     .Where(a => !AbilityDatabase.IsMarker(a))     // ★ v3.0.84: Marker 제외 (실제 공격 아님)
+                    // 원거리 전용은 하드 제약이므로 폴백에서도 근접 공격을 되살리지 않는다
+                    .Where(a => situation.RangePreference != RangePreference.PreferRanged || !a.IsMelee)
                     .Where(a => {
                         var timing = AbilityDatabase.GetTiming(a);
                         return timing != AbilityTiming.PreCombatBuff &&
