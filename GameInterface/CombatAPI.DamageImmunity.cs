@@ -40,11 +40,9 @@ namespace CompanionAI_v3.GameInterface
             try
             {
                 var damageType = attacker.Body?.PrimaryHand?.Weapon?.Blueprint?.DamageType;
-                if (damageType == null) return false;
-
                 foreach (var fact in target.Facts.List)
                 {
-                    if (fact == null) continue;
+                    if (fact == null || damageType == null) continue;
                     foreach (var immunity in fact.SelectComponents<AddDamageTypeImmunity>())
                         if (immunity.Types.Contains(damageType.Type)) return true;
                 }
@@ -68,7 +66,7 @@ namespace CompanionAI_v3.GameInterface
             try
             {
                 HashSet<EntityFact> variableReductions = null;
-                bool hasLastingNullifier = false;
+                bool hasLastingNullifier = false, hasShieldToBreak = false;
 
                 foreach (var fact in target.Facts.List)
                 {
@@ -80,8 +78,12 @@ namespace CompanionAI_v3.GameInterface
                             (variableReductions = variableReductions ?? new HashSet<EntityFact>()).Add(fact);
                             break;
                     }
-                    hasLastingNullifier |= HasLastingNullifier(fact);
+                    if (!MayAlwaysNullify(fact)) continue;
+                    if (RemovesItself(fact.Blueprint as BlueprintBuff)) hasShieldToBreak = true;
+                    else hasLastingNullifier = true;
                 }
+                // 게임은 모든 무효화 확률을 합쳐서 답하므로, 벗겨 낼 보호막이 섞여 있으면 그 답으로는 구분할 수 없다.
+                hasLastingNullifier &= !hasShieldToBreak;
                 if (variableReductions == null && !hasLastingNullifier) return false;
 
                 var attack = GetFirstWeaponAttack(attacker, secondHand: false);
@@ -113,9 +115,9 @@ namespace CompanionAI_v3.GameInterface
             {
                 if (!IsUnconditional(modifier)) continue;
                 var multiplier = modifier.UnmodifiablePercentDamageModifier;
-                if (multiplier != null && multiplier.Enabled) result = Worse(result, Classify(multiplier, 0));
+                if (multiplier != null && multiplier.Enabled) result = Worse(result, ClassifyMultiplier(multiplier));
                 var bonus = modifier.PercentDamageModifier;
-                if (bonus != null && bonus.Enabled) result = Worse(result, Classify(bonus, NoDamageBonus));
+                if (bonus != null && bonus.Enabled) result = Worse(result, ClassifyBonus(bonus));
             }
 
             foreach (var modifier in fact.SelectComponents<WarhammerModifyIncomingAttackDamage>())
@@ -123,16 +125,20 @@ namespace CompanionAI_v3.GameInterface
                 bool situational = modifier.OnlyFirstAttack || modifier.OnlyAgainstCaster || modifier.OnlyAgainstCasterPriorityTarget
                     || modifier.OnlyAgainstDirection || modifier.SpecificRangeType || modifier.OnlyAgainstFact;
                 if (situational || modifier.PercentDamageModifier == null || !IsUnconditional(modifier)) continue;
-                result = Worse(result, Classify(modifier.PercentDamageModifier, NoDamageBonus));
+                result = Worse(result, ClassifyBonus(modifier.PercentDamageModifier));
             }
             return result;
         }
 
-        private static DamageReduction Classify(ContextValue value, int totalAt)
+        private static DamageReduction ClassifyMultiplier(ContextValue value)
         {
             if (value.ValueType != ContextValueType.Simple) return DamageReduction.Variable;
-            return value.Value <= totalAt ? DamageReduction.Total : DamageReduction.None;
+            return value.Value <= 0 ? DamageReduction.Total : DamageReduction.None;
         }
+
+        /// <summary>가산 보정은 다른 보너스와 더해지므로 값 하나로 면역을 정할 수 없다. 합계는 게임의 계산 결과에서 본다.</summary>
+        private static DamageReduction ClassifyBonus(ContextValue value)
+            => value.ValueType == ContextValueType.Simple && value.Value > NoDamageBonus ? DamageReduction.None : DamageReduction.Variable;
 
         private static DamageReduction Worse(DamageReduction a, DamageReduction b)
         {
@@ -142,12 +148,20 @@ namespace CompanionAI_v3.GameInterface
 
         private static bool IsReducedToZero(DamageData damage, HashSet<EntityFact> facts)
             => damage.Modifiers.PercentMultipliersExtraList.Any(m => m.Value <= 0 && m.Fact != null && facts.Contains(m.Fact))
-                || damage.Modifiers.PercentModifiersList.Any(m => m.Value <= NoDamageBonus && m.Fact != null && facts.Contains(m.Fact));
+                || damage.Modifiers.PercentModifiersList.Sum(m => m.Value) <= NoDamageBonus;
 
-        private static bool HasLastingNullifier(EntityFact fact)
+        private static readonly FieldInfo _nullifyChances = typeof(WarhammerIncomingDamageNullifier)
+            .GetField("m_NullifyChances", BindingFlags.NonPublic | BindingFlags.Instance);
+
+        /// <summary>언제나 켜져 있고 확률이 100% 이거나 100% 가 될 수 있는 무효화 효과가 있는지.</summary>
+        private static bool MayAlwaysNullify(EntityFact fact)
         {
             foreach (var nullifier in fact.SelectComponents<WarhammerIncomingDamageNullifier>())
-                if (IsUnconditional(nullifier)) return !RemovesItself(fact.Blueprint as BlueprintBuff);
+            {
+                if (!(_nullifyChances?.GetValue(nullifier) is ContextValue chance)) continue;
+                if (chance.ValueType == ContextValueType.Simple && chance.Value < 100) continue;
+                if (IsUnconditional(nullifier)) return true;
+            }
             return false;
         }
 
@@ -184,7 +198,8 @@ namespace CompanionAI_v3.GameInterface
                         BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly);
                 _restrictionFields[type] = field;
             }
-            var property = (field?.GetValue(component) as RestrictionCalculator)?.Property;
+            if (field == null) return false;
+            var property = (field.GetValue(component) as RestrictionCalculator)?.Property;
             return property == null || property.Empty;
         }
     }

@@ -22,6 +22,9 @@ namespace CompanionAI_v3.GameInterface
             new Vector2Int(1, -1), new Vector2Int(1, 1), new Vector2Int(-1, 1), new Vector2Int(-1, -1)
         };
 
+        /// <summary>맞닿은 칸으로 가는 한 걸음의 이웃 번호. CustomGridNodeBase.HasConnectionInDirection 에 그대로 쓴다.</summary>
+        public static int DirectionOf(Vector2Int step) => Array.IndexOf(Directions, step);
+
         private static readonly Dictionary<Vector2Int, Vector2Int[]> Known = new Dictionary<Vector2Int, Vector2Int[]>();
 
         private struct Step

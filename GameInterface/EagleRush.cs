@@ -17,7 +17,7 @@ namespace CompanionAI_v3.GameInterface
     /// 게임 규칙
     ///   시작 칸: 주인이 볼 수 있어야 한다. 사거리는 보통 때 독수리 자리에서 재고, 활공 중에는 제한이 없다.
     ///   끝 칸  : 시작 칸에서 독수리의 이동력 안, 독수리가 설 수 있는 빈 칸. 시야는 필요 없다.
-    /// 막힌 곳이 없다고 볼 때의 경로(OpenCharge)로 모든 시작·끝 칸을 견주고, 쓸 수 있는지와 맞는 적은 게임의 돌진 계산으로 확정한다.
+    /// 돌아가지 않아도 되는 경로(OpenCharge)로 모든 시작·끝 칸을 견주고, 쓸 수 있는지와 맞는 적은 게임의 돌진 계산으로 확정한다.
     /// </summary>
     public static class EagleRush
     {
@@ -68,8 +68,13 @@ namespace CompanionAI_v3.GameInterface
             if (strike == null) return "the eagle can't rush";
             if (!CombatAPI.CanUseAbilityOnPoint(command, from, out string reason)) return $"start cell is unusable ({reason})";
             if (!CombatAPI.CanTargetPointFromPosition(strike, NodeAt(from), to, out reason)) return $"landing cell is unusable ({reason})";
+            if (!CanReachStart(command, strike.Caster as BaseUnitEntity, NodeAt(from))) return "the eagle can't fly to the start cell";
             return enemies != null && CombatAPI.CountEnemiesInPattern(strike, to, from, enemies) == 0 ? "no enemy on the rush line" : null;
         }
+
+        /// <summary>활공 중에는 시작 칸으로 곧바로 옮겨지므로 길이 필요 없다.</summary>
+        private static bool CanReachStart(AbilityData command, BaseUnitEntity eagle, CustomGridNodeBase start)
+            => !command.TryGetCasterNodeForDistanceCalculation(out _) || CanFlyTo(eagle, start);
 
         /// <summary>독수리가 이 칸까지 날아갈 길이 있는가. 유닛은 넘어 다니지만 지형으로 끊긴 곳에는 가지 못한다.</summary>
         public static bool CanFlyTo(BaseUnitEntity eagle, CustomGridNodeBase cell)
@@ -86,6 +91,14 @@ namespace CompanionAI_v3.GameInterface
 
         #region 후보 찾기
 
+        /// <summary>시작 칸에서 끝 칸까지 가는 길. 칸은 시작 칸에서 떨어진 배열 번호, 걸음은 앞 칸에서 본 이웃 번호.</summary>
+        private struct Ride
+        {
+            public int[] Cells;
+            public int[] Steps;
+            public int End => Cells[Cells.Length - 1];
+        }
+
         /// <summary>시작·끝 칸이 될 수 있는 구역을 옮겨 적은 판. 수십만 번 읽으므로 배열에 담는다.</summary>
         private sealed class Board
         {
@@ -95,6 +108,8 @@ namespace CompanionAI_v3.GameInterface
             private const int Blocked = -3;
 
             private readonly int _reach;
+            /// <summary>끊긴 이웃 칸도 넘어 다니는 유닛인가. 게임의 길찾기와 같은 판정이다.</summary>
+            private readonly bool _crossesCuts;
             private readonly List<BaseUnitEntity> _enemies;
             private readonly HashSet<CustomGridNodeBase> _starts = new HashSet<CustomGridNodeBase>();
             private readonly CustomGridGraph _graph;
@@ -102,6 +117,8 @@ namespace CompanionAI_v3.GameInterface
             private readonly int _depth;
             /// <summary>칸마다 적의 번호(0 이상) 또는 Free/Taken/Blocked.</summary>
             private readonly int[] _cells;
+            /// <summary>칸마다 이어진 이웃 번호의 비트. 얇은 벽·난간·단차로 끊긴 이웃은 빠진다.</summary>
+            private readonly byte[] _links;
             /// <summary>칸마다 맞닿은 적 칸의 수.</summary>
             private readonly int[] _crowd;
             private readonly int[] _lastLine;
@@ -113,6 +130,7 @@ namespace CompanionAI_v3.GameInterface
                 _enemies = enemies;
                 _lastLine = new int[enemies.Count];
                 _graph = (CustomGridGraph)eagle.CurrentUnwalkableNode.Graph;
+                _crossesCuts = eagle.CanPassCovers();
                 CollectStarts(command);
 
                 _min = new Vector2Int(int.MaxValue, int.MaxValue);
@@ -129,7 +147,13 @@ namespace CompanionAI_v3.GameInterface
                 _depth = max.y - _min.y + 1;
                 _cells = new int[(max.x - _min.x + 1) * _depth];
                 _crowd = new int[_cells.Length];
-                for (int i = 0; i < _cells.Length; i++) _cells[i] = Read(NodeAt(i), eagle);
+                _links = new byte[_cells.Length];
+                for (int i = 0; i < _cells.Length; i++)
+                {
+                    var node = NodeAt(i);
+                    _cells[i] = Read(node, eagle);
+                    if (_cells[i] != Blocked) _links[i] = ReadLinks(node);
+                }
                 for (int i = 0; i < enemies.Count; i++) PlaceEnemy(i, max);
             }
 
@@ -139,6 +163,8 @@ namespace CompanionAI_v3.GameInterface
                 if (command.TryGetCasterNodeForDistanceCalculation(out var eagleCell))
                 {
                     AddStartsAround(eagleCell, command.RangeCells);
+                    // 독수리가 있는 곳과 지형으로 끊긴 구역에는 날아갈 수 없다.
+                    if (!_crossesCuts) _starts.RemoveWhere(cell => cell.Area != eagleCell.Area);
                     return;
                 }
                 foreach (var enemy in _enemies)
@@ -167,6 +193,17 @@ namespace CompanionAI_v3.GameInterface
                 return node.TryGetUnit(out var unit) && unit != eagle ? Taken : Free;
             }
 
+            private byte ReadLinks(CustomGridNodeBase node)
+            {
+                if (_crossesCuts) return byte.MaxValue;
+                int links = 0;
+                for (int direction = 0; direction < 8; direction++)
+                {
+                    if (node.HasConnectionInDirection(direction)) links |= 1 << direction;
+                }
+                return (byte)links;
+            }
+
             private void PlaceEnemy(int enemy, Vector2Int max)
             {
                 foreach (var node in _enemies[enemy].GetOccupiedNodes())
@@ -190,7 +227,7 @@ namespace CompanionAI_v3.GameInterface
                 var lines = new List<List<Line>> { new List<Line>() };
                 foreach (var _ in _enemies) lines.Add(new List<Line>());
 
-                var paths = PathsWithinReach();
+                var rides = RidesWithinReach();
                 var bestEnd = new int[lines.Count];
                 foreach (var start in _starts)
                 {
@@ -198,11 +235,11 @@ namespace CompanionAI_v3.GameInterface
                     if (_cells[from] != Free || !HasEnemyInReach(start)) continue;
 
                     for (int hits = 0; hits < bestEnd.Length; hits++) bestEnd[hits] = -1;
-                    foreach (var path in paths)
+                    foreach (var ride in rides)
                     {
-                        int end = from + path[path.Length - 1];
+                        int end = from + ride.End;
                         if (_cells[end] != Free) continue;
-                        int hits = CountOn(path, from);
+                        int hits = CountOn(ride, from);
                         if (hits > 0 && (bestEnd[hits] < 0 || _crowd[end] < _crowd[bestEnd[hits]])) bestEnd[hits] = end;
                     }
                     for (int hits = 1; hits < bestEnd.Length; hits++)
@@ -213,10 +250,10 @@ namespace CompanionAI_v3.GameInterface
                 return lines;
             }
 
-            /// <summary>돌진 거리 안의 모든 끝 칸까지 가는 길. 칸은 시작 칸에서 떨어진 배열 번호로 적는다.</summary>
-            private List<int[]> PathsWithinReach()
+            /// <summary>돌진 거리 안의 모든 끝 칸까지 가는 길.</summary>
+            private List<Ride> RidesWithinReach()
             {
-                var paths = new List<int[]>();
+                var rides = new List<Ride>();
                 for (int x = -_reach; x <= _reach; x++)
                 {
                     for (int z = -_reach; z <= _reach; z++)
@@ -224,10 +261,23 @@ namespace CompanionAI_v3.GameInterface
                         var target = new Vector2Int(x, z);
                         int length = CustomGraphHelper.GetWarhammerLength(target);
                         if (length < 2 || length > _reach) continue;
-                        paths.Add(Array.ConvertAll(OpenCharge.CellsTo(target), cell => cell.x * _depth + cell.y));
+                        rides.Add(ToRide(OpenCharge.CellsTo(target)));
                     }
                 }
-                return paths;
+                return rides;
+            }
+
+            private Ride ToRide(Vector2Int[] path)
+            {
+                var ride = new Ride { Cells = new int[path.Length], Steps = new int[path.Length] };
+                var previous = Vector2Int.zero;
+                for (int i = 0; i < path.Length; i++)
+                {
+                    ride.Cells[i] = path[i].x * _depth + path[i].y;
+                    ride.Steps[i] = OpenCharge.DirectionOf(path[i] - previous);
+                    previous = path[i];
+                }
+                return ride;
             }
 
             private bool HasEnemyInReach(CustomGridNodeBase start)
@@ -239,13 +289,16 @@ namespace CompanionAI_v3.GameInterface
                 return false;
             }
 
-            private int CountOn(int[] path, int from)
+            private int CountOn(Ride ride, int from)
             {
                 int hits = 0;
+                int at = from;
                 _line++;
-                foreach (int step in path)
+                for (int i = 0; i < ride.Cells.Length; i++)
                 {
-                    int cell = _cells[from + step];
+                    if ((_links[at] >> ride.Steps[i] & 1) == 0) return 0;
+                    at = from + ride.Cells[i];
+                    int cell = _cells[at];
                     if (cell == Blocked) return 0;
                     if (cell < 0 || _lastLine[cell] == _line) continue;
                     _lastLine[cell] = _line;
@@ -322,10 +375,8 @@ namespace CompanionAI_v3.GameInterface
                     : 0;
             }
 
-            /// <summary>활공 중에는 시작 칸으로 곧바로 옮겨지므로 길이 필요 없다.</summary>
             public bool CanReachStart(CustomGridNodeBase start)
-                => Remember(_reachable, start,
-                    () => !_command.TryGetCasterNodeForDistanceCalculation(out _) || CanFlyTo(_eagle, start));
+                => Remember(_reachable, start, () => EagleRush.CanReachStart(_command, _eagle, start));
 
             /// <summary>끝 칸에 맞닿은 적의 수. 피해 지대면 모든 적에게 둘러싸인 것만큼 나쁘게 본다.</summary>
             private int GetDanger(CustomGridNodeBase end)

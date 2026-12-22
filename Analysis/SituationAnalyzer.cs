@@ -866,9 +866,9 @@ namespace CompanionAI_v3.Analysis
                         break;
 
                     case AbilityTiming.PostFirstAction:
-                        // 움직일 수 없으면 이동력만 되찾는 능력은 AP 낭비다. AP 도 돌려주는 능력은 남긴다.
+                        // 움직일 수 없으면 이동력만 되찾는 능력은 AP 낭비다. AP 나 추가 공격도 주는 능력(런 앤 건 등)은 남긴다.
                         if (situation.MovementBlocked && CombatAPI.GetAbilityMPRecovery(ability) > 0f
-                            && !AbilityFacts.Of(ability).Has(AbilityFact.SelfAP)) break;
+                            && !AbilityFacts.Of(ability).HasAny(AbilityFact.SelfAP | AbilityFact.SelfBonusUse)) break;
                         situation.PostFirstActionAbilities.Add(ability);
                         if (AbilityDatabase.IsRunAndGun(ability) && situation.RunAndGunAbility == null)
                         {

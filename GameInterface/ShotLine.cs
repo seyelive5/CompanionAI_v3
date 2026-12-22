@@ -15,7 +15,7 @@ namespace CompanionAI_v3.GameInterface
     /// </summary>
     internal static class ShotLine
     {
-        /// <summary>사선에서 이만큼 벗어난 아군은 칸을 계산하지 않고 제외한다. 큰 유닛의 몸통까지 넉넉히 잡은 값.</summary>
+        /// <summary>표적 옆에서 사선과 이만큼 벗어난 아군은 칸을 계산하지 않고 제외한다. 큰 유닛의 몸통까지 넉넉히 잡은 값.</summary>
         private const float CandidateHalfWidthTiles = 3f;
 
         /// <summary>from 에서 target 을 쏠 때 표적 뒤에서 맞을 수 있는 파티원 수.</summary>
@@ -24,7 +24,7 @@ namespace CompanionAI_v3.GameInterface
         {
             if (allies == null || shot.Weapon == null || !shot.IsSingleShot || shot.IsMelee) return 0;
 
-            var candidates = FindCandidates(from, caster, target, allies);
+            var candidates = FindCandidates(from, caster, target, allies, CombatAPI.TilesToMeters(shot.RangeCells));
             if (candidates == null) return 0;
 
             var fromNode = shot.GetBestShootingPosition(from.GetNearestNodeXZUnwalkable(), new TargetWrapper(target));
@@ -50,7 +50,7 @@ namespace CompanionAI_v3.GameInterface
         }
 
         private static List<BaseUnitEntity> FindCandidates(
-            Vector3 from, BaseUnitEntity caster, BaseUnitEntity target, List<BaseUnitEntity> allies)
+            Vector3 from, BaseUnitEntity caster, BaseUnitEntity target, List<BaseUnitEntity> allies, float range)
         {
             var path = target.Position - from;
             path.y = 0f;
@@ -65,8 +65,10 @@ namespace CompanionAI_v3.GameInterface
                 if (ally == null || ally == caster || ally == target || !ally.IsConscious || !ally.IsInPlayerParty) continue;
                 var offset = ally.Position - from;
                 offset.y = 0f;
-                if (Vector3.Dot(offset, direction) < length - halfWidth) continue;
-                if (Vector3.Cross(direction, offset).magnitude > halfWidth) continue;
+                float forward = Vector3.Dot(offset, direction);
+                if (forward < Mathf.Max(0f, length - halfWidth) || forward > range + halfWidth) continue;
+                // 총을 내미는 칸과 겨냥하는 칸은 여기 쓴 두 점과 조금 다르고, 그 차이는 표적 너머로 갈수록 벌어진다.
+                if (Vector3.Cross(direction, offset).magnitude > halfWidth * Mathf.Max(1f, forward / length)) continue;
                 if (CombatAPI.IsImmuneToFriendlyFire(ally)) continue;
                 (candidates = candidates ?? new List<BaseUnitEntity>()).Add(ally);
             }

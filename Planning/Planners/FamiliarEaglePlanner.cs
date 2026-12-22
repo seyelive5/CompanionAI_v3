@@ -31,8 +31,8 @@ namespace CompanionAI_v3.Planning.Planners
         /// <summary>대상 뒤쪽으로 빗나간 사격이 닿을 만한 거리와 방향 폭.</summary>
         private const float ConeTiles = 8f;
         private const float ConeDot = 0.7f;
-        /// <summary>주인을 옮겨 돌진을 시킬 때, 어디서도 보이지 않는 시작점을 이만큼 만나면 그만 찾는다.</summary>
-        private const int MaxHiddenStarts = 10;
+        /// <summary>주인을 옮겨 돌진을 시킬 때 한 번의 계획에서 할 수 있는 시야 검사 수. 시작점 수와 주인이 갈 수 있는 칸 수의 곱으로 늘어난다.</summary>
+        private const int MaxSightChecks = 3000;
 
         private struct Strike
         {
@@ -164,24 +164,30 @@ namespace CompanionAI_v3.Planning.Planners
             if (ability == null || ctx.MasterMoves || !ctx.Situation.CanMove || ctx.RemainingMP < 1f) return;
 
             var lookouts = FindLookouts(ctx);
-            var lookoutFor = new Dictionary<Vector3, CustomGridNodeBase>();
-            int hidden = 0;
+            int checksLeft = MaxSightChecks;
+            CustomGridNodeBase lastLookout = null;
+            bool Commands(CustomGridNodeBase lookout, CustomGridNodeBase cell)
+                => lookout != null && lookout != cell && checksLeft-- > 0 && CanOrderFrom(ctx, ability, lookout, cell);
             bool HasLookout(CustomGridNodeBase cell)
             {
-                if (hidden >= MaxHiddenStarts) return false;
-                var lookout = lookouts.Find(node => Sees(ctx, ability, node, cell));
-                if (lookout == null || !CanOrderFrom(ctx, ability, lookout, cell))
-                {
-                    hidden++;
-                    return false;
-                }
-                lookoutFor[cell.Vector3Position] = lookout;
+                // 가까운 시작점들은 대개 같은 자리에서 보인다.
+                if (Commands(lastLookout, cell)) return true;
+                var lookout = lookouts.Find(node => Commands(node, cell));
+                if (lookout == null) return false;
+                lastLookout = lookout;
                 return true;
             }
 
             var rush = FindRush(ctx, ability, HasLookout);
             if (rush == null) return;
-            ctx.Add(PlannedAction.Move(lookoutFor[rush.Value.From].Vector3Position, "Move to order an eagle rush"));
+
+            // 주인이 시작 칸이나 끝 칸에 서면 제 손으로 돌진을 막는다.
+            var landing = rush.Value.To.GetNearestNodeXZ() as CustomGridNodeBase;
+            var start = rush.Value.From.GetNearestNodeXZ() as CustomGridNodeBase;
+            checksLeft = lookouts.Count;
+            var post = lookouts.Find(node => node != landing && Commands(node, start));
+            if (post == null) return;
+            ctx.Add(PlannedAction.Move(post.Vector3Position, "Move to order an eagle rush"));
             ctx.ReplanAfter = true;
         }
 

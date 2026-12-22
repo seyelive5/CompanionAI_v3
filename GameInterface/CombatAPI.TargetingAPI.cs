@@ -151,19 +151,23 @@ namespace CompanionAI_v3.GameInterface
         /// 순간이동 후 무기로 베는 증강(워프 베기)처럼 무기 공격을 대신 실행하는 능력의 그 무기 공격.
         /// 게임의 피해 예측은 이런 능력의 전달 단계 안쪽을 보지 않아 0 을 돌려준다.
         /// 무기를 고르는 규칙은 ContextActionAttackWithFirstWeaponAbility.GetAbility 와 같다.
+        /// 양손 공격이 모두 적힌 능력(돌격, 칼날 가르기 등)은 게임이 조건을 보고 근접 무기를 든 손으로 공격하므로 근접 공격을 우선한다.
         /// </summary>
         internal static AbilityData FindDeliveredWeaponAttack(AbilityData ability, BaseUnitEntity caster)
         {
             var elements = ability.Blueprint?.ElementsArray;
             if (elements == null) return null;
 
+            AbilityData first = null;
             foreach (var element in elements)
             {
                 if (!(element is ContextActionAttackWithFirstWeaponAbility attack)) continue;
                 var delivered = GetFirstWeaponAttack(caster, attack.useSecondWeapon);
-                if (delivered != null && delivered.Blueprint != ability.Blueprint) return delivered;
+                if (delivered == null || delivered.Blueprint == ability.Blueprint) continue;
+                if (delivered.IsMelee) return delivered;
+                first = first ?? delivered;
             }
-            return null;
+            return first;
         }
 
         /// <summary>그 손에 든 무기의 첫 번째 공격.</summary>
