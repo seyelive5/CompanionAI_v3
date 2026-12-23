@@ -44,7 +44,7 @@ namespace CompanionAI_v3.UI
         private static GUIStyle _actionStyle;
         private static GUIStyle _labelStyle;      // ★ v3.109.1: 아이콘 아래 설명 라벨
         private static GUIStyle _unitLabelStyle;  // ★ v3.109.1: Acting unit 헤더 라벨
-        private static bool _stylesInit;
+        private static float _stylesScale;
 
         // ═══════════════════════════════════════════════════════════
         // Public API — TurnOrchestrator에서 호출
@@ -187,6 +187,7 @@ namespace CompanionAI_v3.UI
             if (_actingUnit == null) return;
             if (Camera.main == null) return;
 
+            UIStyles.InitOnce(ModSettings.Instance.UIScale);
             InitTexturesIfNeeded();
             InitStylesIfNeeded();
 
@@ -207,7 +208,7 @@ namespace CompanionAI_v3.UI
             string unitName = _actingUnit.CharacterName ?? "Unit";
             string label = $"{unitName}'s PLAN";
 
-            DrawTextWithShadow(label, screen.x, screen.y - 90f, 220f, 18f, _unitLabelStyle);
+            DrawTextWithShadow(label, screen.x, screen.y - UIStyles.Sd(90f), 220f, 18f, _unitLabelStyle);
         }
 
         // ═══════════════════════════════════════════════════════════
@@ -227,13 +228,13 @@ namespace CompanionAI_v3.UI
                 if (!WorldToScreen(enemy.Position, out Vector2 screen, out _)) continue;
 
                 // 크기와 색상: 1위=크고 골드, 2위=중간 오렌지, 3위=작고 회색
-                float size = rank == 0 ? 46f : (rank == 1 ? 32f : 24f);
+                float size = UIStyles.Sd(rank == 0 ? 46f : (rank == 1 ? 32f : 24f));
                 Color color = rank == 0 ? new Color(1f, 0.85f, 0.2f, 0.95f)
                             : rank == 1 ? new Color(1f, 0.55f, 0.1f, 0.85f)
                             : new Color(0.7f, 0.7f, 0.7f, 0.75f);
 
                 // 머리 위로 약간 띄움 (y 스크린 좌표 - offset)
-                float offsetY = 55f + rank * 4f;
+                float offsetY = UIStyles.Sd(55f + rank * 4f);
                 var rect = new Rect(screen.x - size / 2f, screen.y - offsetY - size / 2f, size, size);
 
                 // 배경 원
@@ -243,10 +244,10 @@ namespace CompanionAI_v3.UI
 
                 // 랭크 숫자
                 string label = rank == 0 ? "★" : (rank + 1).ToString();
-                _rankStyle.fontSize = rank == 0 ? 28 : 18;
+                _rankStyle.fontSize = FontSize(rank == 0 ? 28 : 18);
                 GUI.Label(rect, label, _rankStyle);
 
-                // ★ v3.109.1: 의미 라벨 추가 — 아이콘 아래 설명 텍스트
+                // 의미 라벨 — 아이콘 아래 설명 텍스트
                 string descLabel = rank == 0 ? "TOP THREAT"
                                  : rank == 1 ? "THREAT #2"
                                              : "THREAT #3";
@@ -254,9 +255,11 @@ namespace CompanionAI_v3.UI
             }
         }
 
-        /// <summary>그림자 있는 중앙 정렬 텍스트 (배경 대비 가독성).</summary>
+        /// <summary>그림자 있는 중앙 정렬 텍스트 (배경 대비 가독성). 너비와 높이는 배율을 곱하기 전 크기.</summary>
         private static void DrawTextWithShadow(string text, float cx, float top, float width, float height, GUIStyle style)
         {
+            width = UIStyles.Sd(width);
+            height = UIStyles.Sd(height);
             var rect = new Rect(cx - width / 2f, top, width, height);
             // 그림자 (검은색 오프셋)
             GUI.color = new Color(0f, 0f, 0f, 0.85f);
@@ -296,7 +299,7 @@ namespace CompanionAI_v3.UI
                 {
                     Color lineColor = GetActionColor(action.Type);
                     lineColor.a = 0.75f;
-                    DrawWorldLine(effectivePos, targetWorldPos, lineColor, action.Type == ActionType.Move ? 3f : 2f);
+                    DrawWorldLine(effectivePos, targetWorldPos, lineColor, UIStyles.Sd(action.Type == ActionType.Move ? 3f : 2f));
                 }
 
                 // ★ v3.110.3: effectivePos 전달 — Move 뒤 Self-액션(Buff/Reload/Swap)이 이동 후 위치에 찍히도록
@@ -489,15 +492,15 @@ namespace CompanionAI_v3.UI
             if (isAoE) actionLabel = actionLabel + " (AoE)";
 
             // 액션 아이콘 (단계 번호만 원 안에)
-            float size = 30f;
+            float size = UIStyles.Sd(30f);
             var rect = new Rect(screen.x - size / 2f, screen.y - size / 2f, size, size);
             GUI.color = iconColor;
             GUI.DrawTexture(rect, _circleSoft);
             GUI.color = Color.white;
-            _actionStyle.fontSize = 16;
+            _actionStyle.fontSize = FontSize(16);
             GUI.Label(rect, step.ToString(), _actionStyle);
 
-            // ★ v3.109.1: 영어 라벨을 아이콘 아래에 표시 — 의미 명시
+            // 영어 라벨을 아이콘 아래에 표시 — 의미 명시
             DrawTextWithShadow(actionLabel, screen.x, screen.y + size / 2f + 2f, 140f, 16f, _labelStyle);
         }
 
@@ -639,12 +642,13 @@ namespace CompanionAI_v3.UI
 
         private static void InitStylesIfNeeded()
         {
-            if (_stylesInit) return;
+            if (_stylesScale == UIStyles.Scale) return;
+            _stylesScale = UIStyles.Scale;
 
             _rankStyle = new GUIStyle(GUI.skin.label)
             {
                 alignment = TextAnchor.MiddleCenter,
-                fontSize = 20,
+                fontSize = FontSize(20),
                 fontStyle = FontStyle.Bold,
                 normal = { textColor = Color.black }
             };
@@ -652,7 +656,7 @@ namespace CompanionAI_v3.UI
             _actionStyle = new GUIStyle(GUI.skin.label)
             {
                 alignment = TextAnchor.MiddleCenter,
-                fontSize = 14,
+                fontSize = FontSize(14),
                 fontStyle = FontStyle.Bold,
                 normal = { textColor = Color.white }
             };
@@ -660,7 +664,7 @@ namespace CompanionAI_v3.UI
             _labelStyle = new GUIStyle(GUI.skin.label)
             {
                 alignment = TextAnchor.MiddleCenter,
-                fontSize = 12,
+                fontSize = FontSize(12),
                 fontStyle = FontStyle.Bold,
                 normal = { textColor = Color.white }
             };
@@ -668,12 +672,12 @@ namespace CompanionAI_v3.UI
             _unitLabelStyle = new GUIStyle(GUI.skin.label)
             {
                 alignment = TextAnchor.MiddleCenter,
-                fontSize = 15,
+                fontSize = FontSize(15),
                 fontStyle = FontStyle.Bold,
                 normal = { textColor = new Color(1f, 0.9f, 0.4f) }  // 골드
             };
-
-            _stylesInit = true;
         }
+
+        private static int FontSize(int baseSize) => Mathf.RoundToInt(UIStyles.Sd(baseSize));
     }
 }

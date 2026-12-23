@@ -1,5 +1,5 @@
 // MachineSpirit/LLMClient.cs
-// ★ v3.58.0: Ollama native API streaming + sampling parameters
+// 대화 LLM 전송 — Ollama 스트리밍 + OpenAI 호환 서비스. 글 처리는 LLMText.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -9,17 +9,31 @@ using UnityEngine;
 using UnityEngine.Networking;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using CompanionAI_v3.Settings;
 using CompanionAI_v3.Logging;
+using CompanionAI_v3.Planning.LLM;
 
 namespace CompanionAI_v3.MachineSpirit
 {
     public static class LLMClient
     {
-        private static bool _isRequesting;
-        public static bool IsRequesting => _isRequesting;
+        /// <summary>진행 중인 대화 요청 하나. 취소되면 늦게 온 응답을 버린다.</summary>
+        private sealed class ActiveRequest
+        {
+            public UnityWebRequest Web;
+            public bool Cancelled;
+        }
 
-        public static void Reset() => _isRequesting = false;
+        private static ActiveRequest _active;
+        public static bool IsRequesting => _active != null;
+
+        /// <summary>진행 중인 대화 요청을 끊는다. 그 요청의 콜백은 불리지 않는다.</summary>
+        public static void CancelActive()
+        {
+            if (_active == null) return;
+            _active.Cancelled = true;
+            _active.Web.Abort();
+            _active = null;
+        }
 
         public class ChatMessage
         {
@@ -33,68 +47,6 @@ namespace CompanionAI_v3.MachineSpirit
         // Ollama Native API — Streaming + Full Sampling Control
         // ════════════════════════════════════════════════════════════
 
-        /// <summary>
-        /// Custom DownloadHandler that parses Ollama's NDJSON streaming format in real-time.
-        /// ReceiveData is called from Unity's worker thread → uses lock for thread safety.
-        /// </summary>
-        private class StreamHandler : DownloadHandlerScript
-        {
-            private readonly object _lock = new object();
-            private readonly List<string> _pendingTokens = new List<string>();
-            private string _partial = "";
-
-            public StreamHandler() : base(new byte[4096]) { }
-
-            protected override bool ReceiveData(byte[] data, int dataLength)
-            {
-                _partial += Encoding.UTF8.GetString(data, 0, dataLength);
-
-                int idx;
-                while ((idx = _partial.IndexOf('\n')) >= 0)
-                {
-                    string line = _partial.Substring(0, idx).Trim();
-                    _partial = _partial.Substring(idx + 1);
-
-                    if (string.IsNullOrEmpty(line)) continue;
-
-                    try
-                    {
-                        // Ollama NDJSON: {"message":{"content":"token"},"done":false}
-                        var json = JObject.Parse(line);
-                        var content = json["message"]?["content"]?.ToString();
-                        if (!string.IsNullOrEmpty(content))
-                        {
-                            lock (_lock) { _pendingTokens.Add(content); }
-                        }
-                    }
-                    catch { /* partial JSON line — will be completed on next chunk */ }
-                }
-                return true;
-            }
-
-            /// <summary>
-            /// Flush all pending tokens into a single string (call from main thread each frame).
-            /// Returns null if no tokens are pending.
-            /// </summary>
-            public string FlushTokens()
-            {
-                lock (_lock)
-                {
-                    if (_pendingTokens.Count == 0) return null;
-                    var sb = new StringBuilder();
-                    foreach (var t in _pendingTokens) sb.Append(t);
-                    _pendingTokens.Clear();
-                    return sb.ToString();
-                }
-            }
-        }
-
-        /// <summary>
-        /// Model-tier context size: larger models get more context for richer conversations.
-        /// 4B models: 4096 (fast, fits in small VRAM)
-        /// 12B models: 8192 (balanced)
-        /// 27B+ models: 16384 (maximum context for deep reasoning)
-        /// </summary>
         /// <summary>소형/중형 경계 (십억 파라미터). 미만이면 0(소형).</summary>
         private const float SIZE_CLASS_SMALL_MAX_B = 6f;
         /// <summary>중형/대형 경계 (십억 파라미터). 이상이면 2(대형).</summary>
@@ -165,6 +117,7 @@ namespace CompanionAI_v3.MachineSpirit
             return 0f;
         }
 
+        /// <summary>모델이 클수록 문맥을 길게 준다 — 작은 모델은 VRAM 도 작고 긴 문맥을 다루지 못한다.</summary>
         private static int GetOllamaContextSize(string model)
         {
             switch (GetModelSizeClass(model))
@@ -175,7 +128,7 @@ namespace CompanionAI_v3.MachineSpirit
             }
         }
 
-        // ★ v3.71.0: Model family detection for per-family sampling profiles
+        // Model family detection for per-family sampling profiles
         internal enum ModelFamily { Gemma, Mistral, Qwen3, Qwen2, Other }
 
         internal static ModelFamily DetectFamily(string model)
@@ -190,7 +143,7 @@ namespace CompanionAI_v3.MachineSpirit
         }
 
         /// <summary>
-        /// ★ thinking 지원 모델 감지 — think:false 로 끄지 않으면 reasoning 에 토큰을 다 써서 content 가
+        /// thinking 지원 모델 감지 — think:false 로 끄지 않으면 reasoning 에 토큰을 다 써서 content 가
         /// 비거나 지연됨(gemma4-e4b-rp 무응답 사례 — 8초 thinking, content 빔). Qwen3 + gemma4(thinking 변형) 포함.
         /// </summary>
         internal static bool IsThinkingModel(string model)
@@ -210,7 +163,7 @@ namespace CompanionAI_v3.MachineSpirit
             int numCtx = GetOllamaContextSize(model);
             var family = DetectFamily(model);
 
-            // ★ v3.71.0: Research-backed optimal parameters per family
+            // Research-backed optimal parameters per family
             // Sources: Google official (Gemma), community RP benchmarks (Mistral/NemoMix),
             //          Qwen official docs, Ollama GitHub issues (#9871, #14493, #10159)
             switch (family)
@@ -238,7 +191,7 @@ namespace CompanionAI_v3.MachineSpirit
                         ["repeat_last_n"] = 128,
                         ["num_ctx"] = numCtx,
                         ["num_predict"] = config.MaxTokens,
-                        // ★ v3.74.0: Stop sequences to prevent RP-tuned models from narrating
+                        // Stop sequences to prevent RP-tuned models from narrating
                         ["stop"] = new JArray(
                             "\n**",            // Bold character name format
                             "\nLord Captain:", // Writing as player
@@ -268,7 +221,7 @@ namespace CompanionAI_v3.MachineSpirit
                         ["repeat_last_n"] = 128,
                         ["num_ctx"] = numCtx,
                         ["num_predict"] = config.MaxTokens,
-                        // ★ v3.74.0: Stop sequences to prevent RP-tuned models from narrating
+                        // Stop sequences to prevent RP-tuned models from narrating
                         ["stop"] = new JArray(
                             "\n**",            // Bold character name format
                             "\nLord Captain:", // Writing as player
@@ -282,6 +235,7 @@ namespace CompanionAI_v3.MachineSpirit
         /// Send streaming request to Ollama's native /api/chat endpoint.
         /// Provides real-time token display + full sampling parameter control.
         /// onToken is called per-frame with accumulated new tokens.
+        /// 취소되면(<see cref="CancelActive"/>) 어떤 콜백도 부르지 않는다.
         /// </summary>
         public static IEnumerator SendOllamaStreaming(
             MachineSpiritConfig config,
@@ -290,393 +244,288 @@ namespace CompanionAI_v3.MachineSpirit
             Action onComplete,
             Action<string> onError)
         {
-            if (_isRequesting)
-            {
-                onError?.Invoke("Request already in progress");
-                yield break;
-            }
-            _isRequesting = true;
-
-            // ★ v3.71.0: Per-family sampling profiles
-            var requestBody = new JObject
-            {
-                ["model"] = config.Model,
-                ["messages"] = JArray.FromObject(messages),
-                ["stream"] = true,
-                ["keep_alive"] = -1,
-                ["options"] = BuildSamplingOptions(config, config.Model)
-            };
-
-            // thinking 모델은 think:false 필수 — 안 끄면 reasoning 에 토큰 소진→content 빔(무응답). gemma4 포함.
-            if (IsThinkingModel(config.Model))
-                requestBody["think"] = false;
-
-            // Convert OpenAI-compatible URL (/v1) to native Ollama endpoint (/api/chat)
-            string baseUrl = config.ApiUrl.TrimEnd('/');
-            if (baseUrl.EndsWith("/v1"))
-                baseUrl = baseUrl.Substring(0, baseUrl.Length - 3);
-            string url = baseUrl + "/api/chat";
-
+            var requestBody = BuildOllamaBody(config.Model, messages, stream: true, BuildSamplingOptions(config, config.Model));
+            string url = config.OllamaUrl + "/api/chat";
             Log.MachineSpirit.Debug($"[MachineSpirit] Ollama streaming → {url}, model={config.Model}");
 
-            var handler = new StreamHandler();
-            var request = new UnityWebRequest(url, "POST");
-            request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(requestBody.ToString(Formatting.None)));
-            request.downloadHandler = handler;
-            request.SetRequestHeader("Content-Type", "application/json");
-            request.timeout = 120; // Ollama may need time for model loading
-
-            var op = request.SendWebRequest();
-
-            // ★ v3.71.0: Qwen3 <think> block filtering (defensive — even with think:false)
-            bool filterThink = DetectFamily(config.Model) == ModelFamily.Qwen3;
-            bool inThinkBlock = false;
-            string thinkBuffer = "";
-
-            // Poll for streaming tokens each frame
-            while (!op.isDone)
+            var handler = new NdjsonHandler();
+            var active = BeginRequest(url, requestBody, handler, apiKey: null, timeoutSeconds: 120, out string cannotSend); // 모델을 올리는 시간 포함
+            if (active == null)
             {
-                string tokens = handler.FlushTokens();
-                if (tokens != null)
+                onError?.Invoke(cannotSend);
+                yield break;
+            }
+            var think = new ThinkTagFilter();
+
+            string serverError = null;
+
+            void ReadPending()
+            {
+                var text = new StringBuilder();
+                while (handler.TryRead(out var line))
                 {
-                    if (filterThink)
-                        tokens = FilterThinkTokens(tokens, ref inThinkBlock, ref thinkBuffer);
-                    if (!string.IsNullOrEmpty(tokens))
-                        onToken?.Invoke(tokens);
+                    // {"message":{"content":"token"},"done":false} 또는 {"error":"..."}
+                    text.Append((line["message"] as JObject)?["content"]?.ToString());
+                    serverError = line["error"]?.ToString() ?? serverError;
                 }
-                yield return null;
+                string visible = text.Length > 0 ? think.Feed(text.ToString()) : null;
+                if (visible != null) onToken?.Invoke(visible);
             }
 
-            // Flush any remaining tokens
-            string remaining = handler.FlushTokens();
-            if (remaining != null)
-            {
-                if (filterThink)
-                    remaining = FilterThinkTokens(remaining, ref inThinkBlock, ref thinkBuffer);
-                if (!string.IsNullOrEmpty(remaining))
-                    onToken?.Invoke(remaining);
-            }
-
-            _isRequesting = false;
-
-            if (request.result != UnityWebRequest.Result.Success)
-            {
-                string errorDetail = request.error;
-                onError?.Invoke($"HTTP {request.responseCode}: {errorDetail}");
-            }
-            else
-            {
-                onComplete?.Invoke();
-            }
-
-            request.Dispose();
-        }
-
-        /// <summary>
-        /// ★ v3.71.0: Filter out Qwen3 &lt;think&gt;...&lt;/think&gt; blocks from streaming tokens.
-        /// Handles partial tags across chunk boundaries.
-        /// </summary>
-        private static string FilterThinkTokens(string text, ref bool inBlock, ref string buffer)
-        {
-            buffer += text;
-
-            // Inside a think block — look for closing tag (case-insensitive: <THINK>, <Think>, etc.)
-            if (inBlock)
-            {
-                int closeIdx = buffer.IndexOf("</think>", StringComparison.OrdinalIgnoreCase);
-                if (closeIdx >= 0)
-                {
-                    inBlock = false;
-                    string result = buffer.Substring(closeIdx + 8); // after </think>
-                    buffer = "";  // 버퍼를 비워야 다음 청크에서 이 잔여분이 재방출(중복)되지 않음 (same-chunk 분기와 동일)
-                    return result.Length > 0 ? result : null;
-                }
-                // Still inside — might have partial </think> at end, keep buffering
-                if (buffer.Length > 200) buffer = buffer.Substring(buffer.Length - 20); // prevent unbounded growth
-                return null;
-            }
-
-            // Not in block — look for opening tag (case-insensitive)
-            int openIdx = buffer.IndexOf("<think>", StringComparison.OrdinalIgnoreCase);
-            if (openIdx >= 0)
-            {
-                string before = buffer.Substring(0, openIdx);
-                string after = buffer.Substring(openIdx + 7);
-
-                // Check if closing tag is in same chunk (case-insensitive)
-                int closeInSame = after.IndexOf("</think>", StringComparison.OrdinalIgnoreCase);
-                if (closeInSame >= 0)
-                {
-                    buffer = after.Substring(closeInSame + 8);
-                    string result = before + buffer;
-                    buffer = "";
-                    return string.IsNullOrEmpty(result) ? null : result;
-                }
-
-                // Opening tag found, no close yet
-                inBlock = true;
-                buffer = "";
-                return string.IsNullOrEmpty(before) ? null : before;
-            }
-
-            // No tags — check for partial "<think" at end (case-insensitive)
-            if (buffer.Length > 0 && buffer[buffer.Length - 1] == '<')
-            {
-                string safe = buffer.Substring(0, buffer.Length - 1);
-                buffer = "<";
-                return string.IsNullOrEmpty(safe) ? null : safe;
-            }
-
-            // Check for partial "<thin", "<thi", etc. (case-insensitive)
-            for (int i = System.Math.Min(6, buffer.Length - 1); i >= 1; i--)
-            {
-                string tail = buffer.Substring(buffer.Length - i).ToLowerInvariant();
-                if ("<think>".StartsWith(tail, StringComparison.Ordinal))
-                {
-                    string safe = buffer.Substring(0, buffer.Length - i);
-                    buffer = buffer.Substring(buffer.Length - i);
-                    return string.IsNullOrEmpty(safe) ? null : safe;
-                }
-            }
-
-            // All clean
-            string output = buffer;
-            buffer = "";
-            return output;
-        }
-
-        /// <summary>
-        /// ★ v3.74.0: Strip narration patterns from RP-tuned model output.
-        /// Called on accumulated response text, not individual tokens.
-        /// </summary>
-        internal static string StripNarration(string text)
-        {
-            if (string.IsNullOrEmpty(text)) return text;
-
-            // ★ 모델이 응답을 {"response":"..."} JSON 으로 감싸는 습성 방어 — 안쪽 텍스트만 추출 (잘린 JSON 포함).
-            text = UnwrapJsonResponse(text);
-            if (string.IsNullOrEmpty(text)) return text;
-
-            // Remove *action descriptions* (asterisk-wrapped text)
-            text = System.Text.RegularExpressions.Regex.Replace(text, @"\*[^*]+\*", "");
-
-            // Remove **Bold Name:** dialogue format
-            text = System.Text.RegularExpressions.Regex.Replace(text, @"\*\*\w+:\*\*\s*", "");
-
-            // Remove lines starting with third-person narration
-            var lines = text.Split('\n');
-            var sb = new StringBuilder();
-            foreach (var line in lines)
-            {
-                string trimmed = line.TrimStart();
-                // Skip lines that start with third-person narration patterns
-                if (System.Text.RegularExpressions.Regex.IsMatch(trimmed,
-                    @"^(She |He |They |The \w+ |[A-Z]\w+ (said|walked|looked|raised|drew|turned|smiled|nodded|shook|whispered|muttered|sighed|laughed|frowned|grinned|glanced))"))
-                    continue;
-                if (sb.Length > 0) sb.Append('\n');
-                sb.Append(line);
-            }
-
-            return sb.ToString().Trim();
-        }
-
-        /// <summary>
-        /// 모델이 응답을 {"response":"..."} (또는 content/message/text/reply) JSON 으로 감쌀 때 안쪽 텍스트만 추출.
-        /// 프롬프트 규칙으로 1차 차단하되, 모델이 무시할 경우의 안전망. 스트리밍 중 잘린 JSON 도 관대 처리.
-        /// </summary>
-        internal static string UnwrapJsonResponse(string text)
-        {
-            if (string.IsNullOrEmpty(text)) return text;
-            string t = text.TrimStart();
-            if (t.Length == 0 || t[0] != '{') return text;  // JSON 봉투 아님 — 그대로
-
-            // 1) 정상 JSON 파싱 시도
+            string failure;
             try
             {
-                var obj = Newtonsoft.Json.Linq.JObject.Parse(t);
-                var field = obj["response"] ?? obj["content"] ?? obj["message"] ?? obj["text"] ?? obj["reply"];
-                if (field != null && field.Type == Newtonsoft.Json.Linq.JTokenType.String)
-                    return field.ToString();
-            }
-            catch { /* 잘리거나 malformed — 아래 lenient 추출로 폴백 */ }
+                while (!active.Web.isDone && !active.Cancelled)
+                {
+                    ReadPending();
+                    yield return null;
+                }
+                if (active.Cancelled) yield break;
 
-            // 2) lenient: "response":"..." 안쪽만 추출 (스트리밍 중간 끊김 대응)
-            var m = System.Text.RegularExpressions.Regex.Match(t, "\"(?:response|content|message|text|reply)\"\\s*:\\s*\"");
-            if (!m.Success) return text;
-            string inner = t.Substring(m.Index + m.Length).TrimEnd();
-            if (inner.EndsWith("}")) inner = inner.Substring(0, inner.Length - 1).TrimEnd();
-            if (inner.EndsWith("\"")) inner = inner.Substring(0, inner.Length - 1);
-            return inner.Replace("\\n", "\n").Replace("\\t", "\t").Replace("\\\"", "\"");
+                ReadPending();
+                string tail = think.Finish();
+                if (tail != null) onToken?.Invoke(tail);
+
+                bool failed = active.Web.result != UnityWebRequest.Result.Success || serverError != null;
+                failure = failed ? DescribeHttpFailure(active.Web, serverError) : null;
+            }
+            finally
+            {
+                EndRequest(active);
+            }
+
+            if (failure != null) onError?.Invoke(failure);
+            else onComplete?.Invoke();
+        }
+
+        private static JObject BuildOllamaBody(string model, List<ChatMessage> messages, bool stream, JObject options)
+        {
+            var body = new JObject
+            {
+                ["model"] = model,
+                ["messages"] = JArray.FromObject(messages),
+                ["stream"] = stream,
+                ["keep_alive"] = -1,
+                ["options"] = options
+            };
+            // thinking 모델은 think:false 필수 — 안 끄면 reasoning 에 토큰을 다 써서 content 가 빈다. gemma4 포함.
+            if (IsThinkingModel(model)) body["think"] = false;
+            return body;
         }
 
         // ════════════════════════════════════════════════════════════
         // OpenAI-Compatible API — Non-streaming (Gemini, Groq, OpenAI, Custom)
         // ════════════════════════════════════════════════════════════
 
+        /// <summary>취소되면(<see cref="CancelActive"/>) 어떤 콜백도 부르지 않는다.</summary>
         public static IEnumerator SendChatRequest(
             MachineSpiritConfig config,
             List<ChatMessage> messages,
             Action<string> onResponse,
             Action<string> onError)
         {
-            if (_isRequesting)
-            {
-                onError?.Invoke("Request already in progress");
-                yield break;
-            }
-
-            _isRequesting = true;
-
-            bool isThinkingModel = config.Provider == ApiProvider.Gemini;
-
-            var requestBody = new JObject
-            {
-                ["model"] = config.Model,
-                ["messages"] = JArray.FromObject(messages),
-                ["temperature"] = config.Temperature
-            };
-
-            if (!isThinkingModel)
-                requestBody["max_tokens"] = config.MaxTokens;
-
+            // Gemini 는 생각에 쓴 토큰까지 한도에 넣으므로 한도를 보내지 않는다
+            int? maxTokens = config.Provider == ApiProvider.Gemini ? (int?)null : config.MaxTokens;
             string url = config.ApiUrl.TrimEnd('/') + "/chat/completions";
-            string json = requestBody.ToString(Formatting.None);
+            string body = null;
+            string failure = null;
 
-            var request = new UnityWebRequest(url, "POST");
-            request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(json));
-            request.downloadHandler = new DownloadHandlerBuffer();
-            request.SetRequestHeader("Content-Type", "application/json");
-
-            if (!string.IsNullOrEmpty(config.ApiKey))
-                request.SetRequestHeader("Authorization", $"Bearer {config.ApiKey}");
-
-            request.timeout = config.Provider == ApiProvider.Ollama ? 120 : 30;
-
-            yield return request.SendWebRequest();
-
-            _isRequesting = false;
-
-            if (request.result != UnityWebRequest.Result.Success)
+            while (true)
             {
-                onError?.Invoke($"HTTP {request.responseCode}: {request.error}");
-                request.Dispose();
+                var requestBody = BuildCompatibleBody(config.Model, messages, config.Temperature, maxTokens);
+                var active = BeginRequest(url, requestBody, new DownloadHandlerBuffer(), config.ApiKey, timeoutSeconds: 30, out failure);
+                if (active == null) break;
+
+                bool rejected;
+                try
+                {
+                    while (!active.Web.isDone && !active.Cancelled) yield return null;
+                    if (active.Cancelled) yield break;
+
+                    body = active.Web.downloadHandler?.text;
+                    rejected = active.Web.responseCode == 400 && LearnRejectedParameter(config.Model, requestBody, body);
+                    failure = active.Web.result == UnityWebRequest.Result.Success
+                        ? null
+                        : DescribeHttpFailure(active.Web, LLMText.ServerErrorMessage(body));
+                }
+                finally
+                {
+                    EndRequest(active);
+                }
+
+                if (!rejected) break;
+            }
+
+            if (failure != null)
+            {
+                onError?.Invoke(failure);
                 yield break;
             }
 
+            string content = ReadCompatibleReply(body, out string problem);
+            if (problem != null) onError?.Invoke(problem);
+            else onResponse?.Invoke(content);
+        }
+
+        // 서버가 거부한 항목을 모델별로 기억한다. OpenAI 호환 서비스라도 모델에 따라
+        // max_tokens 대신 max_completion_tokens 만 받거나, temperature 변경을 받지 않는다.
+        private static readonly HashSet<string> _usesCompletionTokens = new HashSet<string>();
+        private static readonly HashSet<string> _rejectsTemperature = new HashSet<string>();
+
+        private static JObject BuildCompatibleBody(string model, List<ChatMessage> messages, float temperature, int? maxTokens)
+        {
+            var body = new JObject
+            {
+                ["model"] = model,
+                ["messages"] = JArray.FromObject(messages)
+            };
+            if (!_rejectsTemperature.Contains(model)) body["temperature"] = temperature;
+            if (maxTokens.HasValue)
+                body[_usesCompletionTokens.Contains(model) ? "max_completion_tokens" : "max_tokens"] = maxTokens.Value;
+            return body;
+        }
+
+        /// <summary>거부된 항목이 우리가 보낸 것이면 기억하고 true — 바꿔서 다시 보내면 된다.</summary>
+        private static bool LearnRejectedParameter(string model, JObject sent, string responseBody)
+        {
+            string message = LLMText.ServerErrorMessage(responseBody);
+            if (message == null) return false;
+            if (sent["max_tokens"] != null && message.Contains("max_completion_tokens"))
+                return _usesCompletionTokens.Add(model);
+            if (sent["temperature"] != null && message.Contains("temperature"))
+                return _rejectsTemperature.Add(model);
+            return false;
+        }
+
+        private static string ReadCompatibleReply(string body, out string problem)
+        {
+            problem = null;
             try
             {
-                var response = JObject.Parse(request.downloadHandler.text);
-                var choice = response["choices"]?[0];
-                var content = choice?["message"]?["content"]?.ToString();
-                var finishReason = choice?["finish_reason"]?.ToString();
+                var choice = JObject.Parse(body)["choices"]?[0];
+                string content = choice?["message"]?["content"]?.ToString();
+                bool cutOff = choice?["finish_reason"]?.ToString() == "length";
+                Log.MachineSpirit.Debug($"[MachineSpirit] response_len={content?.Length ?? 0}, cut_off={cutOff}");
 
-                string tokensInfo = isThinkingModel ? "unlimited (thinking model)" : config.MaxTokens.ToString();
-                if (finishReason == "length")
-                    Log.MachineSpirit.Info($"[MachineSpirit] Response truncated (finish_reason=length, max_tokens={tokensInfo}).");
-                Log.MachineSpirit.Debug($"[MachineSpirit] finish_reason={finishReason}, max_tokens={tokensInfo}, response_len={content?.Length ?? 0}");
-
-                if (string.IsNullOrEmpty(content))
-                    onError?.Invoke("Empty response from LLM");
-                else
-                    onResponse?.Invoke(content.Trim());
+                if (!string.IsNullOrWhiteSpace(content)) return content.Trim();
+                problem = cutOff ? LLMDiagnostics.TokenLimitReached : LLMDiagnostics.EmptyResponse;
             }
             catch (Exception ex)
             {
-                onError?.Invoke($"Parse error: {ex.Message}");
+                Log.MachineSpirit.Error(ex, "[MachineSpirit] Reply parse failed");
+                problem = $"Parse error: {ex.Message}";
             }
-
-            request.Dispose();
+            return null;
         }
 
         // ════════════════════════════════════════════════════════════
-        // Background Request — For conversation summary (independent of _isRequesting)
+        // Background Request — For conversation summary (독립 — IsRequesting 에 영향 없음)
         // ════════════════════════════════════════════════════════════
 
         /// <summary>
-        /// Lightweight background request for conversation summarization.
-        /// Does not block user-facing requests (_isRequesting is not set).
-        /// Uses Ollama native API (non-streaming) or OpenAI-compatible depending on provider.
+        /// 대화 요약용 요청. 사용자 대화를 막지 않는다.
+        /// 끝나면 onDone 을 한 번 부른다 (실패하면 null).
         /// </summary>
         public static IEnumerator SendBackgroundRequest(
             MachineSpiritConfig config,
             List<ChatMessage> messages,
-            Action<string> onResponse)
+            Action<string> onDone)
         {
-            string url;
+            const int SummaryTokens = 300;
+            const float SummaryTemperature = 0.3f;
+
+            bool ollama = config.Provider == ApiProvider.Ollama;
             JObject requestBody;
-
-            if (config.Provider == ApiProvider.Ollama)
+            if (ollama)
             {
-                // Ollama native API (non-streaming) for best compatibility
-                string baseUrl = config.ApiUrl.TrimEnd('/');
-                if (baseUrl.EndsWith("/v1"))
-                    baseUrl = baseUrl.Substring(0, baseUrl.Length - 3);
-                url = baseUrl + "/api/chat";
-
-                requestBody = new JObject
+                requestBody = BuildOllamaBody(config.Model, messages, stream: false, new JObject
                 {
-                    ["model"] = config.Model,
-                    ["messages"] = JArray.FromObject(messages),
-                    ["stream"] = false,
-                    ["keep_alive"] = -1,
-                    ["options"] = new JObject
-                    {
-                        ["temperature"] = 0.3, // Low temperature for factual summary
-                        ["repeat_penalty"] = DetectFamily(config.Model) == ModelFamily.Mistral ? 1.05 : 1.0,
-                        ["num_predict"] = 200,
-                        ["num_ctx"] = 4096
-                    }
-                };
-
-                // thinking 모델 think:false (gemma4 등 포함 — content 빔 방지)
-                if (IsThinkingModel(config.Model))
-                    requestBody["think"] = false;
+                    ["temperature"] = SummaryTemperature,
+                    ["repeat_penalty"] = DetectFamily(config.Model) == ModelFamily.Mistral ? 1.05 : 1.0,
+                    ["num_predict"] = SummaryTokens,
+                    // 대화와 같은 값이어야 한다 — 다르면 Ollama 가 모델을 다시 올린다
+                    ["num_ctx"] = GetOllamaContextSize(config.Model)
+                });
             }
             else
             {
-                url = config.ApiUrl.TrimEnd('/') + "/chat/completions";
-                requestBody = new JObject
-                {
-                    ["model"] = config.Model,
-                    ["messages"] = JArray.FromObject(messages),
-                    ["temperature"] = 0.3,
-                    ["max_tokens"] = 200
-                };
+                int? maxTokens = config.Provider == ApiProvider.Gemini ? (int?)null : SummaryTokens;
+                requestBody = BuildCompatibleBody(config.Model, messages, SummaryTemperature, maxTokens);
             }
 
-            var request = new UnityWebRequest(url, "POST");
-            request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(requestBody.ToString(Formatting.None)));
-            request.downloadHandler = new DownloadHandlerBuffer();
-            request.SetRequestHeader("Content-Type", "application/json");
-            if (!string.IsNullOrEmpty(config.ApiKey))
-                request.SetRequestHeader("Authorization", $"Bearer {config.ApiKey}");
-            request.timeout = 30;
-
-            yield return request.SendWebRequest();
-
-            if (request.result == UnityWebRequest.Result.Success)
+            string url = ollama ? config.OllamaUrl + "/api/chat" : config.ApiUrl.TrimEnd('/') + "/chat/completions";
+            using (var web = BuildPost(url, requestBody, new DownloadHandlerBuffer(), ollama ? null : config.ApiKey, 60))
             {
-                try
-                {
-                    string content;
-                    if (config.Provider == ApiProvider.Ollama)
-                    {
-                        content = JObject.Parse(request.downloadHandler.text)["message"]?["content"]?.ToString();
-                    }
-                    else
-                    {
-                        content = JObject.Parse(request.downloadHandler.text)["choices"]?[0]?["message"]?["content"]?.ToString();
-                    }
-                    if (!string.IsNullOrEmpty(content))
-                        onResponse?.Invoke(content.Trim());
-                }
-                catch (Exception ex)
-                {
-                    Log.MachineSpirit.Error(ex, $"[MachineSpirit] Summary parse error");
-                }
-            }
+                yield return web.SendWebRequest();
 
-            request.Dispose();
+                string body = web.downloadHandler?.text;
+                string summary = null;
+                if (web.result != UnityWebRequest.Result.Success)
+                    Log.MachineSpirit.Warn($"[MachineSpirit] Summary request failed: {DescribeHttpFailure(web, LLMText.ServerErrorMessage(body))}");
+                else if (ollama)
+                    summary = LLMText.Clean(LLMHttpClient.ExtractContent(body));
+                else
+                    summary = LLMText.Clean(ReadCompatibleReply(body, out _));
+
+                onDone?.Invoke(string.IsNullOrWhiteSpace(summary) ? null : summary);
+            }
+        }
+
+        // ════════════════════════════════════════════════════════════
+        // 공통 전송
+        // ════════════════════════════════════════════════════════════
+
+        private static UnityWebRequest BuildPost(string url, JObject body, DownloadHandler handler, string apiKey, int timeoutSeconds)
+        {
+            var web = new UnityWebRequest(url, "POST")
+            {
+                uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(body.ToString(Formatting.None))),
+                downloadHandler = handler,
+                timeout = timeoutSeconds
+            };
+            web.SetRequestHeader("Content-Type", "application/json");
+            if (!string.IsNullOrEmpty(apiKey))
+                web.SetRequestHeader("Authorization", $"Bearer {apiKey}");
+            return web;
+        }
+
+        /// <summary>요청을 만들어 보낸다. 주소나 키의 형식이 잘못돼 보낼 수 없으면 null 과 이유.</summary>
+        private static ActiveRequest BeginRequest(string url, JObject body, DownloadHandler handler, string apiKey,
+            int timeoutSeconds, out string failure)
+        {
+            UnityWebRequest web = null;
+            try
+            {
+                web = BuildPost(url, body, handler, apiKey, timeoutSeconds);
+                web.SendWebRequest();
+            }
+            catch (Exception ex)
+            {
+                Log.MachineSpirit.Error(ex, "[MachineSpirit] Request could not be sent");
+                web?.Dispose();
+                failure = $"Cannot send the request — check the API URL and key ({ex.Message})";
+                return null;
+            }
+            failure = null;
+            _active = new ActiveRequest { Web = web };
+            return _active;
+        }
+
+        private static void EndRequest(ActiveRequest request)
+        {
+            request.Web.Dispose();
+            if (_active == request) _active = null;
+        }
+
+        /// <summary>"HTTP 코드: 오류 — 서버 설명". 상태 코드는 LLMDiagnostics 가 다시 읽는다.</summary>
+        private static string DescribeHttpFailure(UnityWebRequest web, string serverMessage)
+        {
+            const int MaxDetail = 200;
+            string failure = $"HTTP {web.responseCode}: {web.error}";
+            bool keyRejected = web.responseCode == 401 || web.responseCode == 403;  // 본문에 키 일부가 실려 올 수 있다
+            if (keyRejected || string.IsNullOrEmpty(serverMessage)) return failure;
+            if (serverMessage.Length > MaxDetail) serverMessage = serverMessage.Substring(0, MaxDetail) + "...";
+            return $"{failure} — {serverMessage}";
         }
     }
 }

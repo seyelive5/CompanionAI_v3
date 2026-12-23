@@ -1709,7 +1709,11 @@ namespace CompanionAI_v3.Core
         {
             CombatReportCollector.Instance.OnTurnEnd(
                 CombatAPI.GetCurrentAP(unit), CombatAPI.GetCurrentMP(unit));
+            RecordTrainingData(unit, state);
+        }
 
+        private static void RecordTrainingData(BaseUnitEntity unit, TurnState state)
+        {
             // LLM 이 관여한 턴만, 사용자가 디버그 탭에서 켰을 때만 기록한다
             if (!Main.Settings.EnableTrainingDataCollection) return;
             var trainingCompact = state.GetContext<string>(StrategicContextKeys.TrainingCompactState);
@@ -1727,14 +1731,15 @@ namespace CompanionAI_v3.Core
         /// <summary>
         /// 전투 종료 시 호출
         /// </summary>
-        public void OnCombatEnd()
+        public void OnCombatEnd(CombatOutcome outcome)
         {
-            Log.Engine.Info("[Orchestrator] Combat ended - clearing all turn states");
+            Log.Engine.Info($"[Orchestrator] Combat ended ({outcome}) - clearing all turn states");
 
-            // ★ Tactical Memory: 전투 결과 기록 — Clear() 이전에 수행해야 데이터가 살아있음
+            // Tactical Memory: 전투 결과 기록 — Clear() 이전에 수행해야 데이터가 살아있음
             try
             {
-                if ((Main.Settings?.EnableTacticalMemory ?? true)
+                if (outcome != CombatOutcome.Aborted
+                    && (Main.Settings?.EnableTacticalMemory ?? true)
                     && _combatDominantWeights != null && !_combatDominantWeights.IsDefault)
                 {
                     var enemies = GetCombatEnemiesForMemory();
@@ -1742,19 +1747,8 @@ namespace CompanionAI_v3.Core
                     {
                         float finalTeamHP = TeamBlackboard.Instance.AverageAllyHP;
                         int rounds = _lastProcessedRound > 0 ? _lastProcessedRound : 1;
-
-                        // 승패 판별: 아군 생존자 수 + 적 생존자 수 기반
-                        bool isVictory = true;
-                        int livingEnemies = 0;
-                        for (int i = 0; i < enemies.Count; i++)
-                        {
-                            if (enemies[i] != null && !enemies[i].LifeState.IsDead)
-                                livingEnemies++;
-                        }
-                        if (livingEnemies > 0 && finalTeamHP < 10f)
-                            isVictory = false; // 적이 살아있고 팀 HP 극히 낮으면 패배/후퇴
-
-                        TacticalMemory.RecordCombatEnd(enemies, _combatDominantWeights, isVictory, rounds, finalTeamHP);
+                        TacticalMemory.RecordCombatEnd(enemies, _combatDominantWeights,
+                            outcome == CombatOutcome.Victory, rounds, finalTeamHP);
                     }
                 }
             }
@@ -1765,8 +1759,10 @@ namespace CompanionAI_v3.Core
             _combatDominantWeights = null;
             _combatBestTurnScore = 0f;
 
-            // ★ v3.20.0: [CombatReport] 전투 종료 → 리포트 내보내기
-            CombatReportCollector.Instance.OnCombatEnd("Victory");
+            CombatReportCollector.Instance.OnCombatEnd(outcome.ToString());
+            // 전투를 끝낸 턴에는 턴 종료 신호가 오지 않는다
+            if (outcome != CombatOutcome.Aborted)
+                foreach (var unfinished in _turnStates.Values) RecordTrainingData(unfinished.Unit, unfinished);
             _turnStates.Clear();
             _suspendedTurnStates.Clear();
             _activePrecompute = null;
@@ -1790,9 +1786,6 @@ namespace CompanionAI_v3.Core
             // ★ v3.82.0: LLM Scorer 캐시 + Pre-compute 정리
             LLMScorerCache.Clear();
             LLMPreCompute.Clear();
-
-            // ★ v3.82.0: Training data 플러시
-            TrainingDataCollector.FlushToFile();
 
             // ★ v3.8.48: 리플렉션 캐시 정리
             GameInterface.CustomBehaviourTreePatch.ClearTreeCache();

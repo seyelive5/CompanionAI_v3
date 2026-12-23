@@ -21,7 +21,7 @@ namespace CompanionAI_v3.Diagnostics
             // 1) Hittable=0 AND MP=0 → 전술적 막다른 상황 (이동도 공격도 불가) — 이동하거나 공격 선택지 자체가 없음
             // 2) Hittable=0 AND Plan=EndTurn → 능력 고갈 후 EndTurn 선택 (지휘관/Support 클래스 설계 한계)
             //    예: 카시아가 AP 소모 버프 능력을 모두 사용한 후 2AP 잔여 → 진짜 할 것이 없는 상태
-            if (log.EndAP >= 1.5f)
+            if (log.EndAP >= 1.5f && !log.CutShort)
             {
                 bool noMovePossible = log.HittableEnemyCount == 0 && log.EndMP <= 0f;
                 bool noTargetsAndEndedTurn = log.HittableEnemyCount == 0 && log.PlanPriority == "EndTurn";
@@ -98,7 +98,7 @@ namespace CompanionAI_v3.Diagnostics
             // === 이동 후 공격 없이 AP 잔여 ===
             // ★ v3.20.2: H=0이면 이동만 하는 것은 정상 (적 접근, 다음 턴 대비) — 오탐 제외
             // H=0 상황에서 MoveOnly 전략 선택 → 다음 턴 포지셔닝이 목적이므로 공격이 없는 것은 의도된 행동
-            if (log.PlannedActions != null && log.EndAP >= 1f && log.HittableEnemyCount > 0)
+            if (log.PlannedActions != null && log.EndAP >= 1f && !log.CutShort && log.HittableEnemyCount > 0)
             {
                 int moveIdx = log.PlannedActions.FindIndex(a => a.Type == "Move");
                 if (moveIdx >= 0)

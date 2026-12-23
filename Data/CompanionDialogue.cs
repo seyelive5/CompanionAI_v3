@@ -184,37 +184,14 @@ namespace CompanionAI_v3.Data
 
         #region Random Selection (No-Repeat)
 
-        /// <summary>(unitId, category) → 마지막 사용 인덱스 추적</summary>
-        private static readonly Dictionary<(string, SpeechCategory), int> _lastUsedIndex
-            = new Dictionary<(string, SpeechCategory), int>();
+        private static readonly LineRotation<(string unitId, SpeechCategory category)> _lines
+            = new LineRotation<(string, SpeechCategory)>();
 
         private static readonly System.Random _rng = new System.Random();
 
-        /// <summary>
-        /// 대사 배열에서 랜덤 선택 (직전 반복 방지)
-        /// </summary>
+        /// <summary>대사 배열에서 랜덤 선택 (직전 반복 방지)</summary>
         private static string SelectLine(string unitId, SpeechCategory category, string[] lines)
-        {
-            if (lines.Length == 1) return lines[0];
-
-            var key = (unitId, category);
-            _lastUsedIndex.TryGetValue(key, out int lastIdx);
-
-            int idx;
-            if (lines.Length == 2)
-            {
-                // 2개면 교대
-                idx = (lastIdx == 0) ? 1 : 0;
-            }
-            else
-            {
-                // 3+개면 마지막 제외 랜덤
-                do { idx = _rng.Next(lines.Length); } while (idx == lastIdx);
-            }
-
-            _lastUsedIndex[key] = idx;
-            return lines[idx];
-        }
+            => _lines.Pick((unitId, category), lines);
 
         #endregion
 
@@ -291,7 +268,7 @@ namespace CompanionAI_v3.Data
         {
             _spokenThisTurn.Clear();
             _companionCache.Clear();
-            _lastUsedIndex.Clear();
+            _lines.Clear();
         }
 
         #endregion
@@ -349,7 +326,7 @@ namespace CompanionAI_v3.Data
         public static void AnnouncePlan(BaseUnitEntity unit, TurnPlan plan)
         {
             // 1. Settings 체크
-            if (!ModSettings.Instance?.EnableAISpeech ?? false) return;
+            if (ModSettings.Instance?.EnableAISpeech != true) return;
             if (unit == null || plan == null) return;
 
             // 2. SpeechCategory 결정

@@ -3,6 +3,7 @@ using Kingmaker;
 using Kingmaker.Controllers.TurnBased;
 using Kingmaker.EntitySystem.Entities;
 using Kingmaker.EntitySystem.Interfaces;
+using Kingmaker.EntitySystem.Persistence;
 using Kingmaker.PubSubSystem;
 using Kingmaker.PubSubSystem.Core;
 using Kingmaker.PubSubSystem.Core.Interfaces;
@@ -20,7 +21,7 @@ namespace CompanionAI_v3.GameInterface
     /// AP 기반 추측 대신 게임 이벤트 활용
     /// </summary>
     public class TurnEventHandler : ITurnStartHandler, ITurnEndHandler,
-        IInterruptTurnStartHandler, IInterruptTurnEndHandler, ITurnBasedModeHandler, ITurnBasedModeResumeHandler, IDamageHandler, IUnitDeathHandler
+        IInterruptTurnStartHandler, IInterruptTurnEndHandler, ITurnBasedModeHandler, ITurnBasedModeResumeHandler, IGameOverHandler, IDamageHandler, IUnitDeathHandler
     {
         private static TurnEventHandler _instance;
         private bool _isSubscribed = false;
@@ -171,51 +172,61 @@ namespace CompanionAI_v3.GameInterface
 
             if (!isTurnBased)
             {
-                Log.Engine.Info("[TurnEventHandler] Combat ended");
-
-                // ★ v3.9.80: 승리 환호 — OnCombatEnd() 전에 호출 (ClearAll 이전에 캐릭터 식별 필요)
-                try
-                {
-                    var party = Game.Instance?.Player?.PartyAndPets;
-                    if (party != null)
-                    {
-                        var conscious = new System.Collections.Generic.List<BaseUnitEntity>();
-                        foreach (var u in party)
-                            if (u?.LifeState?.IsConscious == true) conscious.Add(u);
-
-                        if (conscious.Count > 0)
-                            CompanionDialogue.AnnounceVictory(conscious);
-                    }
-                }
-                catch (System.Exception ex)
-                {
-                    Log.Engine.Error(ex, $"[TurnEventHandler] Victory bark error");
-                }
-
-                TurnOrchestrator.Instance.OnCombatEnd();
-
-                // ★ v3.48.0: Tactical Narrator 전투 종료 정리
-                Diagnostics.TacticalNarrator.OnCombatEnd();
-
-                // ★ v3.76.0: LLM Combat Panel 정리
-                UI.LLMCombatPanel.Reset();
-
-                // ★ v3.1.19: 패턴 캐시 클리어
-                CombatAPI.ClearPatternCache();
-
-                // ★ v3.7.62: BattlefieldGrid 정리
-                BattlefieldGrid.Instance.Clear();
-
-                // ★ v3.9.42: 접근 경로 캐시 클리어
-                MovementAPI.ClearApproachPathCache();
-
-                // ★ v3.112.4 (C3): 전투 종료 시 stale latch 정리 (mid-scoring 중 reload/death 케이스 대비)
-                Planning.LLM.LLMScorer.Reset();
+                EndCombat(OutcomeOfFinishedCombat());
             }
             else
             {
                 Log.Engine.Info("[TurnEventHandler] Combat started");
                 PrepareCombat();
+            }
+        }
+
+        /// <summary>
+        /// IGameOverHandler - 게임 오버. 턴제 모드는 그 뒤 저장을 불러올 때에야 꺼지므로 패배는 여기서 기록한다.
+        /// </summary>
+        public void HandleGameOver(Player.GameOverReasonType reason)
+        {
+            if (!Main.Enabled || !TeamBlackboard.Instance.IsCombatActive) return;
+            EndCombat(reason == Player.GameOverReasonType.Won ? CombatOutcome.Victory : CombatOutcome.Defeat);
+        }
+
+        /// <summary>턴제 모드는 전투를 마쳤을 때뿐 아니라 저장을 불러오거나 메뉴로 나갈 때도 꺼진다.</summary>
+        private static CombatOutcome OutcomeOfFinishedCombat()
+        {
+            if (Game.Instance?.Player?.GameOverReason != null) return CombatOutcome.Defeat;
+            return LoadingProcess.Instance.IsLoadingInProcess ? CombatOutcome.Aborted : CombatOutcome.Victory;
+        }
+
+        private static void EndCombat(CombatOutcome outcome)
+        {
+            // 승리 환호 — OnCombatEnd() 가 대사 상태를 비우기 전에
+            if (outcome == CombatOutcome.Victory) AnnounceVictory();
+
+            TurnOrchestrator.Instance.OnCombatEnd(outcome);
+            Diagnostics.TacticalNarrator.OnCombatEnd();
+            UI.LLMCombatPanel.Reset();
+            UI.LLMVisualOverlay.Clear();   // 마지막 유닛의 턴 도중에 끝나면 턴 종료 정리가 오지 않는다
+            CombatAPI.ClearPatternCache();
+            BattlefieldGrid.Instance.Clear();
+            MovementAPI.ClearApproachPathCache();
+            Planning.LLM.LLMScorer.Reset();   // 점수를 매기던 중에 끝난 경우의 잠금 해제
+        }
+
+        private static void AnnounceVictory()
+        {
+            try
+            {
+                var party = Game.Instance?.Player?.PartyAndPets;
+                if (party == null) return;
+
+                var conscious = new System.Collections.Generic.List<BaseUnitEntity>();
+                foreach (var u in party)
+                    if (u?.LifeState?.IsConscious == true) conscious.Add(u);
+                if (conscious.Count > 0) CompanionDialogue.AnnounceVictory(conscious);
+            }
+            catch (System.Exception ex)
+            {
+                Log.Engine.Error(ex, $"[TurnEventHandler] Victory bark error");
             }
         }
 

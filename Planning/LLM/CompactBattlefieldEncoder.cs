@@ -514,10 +514,7 @@ namespace CompanionAI_v3.Planning.LLM
                     if (string.IsNullOrEmpty(name) || _seenNames.Contains(name)) continue;
                     _seenNames.Add(name);
 
-                    var results = KnowledgeIndex.Search(name, 1);
-                    if (results == null || results.Count == 0 || results[0].Score < 0.3f) continue;
-
-                    string desc = StripHtml(results[0].Entry.Text);
+                    string desc = KnowledgeIndex.DescribeByTitle(name);
                     if (string.IsNullOrEmpty(desc)) continue;
                     if (desc.Length > 50) desc = desc.Substring(0, 50);
 
@@ -535,18 +532,14 @@ namespace CompanionAI_v3.Planning.LLM
                 string aName = aoe?.Name;
                 if (!string.IsNullOrEmpty(aName))
                 {
-                    var results = KnowledgeIndex.Search(aName, 1);
-                    if (results?.Count > 0 && results[0].Score > 0.3f)
+                    string desc = KnowledgeIndex.DescribeByTitle(aName);
+                    if (!string.IsNullOrEmpty(desc))
                     {
-                        string desc = StripHtml(results[0].Entry.Text);
-                        if (!string.IsNullOrEmpty(desc))
-                        {
-                            if (desc.Length > 50) desc = desc.Substring(0, 50);
-                            if (!hasContent) _sb.Append("KB:");
-                            else _sb.Append('|');
-                            _sb.Append("MyAoE:").Append(desc);
-                            hasContent = true;
-                        }
+                        if (desc.Length > 50) desc = desc.Substring(0, 50);
+                        if (!hasContent) _sb.Append("KB:");
+                        else _sb.Append('|');
+                        _sb.Append("MyAoE:").Append(desc);
+                        hasContent = true;
                     }
                 }
             }
@@ -556,23 +549,6 @@ namespace CompanionAI_v3.Planning.LLM
 
         // KB용 중복 이름 체크 (GC 방지)
         private static readonly HashSet<string> _seenNames = new HashSet<string>();
-
-        /// <summary>HTML 태그 제거 — &lt;b&gt;, &lt;color&gt;, &lt;link&gt; 등</summary>
-        private static string StripHtml(string html)
-        {
-            if (string.IsNullOrEmpty(html)) return "";
-            // 재사용 StringBuilder (_sb는 인코딩 중이므로 별도 사용)
-            var sb = new StringBuilder(html.Length);
-            bool inTag = false;
-            for (int i = 0; i < html.Length; i++)
-            {
-                char c = html[i];
-                if (c == '<') inTag = true;
-                else if (c == '>') inTag = false;
-                else if (!inTag) sb.Append(c);
-            }
-            return sb.ToString().Trim();
-        }
 
         // ════════════════════════════════════════════════════════════
         // 헬퍼

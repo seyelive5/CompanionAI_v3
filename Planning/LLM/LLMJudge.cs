@@ -195,7 +195,7 @@ namespace CompanionAI_v3.Planning.LLM
                     format: LLMSchemas.JudgeChoice(candidateCount, ChoiceLabels));
 
                 // 3. baseUrl + 로그
-                string baseUrl = Main.Settings?.MachineSpirit?.ApiUrl;
+                string baseUrl = Main.Settings?.MachineSpirit?.OllamaUrl;
                 if (string.IsNullOrEmpty(baseUrl)) baseUrl = "http://localhost:11434";
                 Log.Planning.Debug($"[LLMJudge] → {LLMHttpClient.NormalizeBaseUrl(baseUrl)}/api/chat, model={model}, candidates={candidateCount}");
 
@@ -322,7 +322,7 @@ namespace CompanionAI_v3.Planning.LLM
                     format: LLMSchemas.JudgeConfidence(candidateCount));
 
                 // 3. baseUrl + 로그
-                string baseUrl = Main.Settings?.MachineSpirit?.ApiUrl;
+                string baseUrl = Main.Settings?.MachineSpirit?.OllamaUrl;
                 if (string.IsNullOrEmpty(baseUrl)) baseUrl = "http://localhost:11434";
                 Log.Planning.Debug($"[LLMJudge] Confidence → {LLMHttpClient.NormalizeBaseUrl(baseUrl)}/api/chat, model={model}, candidates={candidateCount}");
 

@@ -552,11 +552,12 @@ namespace CompanionAI_v3.Settings
                 Instance = new ModSettings();
             }
 
-            // ★ v3.54.0: MaxTokens 마이그레이션 (구버전 150/300 → 신버전 500)
-            //   v3.117.60: load 실패 상태에서는 마이그레이션 Save 도 차단 (Save 자체가 거부함 — 안전).
-            if (Instance.MachineSpirit.MaxTokens < 500)
+            // 옛 기본값(150/300)을 500 으로 한 번만 올린다 — 매번 올리면 사용자가 낮춘 값이 되돌아간다.
+            // load 실패 상태에서는 Save 자체가 거부한다.
+            if (!Instance.MachineSpirit.MaxTokensMigrated)
             {
-                Instance.MachineSpirit.MaxTokens = 500;
+                Instance.MachineSpirit.MaxTokensMigrated = true;
+                Instance.MachineSpirit.MaxTokens = Math.Max(500, Instance.MachineSpirit.MaxTokens);
                 Save();
             }
 

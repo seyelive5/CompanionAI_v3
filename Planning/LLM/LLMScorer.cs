@@ -168,7 +168,7 @@ namespace CompanionAI_v3.Planning.LLM
                     format: LLMSchemas.ScorerWeights(enemyCount));
 
                 // 4. Ollama URL 결정 (LLMHttpClient 정규화)
-                string baseUrl = Main.Settings?.MachineSpirit?.ApiUrl;
+                string baseUrl = Main.Settings?.MachineSpirit?.OllamaUrl;
                 string normalizedUrl = LLMHttpClient.NormalizeBaseUrl(baseUrl);
 
                 // ★ v3.110.4: 토큰 회귀 감지용 — user msg 길이 + 대략 토큰 (chars/4).

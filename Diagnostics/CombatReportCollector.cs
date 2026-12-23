@@ -31,6 +31,7 @@ namespace CompanionAI_v3.Diagnostics
 
         private CombatReport _currentReport;
         private TurnDecisionLog _currentTurn;
+        private BaseUnitEntity _currentUnit;
 
         public bool IsEnabled => ModSettings.Instance?.EnableCombatReport ?? false;
 
@@ -74,8 +75,7 @@ namespace CompanionAI_v3.Diagnostics
             if (!IsEnabled) return;
             if (_currentReport == null) return;
 
-            // 마지막 턴 미완료 시 강제 마감
-            FinalizeCurrentTurn(0f, 0f);
+            FinalizeUnfinishedTurn();
 
             _currentReport.Result = result;
             _currentReport.TotalRounds = GetCurrentRound();
@@ -104,8 +104,9 @@ namespace CompanionAI_v3.Diagnostics
             }
 
             // 다른 유닛으로 전환 시 이전 턴 마감
-            FinalizeCurrentTurn(0f, 0f);
+            FinalizeUnfinishedTurn();
 
+            _currentUnit = unit;
             _currentTurn = new TurnDecisionLog
             {
                 UnitName = unit.CharacterName,
@@ -237,6 +238,14 @@ namespace CompanionAI_v3.Diagnostics
 
         // ─── 내부 헬퍼 ───────────────────────────────────────────────────────
 
+        /// <summary>턴 종료 신호 없이 끝난 턴(전투가 끝났거나 다른 유닛의 추가 턴이 끼어듦)을 지금 남은 AP/MP 로 마감한다.</summary>
+        private void FinalizeUnfinishedTurn()
+        {
+            if (_currentTurn == null) return;
+            _currentTurn.CutShort = true;
+            FinalizeCurrentTurn(CombatAPI.GetCurrentAP(_currentUnit), CombatAPI.GetCurrentMP(_currentUnit));
+        }
+
         private void FinalizeCurrentTurn(float endAP, float endMP)
         {
             if (_currentTurn == null) return;
@@ -254,6 +263,7 @@ namespace CompanionAI_v3.Diagnostics
 
             _currentReport?.Turns.Add(_currentTurn);
             _currentTurn = null;
+            _currentUnit = null;
 
             // ★ 실시간 기록 — current_combat.json 덮어쓰기 (전투 중 조회 가능)
             CombatReportExporter.ExportLive(_currentReport);

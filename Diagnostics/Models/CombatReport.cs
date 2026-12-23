@@ -12,7 +12,7 @@ namespace CompanionAI_v3.Diagnostics.Models
         public string CombatId { get; set; }           // "20260225_143000"
         public DateTime Timestamp { get; set; }
         public int TotalRounds { get; set; }
-        public string Result { get; set; } = "Ongoing"; // "Victory", "Defeat", "Ongoing"
+        public string Result { get; set; } = "Ongoing"; // "Victory", "Defeat", "Aborted", "Ongoing"
 
         public List<string> Party { get; set; } = new List<string>();
         public List<string> InitialEnemies { get; set; } = new List<string>();

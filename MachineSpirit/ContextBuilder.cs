@@ -1182,34 +1182,8 @@ Style examples (use as rough guides, NOT templates -- be creative and vary your 
                 // Active quests (top 5, attention-needed first)
                 try
                 {
-                    var questBook = player.QuestBook;
-                    if (questBook != null)
-                    {
-                        var quests = new List<string>();
-                        foreach (var q in questBook.Quests)
-                        {
-                            if (q.State == QuestState.Started && q.NeedToAttention)
-                            {
-                                string name = q.Blueprint?.name ?? "Unknown";
-                                quests.Insert(0, $"★ {name}");
-                                if (quests.Count >= 5) break;
-                            }
-                        }
-                        if (quests.Count < 5)
-                        {
-                            foreach (var q in questBook.Quests)
-                            {
-                                if (q.State == QuestState.Started && !q.NeedToAttention)
-                                {
-                                    string name = q.Blueprint?.name ?? "Unknown";
-                                    quests.Add(name);
-                                    if (quests.Count >= 5) break;
-                                }
-                            }
-                        }
-                        if (quests.Count > 0)
-                            sb.AppendLine($"Active Quests ({quests.Count}): {string.Join(", ", quests)}");
-                    }
+                    string quests = BuildQuestLine(5);
+                    if (quests != null) sb.AppendLine(quests);
                 }
                 catch { }
 
@@ -1259,6 +1233,12 @@ Style examples (use as rough guides, NOT templates -- be creative and vary your 
             {
                 return null;
             }
+        }
+
+        private static string BuildQuestLine(int max)
+        {
+            var titles = GameKnowledge.ActiveQuestTitles(max);
+            return titles.Count > 0 ? $"Active Quests ({titles.Count}): {string.Join(", ", titles)}" : null;
         }
 
         /// <summary>
@@ -1323,32 +1303,19 @@ Style examples (use as rough guides, NOT templates -- be creative and vary your 
                 hasSensorHeader = true;
             }
 
-            // ★ v3.68.0: World state — quests, economy, factions
-            // ★ v3.72.0: Skip for small models (saves ~200 tokens)
-            if (!isSmall)
+            // World state — quests, economy, factions. 소형 모델에는 임무만 보낸다 (saves ~200 tokens)
+            string worldContext = isSmall ? BuildQuestLine(3) : BuildWorldContext();
+            if (!string.IsNullOrEmpty(worldContext))
             {
-                string worldContext = BuildWorldContext();
-                if (!string.IsNullOrEmpty(worldContext))
+                if (!hasSensorHeader)
                 {
-                    if (!hasSensorHeader)
-                    {
-                        systemSb.AppendLine();
-                        systemSb.AppendLine();
-                        systemSb.AppendLine("--- SENSOR DATA (read-only observations, do NOT copy or repeat these) ---");
-                        hasSensorHeader = true;
-                    }
-                    systemSb.AppendLine(worldContext);
+                    systemSb.AppendLine();
+                    systemSb.AppendLine();
+                    systemSb.AppendLine("--- SENSOR DATA (read-only observations, do NOT copy or repeat these) ---");
+                    hasSensorHeader = true;
                 }
+                systemSb.AppendLine(worldContext);
             }
-
-            // ★ v3.68.0: Location intel — area + active quests from blueprints
-            try
-            {
-                string locationIntel = GameKnowledge.BuildLocationIntel();
-                if (!string.IsNullOrEmpty(locationIntel))
-                    systemSb.Append(locationIntel);
-            }
-            catch { }
 
             // ★ v3.58.0: Enemy roster during active combat
             string combatContext = BuildCombatContext();
@@ -1516,9 +1483,9 @@ Style examples (use as rough guides, NOT templates -- be creative and vary your 
         }
 
         /// <summary>
-        /// ★ v3.64.0: Dynamic history window — smaller models get fewer messages to stay within context.
+        /// Dynamic history window — smaller models get fewer messages to stay within context.
         /// </summary>
-        private static int GetHistoryWindow(MachineSpiritConfig config)
+        internal static int GetHistoryWindow(MachineSpiritConfig config)
         {
             if (config == null) return 20;
             if (config.Provider != ApiProvider.Ollama) return 20;
@@ -1542,162 +1509,122 @@ Style examples (use as rough guides, NOT templates -- be creative and vary your 
         /// </summary>
         /// <param name="chatHistory">Full chat history</param>
         /// <param name="config">Current config (for model-specific workarounds)</param>
-        /// <param name="userMessage">Current user message (null for history-only builds)</param>
+        /// <param name="userMessage">자동 발화 지시문 (사용자의 말에 답할 때는 <see cref="BuildReply"/>)</param>
         /// <param name="conversationSummary">Summary of old messages (null if not available)</param>
         public static List<LLMClient.ChatMessage> Build(
             List<ChatMessage> chatHistory,
-            MachineSpiritConfig config = null,
-            string userMessage = null,
-            string conversationSummary = null)
+            MachineSpiritConfig config,
+            string userMessage,
+            string conversationSummary)
+        {
+            return Compose(chatHistory, chatHistory.Count, config, userMessage,
+                BuildVolatileContent(conversationSummary, config, chatHistory));
+        }
+
+        /// <summary>
+        /// 사용자의 마지막 말에 답하는 프롬프트. 게임 지식 질문이면 찾은 자료를 함께 붙인다.
+        /// </summary>
+        public static List<LLMClient.ChatMessage> BuildReply(
+            List<ChatMessage> chatHistory,
+            MachineSpiritConfig config,
+            string conversationSummary,
+            List<Knowledge.SearchResult> references)
+        {
+            // 답을 기다리는 말은 기록 끝에 이미 들어 있다 — 떼어 내 현재 질문으로 쓴다 (두 번 들어가지 않게)
+            int historyEnd = chatHistory.Count;
+            while (historyEnd > 0 && IsPendingTail(chatHistory[historyEnd - 1])) historyEnd--;
+
+            var question = new List<string>();
+            for (int i = historyEnd; i < chatHistory.Count; i++)
+                if (chatHistory[i].IsUser) question.Add(chatHistory[i].Text);
+
+            string volatileContent = BuildVolatileContent(conversationSummary, config, chatHistory);
+            if (references != null && references.Count > 0)
+                volatileContent += "\n" + BuildReferenceSection(references);
+
+            return Compose(chatHistory, historyEnd, config, string.Join("\n", question), volatileContent);
+        }
+
+        /// <summary>아직 답하지 않은 말, 또는 그 사이에 낀 오류 알림.</summary>
+        private static bool IsPendingTail(ChatMessage msg)
+            => msg.IsUser || IsInternalNotice(msg) || string.IsNullOrWhiteSpace(msg.Text);
+
+        /// <summary>대화가 아닌 내부 알림([ERROR] 등).</summary>
+        private static bool IsInternalNotice(ChatMessage msg) => !msg.IsUser && msg.Text.StartsWith("[");
+
+        /// <summary>
+        /// 메시지 배열 조립. 순서: 고정 프롬프트 → 이전 대화 → (가변 문맥 + 현재 말).
+        /// 고정 부분만 앞에 두어야 Ollama 가 KV 캐시 프리픽스를 재사용할 수 있다.
+        /// 마지막은 항상 user 턴이다.
+        /// </summary>
+        private static List<LLMClient.ChatMessage> Compose(
+            List<ChatMessage> chatHistory, int historyEnd, MachineSpiritConfig config,
+            string userMessage, string volatileContent)
         {
             var messages = new List<LLMClient.ChatMessage>();
-
-            // 프롬프트를 고정(페르소나·규칙)/가변(요약·SENSOR DATA)으로 분리한다.
-            // 고정 부분만 앞에 두어야 Ollama 가 KV 캐시 프리픽스를 재사용할 수 있다.
-            // 가변 부분은 아래에서 가장 최근 user 턴에 붙인다.
             string systemContent = BuildStableContent();
-            string volatileContent = BuildVolatileContent(conversationSummary, config, chatHistory);
 
-            // ★ v3.71.0: System-in-user workaround for Gemma + Mistral
+            // System-in-user workaround for Gemma + Mistral
             // Gemma: ignores system role entirely
             // Mistral/NeMo: system message loses authority in multi-turn, drops in single-message edge case
-            bool useGemmaWorkaround = NeedsSystemInUserWorkaround(config);
+            bool systemInUser = NeedsSystemInUserWorkaround(config);
+            if (!systemInUser)
+                messages.Add(new LLMClient.ChatMessage { Role = "system", Content = systemContent });
 
-            // Debug: log message structure for troubleshooting
-            var family = config != null ? LLMClient.DetectFamily(config.Model) : LLMClient.ModelFamily.Other;
-            Log.MachineSpirit.Debug($"[ContextBuilder] Build: model={config?.Model}, family={family}, sysInUser={useGemmaWorkaround}, historyCount={chatHistory?.Count ?? 0}, userMsg={(userMessage?.Length > 30 ? userMessage.Substring(0, 30) + "..." : userMessage)}");
-
-            if (!useGemmaWorkaround)
+            bool systemPending = systemInUser;
+            string TakeSystem(string content)
             {
-                // Standard: separate system message
-                messages.Add(new LLMClient.ChatMessage
-                {
-                    Role = "system",
-                    Content = systemContent
-                });
+                if (!systemPending) return content;
+                systemPending = false;
+                bool mistral = LLMClient.DetectFamily(config.Model) == LLMClient.ModelFamily.Mistral;
+                return mistral
+                    ? $"### System Instructions ###\n{systemContent}\n### End Instructions ###\n\n{content}"
+                    : $"[INSTRUCTION]\n{systemContent}\n[/INSTRUCTION]\n\n{content}";
             }
 
-            // ★ v3.64.0: Dynamic history window based on model context size
-            int maxHistory = GetHistoryWindow(config);
-            int histStart = chatHistory.Count > maxHistory ? chatHistory.Count - maxHistory : 0;
-            bool systemInjected = false;
-
-            for (int i = histStart; i < chatHistory.Count; i++)
+            // Dynamic history window based on model context size
+            for (int i = Math.Max(0, historyEnd - GetHistoryWindow(config)); i < historyEnd; i++)
             {
                 var msg = chatHistory[i];
-                if (string.IsNullOrWhiteSpace(msg.Text)) continue; // Skip empty messages
-                // Skip internal system notifications (not real conversation)
-                if (!msg.IsUser && msg.Text.StartsWith("[")) continue;
-                string role = msg.IsUser ? "user" : "assistant";
-                string content = msg.Text;
-
-                // For Gemma/Mistral: inject system content into the FIRST user message
-                if (useGemmaWorkaround && msg.IsUser && !systemInjected)
-                {
-                    string sysTag = family == LLMClient.ModelFamily.Mistral ? "### System Instructions ###" : "[INSTRUCTION]";
-                    string sysEndTag = family == LLMClient.ModelFamily.Mistral ? "### End Instructions ###" : "[/INSTRUCTION]";
-                    content = $"{sysTag}\n{systemContent}\n{sysEndTag}\n\n{content}";
-                    systemInjected = true;
-                }
-
-                // Merge consecutive same-role messages (prevents API errors)
-                if (messages.Count > 0 && messages[messages.Count - 1].Role == role)
-                {
-                    var last = messages[messages.Count - 1];
-                    last.Content += "\n" + content;
-                    messages[messages.Count - 1] = last;
-                }
-                else
-                {
-                    messages.Add(new LLMClient.ChatMessage { Role = role, Content = content });
-                }
+                if (string.IsNullOrWhiteSpace(msg.Text) || IsInternalNotice(msg)) continue;
+                if (msg.IsUser) AddTurn(messages, "user", TakeSystem(msg.Text));
+                else AddTurn(messages, "assistant", msg.Text);
             }
 
-            // Current user message — 가변 컨텍스트(요약·SENSOR DATA)를 여기에 붙인다.
-            // 여기까지의 메시지는 턴이 바뀌어도 동일하므로 프리픽스 캐시가 유지된다.
-            if (!string.IsNullOrEmpty(userMessage))
-            {
-                string content = userMessage;
+            string current = string.IsNullOrEmpty(volatileContent) ? userMessage : $"{volatileContent}\n\n{userMessage}";
+            AddTurn(messages, "user", TakeSystem(current));
 
-                if (!string.IsNullOrEmpty(volatileContent))
-                    content = $"{volatileContent}\n\n{content}";
-
-                // If Gemma workaround wasn't applied yet (empty history), inject here
-                if (useGemmaWorkaround && !systemInjected)
-                {
-                    string sysTag = family == LLMClient.ModelFamily.Mistral ? "### System Instructions ###" : "[INSTRUCTION]";
-                    string sysEndTag = family == LLMClient.ModelFamily.Mistral ? "### End Instructions ###" : "[/INSTRUCTION]";
-                    content = $"{sysTag}\n{systemContent}\n{sysEndTag}\n\n{content}";
-                }
-
-                messages.Add(new LLMClient.ChatMessage { Role = "user", Content = content });
-            }
-            else if (useGemmaWorkaround && !systemInjected)
-            {
-                // System prompt not injected yet — force inject as user message
-                string sysTag = family == LLMClient.ModelFamily.Mistral ? "### System Instructions ###" : "[INSTRUCTION]";
-                string sysEndTag = family == LLMClient.ModelFamily.Mistral ? "### End Instructions ###" : "[/INSTRUCTION]";
-                messages.Add(new LLMClient.ChatMessage
-                {
-                    Role = "user",
-                    Content = $"{sysTag}\n{systemContent}\n{sysEndTag}\n\n{volatileContent}\n\n(Respond in character.)"
-                });
-            }
-            else if (!string.IsNullOrEmpty(volatileContent))
-            {
-                // userMessage 없는 빌드(아이들 코멘터리 등) — 가변 컨텍스트를 붙일 곳이 없으면
-                // 모델이 현재 상황을 전혀 못 본다. 마지막 user 턴에 이어 붙이거나 새로 추가한다.
-                if (messages.Count > 0 && messages[messages.Count - 1].Role == "user")
-                {
-                    var last = messages[messages.Count - 1];
-                    last.Content = $"{volatileContent}\n\n{last.Content}";
-                    messages[messages.Count - 1] = last;
-                }
-                else
-                {
-                    messages.Add(new LLMClient.ChatMessage
-                    {
-                        Role = "user",
-                        Content = $"{volatileContent}\n\n(Respond in character.)"
-                    });
-                }
-            }
-
-            // Debug: log final message structure
-            for (int d = 0; d < messages.Count; d++)
-            {
-                string preview = messages[d].Content?.Length > 100 ? messages[d].Content.Substring(0, 100) + "..." : messages[d].Content;
-                Log.MachineSpirit.Debug($"[ContextBuilder] msg[{d}] role={messages[d].Role}, len={messages[d].Content?.Length ?? 0}: {preview}");
-            }
-
+            if (Main.IsDebugEnabled) LogMessages(messages, config);
             return messages;
         }
 
-        // ★ v3.70.0: RAG — build prompt with search results for knowledge queries
-        public static List<LLMClient.ChatMessage> BuildForKnowledgeQuery(
-            string query, List<Knowledge.SearchResult> results,
-            List<ChatMessage> chatHistory, MachineSpiritConfig config, string conversationSummary)
+        /// <summary>같은 역할이 이어지면 합친다 — 역할이 번갈아 오지 않으면 거부하는 서비스가 있다.</summary>
+        private static void AddTurn(List<LLMClient.ChatMessage> messages, string role, string content)
         {
-            // Build the same way as Build() but add [REFERENCE DATA] section
-            var messages = new List<LLMClient.ChatMessage>();
+            var last = messages.Count > 0 ? messages[messages.Count - 1] : null;
+            if (last != null && last.Role == role) last.Content += "\n" + content;
+            else messages.Add(new LLMClient.ChatMessage { Role = role, Content = content });
+        }
 
-            // Build() 과 동일한 분리 — 고정 부분만 프리픽스에 둔다.
-            // 참고 자료(REFERENCE DATA)는 질의마다 달라지므로 당연히 가변 쪽이다.
-            string systemContent = BuildStableContent();
-            var volatileSb = new StringBuilder(BuildVolatileContent(conversationSummary, config, chatHistory));
+        private static void LogMessages(List<LLMClient.ChatMessage> messages, MachineSpiritConfig config)
+        {
+            Log.MachineSpirit.Debug($"[ContextBuilder] Build: model={config.Model}, messages={messages.Count}");
+            for (int i = 0; i < messages.Count; i++)
+            {
+                string content = messages[i].Content;
+                string preview = content.Length > 100 ? content.Substring(0, 100) + "..." : content;
+                Log.MachineSpirit.Debug($"[ContextBuilder] msg[{i}] role={messages[i].Role}, len={content.Length}: {preview}");
+            }
+        }
 
-            // Add reference data section
+        private static string BuildReferenceSection(List<Knowledge.SearchResult> results)
+        {
             var refSb = new StringBuilder();
-            refSb.AppendLine("\n[REFERENCE DATA]");
+            refSb.AppendLine("[REFERENCE DATA]");
             foreach (var result in results)
             {
                 refSb.AppendLine($"Source: \"{result.Entry.Title}\" ({result.Entry.Category})");
-                if (!string.IsNullOrEmpty(result.Entry.Text))
-                {
-                    string text = result.Entry.Text;
-                    if (text.Length > 300) text = text.Substring(0, 300) + "...";
-                    refSb.AppendLine(text);
-                }
+                refSb.AppendLine(result.Entry.Text);
                 refSb.AppendLine();
             }
             refSb.AppendLine("[/REFERENCE DATA]");
@@ -1710,135 +1637,7 @@ Style examples (use as rough guides, NOT templates -- be creative and vary your 
             refSb.AppendLine("- If the reference data contains story spoilers, COMPLETELY IGNORE that information.");
             refSb.AppendLine("- Only discuss: stats, abilities, combat mechanics, current quest objectives, lore background.");
             refSb.AppendLine("- If asked about a character's future, say 'That remains to be seen' or similar.");
-
-            volatileSb.Append(refSb.ToString());
-            string volatileContent = volatileSb.ToString();
-
-            bool sysInUser = NeedsSystemInUserWorkaround(config);
-            if (!sysInUser)
-            {
-                messages.Add(new LLMClient.ChatMessage { Role = "system", Content = systemContent });
-            }
-
-            // Add conversation history (same as Build)
-            int historyWindow = GetHistoryWindow(config);
-            int start = Math.Max(0, chatHistory.Count - historyWindow);
-            for (int i = start; i < chatHistory.Count; i++)
-            {
-                var msg = chatHistory[i];
-                if (string.IsNullOrWhiteSpace(msg.Text)) continue; // ★ Skip empty history messages
-                // Skip internal system notifications (not real conversation)
-                if (!msg.IsUser && msg.Text.StartsWith("[")) continue;
-                string role = msg.IsUser ? "user" : "assistant";
-                string content = msg.Text;
-
-                // Merge consecutive same-role messages (prevents API errors)
-                if (messages.Count > 0 && messages[messages.Count - 1].Role == role)
-                {
-                    var last = messages[messages.Count - 1];
-                    last.Content += "\n" + content;
-                    messages[messages.Count - 1] = last;
-                }
-                else
-                {
-                    messages.Add(new LLMClient.ChatMessage { Role = role, Content = content });
-                }
-            }
-
-            // Add user query with system injection for Gemma/Mistral
-            // 가변 컨텍스트(SENSOR DATA + REFERENCE DATA)는 질의 바로 앞에 붙인다.
-            string queryContent = string.IsNullOrEmpty(volatileContent)
-                ? query
-                : $"{volatileContent}\n\n{query}";
-            if (sysInUser)
-            {
-                var family = LLMClient.DetectFamily(config?.Model);
-                string tag = family == LLMClient.ModelFamily.Mistral ? "### System Instructions ###" : "[INSTRUCTION]";
-                string endTag = family == LLMClient.ModelFamily.Mistral ? "### End Instructions ###" : "[/INSTRUCTION]";
-                // queryContent 에는 이미 가변 컨텍스트가 붙어 있다 — query 로 되돌리면 참고 자료가 사라진다.
-                queryContent = $"{tag}\n{systemContent}\n{endTag}\n\n{queryContent}";
-            }
-            messages.Add(new LLMClient.ChatMessage { Role = "user", Content = queryContent });
-
-            return messages;
-        }
-
-        /// <summary>
-        /// Build messages for spontaneous comment on a major event
-        /// </summary>
-        public static List<LLMClient.ChatMessage> BuildForEvent(
-            GameEvent evt,
-            List<ChatMessage> chatHistory,
-            MachineSpiritConfig config = null,
-            string conversationSummary = null)
-        {
-            var lang = Main.Settings?.UILanguage ?? Language.English;
-            string instruction = lang switch
-            {
-                Language.Korean => "이 이벤트에 대해 캐릭터에 맞게 짧게 코멘트하라. 이전 메시지와 완전히 다른 관점과 표현을 사용하라.",
-                Language.Russian => "Прокомментируй это событие кратко, в образе. Используй совершенно другой подход и фразы, чем в прошлых сообщениях.",
-                Language.Japanese => "このイベントについてキャラクターに合わせて短くコメントせよ。前回とは全く異なる視点と表現を使え。",
-                Language.Chinese => "对此事件进行简短的角色内评论。使用与之前消息完全不同的角度和表达方式。",
-                _ => "Comment on this event briefly, in character. Use a completely different angle and phrasing than your previous messages."
-            };
-            string prompt = $"[EVENT ALERT] {evt}\n{instruction}";
-            return Build(chatHistory, config, prompt, conversationSummary);
-        }
-
-        /// <summary>
-        /// ★ v3.66.0: Build messages for dialogue reaction — Machine Spirit comments on NPC conversations.
-        /// Uses [SKIP] mechanism so uninteresting dialogue is ignored.
-        /// </summary>
-        public static List<LLMClient.ChatMessage> BuildForDialogue(
-            GameEvent evt,
-            List<ChatMessage> chatHistory,
-            MachineSpiritConfig config = null,
-            string conversationSummary = null)
-        {
-            var lang = Main.Settings?.UILanguage ?? Language.English;
-            string instruction = lang switch
-            {
-                Language.Korean => "코기테이터가 이 대화를 가로챘다. 네 성격에 맞게 이 대화 내용에 대해 짧게 의견을 말하라 (1-2문장). 관심 없는 대화면 [SKIP]으로만 응답하라.",
-                Language.Russian => "Когитатор перехватил этот разговор. Прокомментируй содержание кратко, в образе (1-2 предложения). Если неинтересно — ответь только [SKIP].",
-                Language.Japanese => "コギテイターがこの会話を傍受した。キャラクターに合わせて短くコメントせよ（1-2文）。興味がなければ[SKIP]とだけ答えよ。",
-                Language.Chinese => "认知体截获了这段对话。用你的角色身份简短评论（1-2句）。如果对话无趣，只回复[SKIP]。",
-                _ => "Cogitator intercepted this conversation. Comment briefly in character (1-2 sentences). If the dialogue is mundane, respond with [SKIP] only."
-            };
-            // ★ v3.74.0: Reframed as cogitator log — no quotes to prevent RP continuation
-            string prompt = $"[COGITATOR LOG] Vox activity detected — {evt.Speaker} discussed: {evt.Text}\n{instruction}";
-            return Build(chatHistory, config, prompt, conversationSummary);
-        }
-
-        /// <summary>
-        /// ★ v3.70.0: Build prompt for dialogue scene START — introduce the NPC/situation.
-        /// </summary>
-        public static List<LLMClient.ChatMessage> BuildForDialogueStart(
-            List<ChatMessage> chatHistory,
-            MachineSpiritConfig config = null,
-            string conversationSummary = null)
-        {
-            var dialogueLines = GameEventCollector.DialogueBuffer;
-            var sb = new StringBuilder();
-            // ★ v3.74.0: Reframed as cogitator sensor data
-            sb.AppendLine("[COGITATOR LOG — DIALOGUE SCENE STARTING]");
-            if (dialogueLines.Count > 0)
-            {
-                foreach (var line in dialogueLines)
-                    sb.AppendLine($"  — {line.Speaker} discussed: {line.Text}");
-            }
-
-            var lang = Main.Settings?.UILanguage ?? Language.English;
-            string instruction = lang switch
-            {
-                Language.Korean => "대화 장면이 시작되었다. 누구와 대화하는지, 상황이 어떤지 짧게 소개하라 (1-2문장). 지식 기반이 있으면 활용하라. 할 말이 없으면 [SKIP]으로만 응답하라.",
-                Language.Russian => "Началась сцена диалога. Кратко представь, кто говорит и какова ситуация (1-2 предложения). Используй базу знаний, если доступна. Если нечего сказать — ответь [SKIP].",
-                Language.Japanese => "対話シーンが始まった。誰と話しているか、状況を簡潔に紹介せよ（1-2文）。ナレッジベースがあれば活用せよ。言うことがなければ[SKIP]とだけ答えよ。",
-                Language.Chinese => "对话场景开始了。简要介绍正在和谁对话及情况（1-2句）。如有知识库请活用。无话可说则只回复[SKIP]。",
-                _ => "A dialogue scene has just started. Briefly introduce who is speaking and the situation (1-2 sentences). Use knowledge base if available. If you have nothing meaningful to say, respond with [SKIP]."
-            };
-            sb.AppendLine(instruction);
-
-            return Build(chatHistory, config, sb.ToString(), conversationSummary);
+            return refSb.ToString();
         }
 
         /// <summary>
@@ -1944,19 +1743,26 @@ Style examples (use as rough guides, NOT templates -- be creative and vary your 
 
         /// <summary>
         /// Build a summarization prompt for old chat messages.
+        /// 이전 요약이 있으면 함께 넣어 하나로 합친다 — 새 메시지만 요약하면 더 오래된 내용이 사라진다.
         /// </summary>
         public static List<LLMClient.ChatMessage> BuildSummaryPrompt(
-            List<ChatMessage> messagesToSummarize)
+            List<ChatMessage> messagesToSummarize, string previousSummary)
         {
             var messages = new List<LLMClient.ChatMessage>();
 
             var sb = new StringBuilder();
-            sb.AppendLine("Summarize the following conversation between the Lord Captain and Machine Spirit in 2-3 concise bullet points.");
+            sb.AppendLine("Summarize the following conversation between the Lord Captain and Machine Spirit in 3-5 concise bullet points.");
             sb.AppendLine("Focus on: key topics discussed, important decisions, and any notable events mentioned.");
             sb.AppendLine("Always attribute statements to their speaker (e.g., 'Lord Captain said X', 'Player chose Y', 'Machine Spirit commented Z'). Never mix up who said what.");
             sb.AppendLine("When a dialogue scene ends, note it as concluded — do not carry forward unfinished impressions.");
             sb.AppendLine("Write in third person, past tense. Be brief.");
             sb.AppendLine();
+            if (!string.IsNullOrEmpty(previousSummary))
+            {
+                sb.AppendLine("An earlier part is already summarized below. Merge it with the new conversation into one summary, keeping its key facts.");
+                sb.AppendLine("--- EARLIER SUMMARY ---");
+                sb.AppendLine(previousSummary);
+            }
             sb.AppendLine("--- CONVERSATION ---");
 
             foreach (var msg in messagesToSummarize)

@@ -1,5 +1,5 @@
 // MachineSpirit/VisionCapture.cs
-// ★ v3.60.0: Screenshot capture + resize for Gemma 3 vision
+// 화면을 작게 줄여 base64 PNG 로 만든다 (혼잣말의 화면 관찰용).
 using System;
 using UnityEngine;
 using CompanionAI_v3.Logging;
@@ -8,11 +8,12 @@ namespace CompanionAI_v3.MachineSpirit
 {
     public static class VisionCapture
     {
-        private const int TARGET_WIDTH = 512;
-        private const int TARGET_HEIGHT = 384;
+        /// <summary>긴 변의 길이. 짧은 변은 화면 비율을 따른다.</summary>
+        private const int MAX_SIDE = 512;
 
         /// <summary>
-        /// Capture current screen, resize to 512x384, encode as base64 PNG.
+        /// Capture current screen, downscale, encode as base64 PNG.
+        /// 프레임이 다 그려진 뒤(WaitForEndOfFrame)에 불러야 한다.
         /// Returns null on failure. All textures are destroyed internally.
         /// </summary>
         public static string CaptureBase64()
@@ -24,9 +25,11 @@ namespace CompanionAI_v3.MachineSpirit
                 screenshot = ScreenCapture.CaptureScreenshotAsTexture();
                 if (screenshot == null) return null;
 
-                resized = ResizeTexture(screenshot, TARGET_WIDTH, TARGET_HEIGHT);
-                byte[] png = ImageConversion.EncodeToPNG(resized);
-                return Convert.ToBase64String(png);
+                float scale = Mathf.Min(1f, MAX_SIDE / (float)Mathf.Max(screenshot.width, screenshot.height));
+                resized = ResizeTexture(screenshot,
+                    Mathf.Max(1, Mathf.RoundToInt(screenshot.width * scale)),
+                    Mathf.Max(1, Mathf.RoundToInt(screenshot.height * scale)));
+                return Convert.ToBase64String(ImageConversion.EncodeToPNG(resized));
             }
             catch (Exception ex)
             {
@@ -42,17 +45,23 @@ namespace CompanionAI_v3.MachineSpirit
 
         private static Texture2D ResizeTexture(Texture2D source, int width, int height)
         {
+            var previous = RenderTexture.active;
             var rt = RenderTexture.GetTemporary(width, height, 0, RenderTextureFormat.ARGB32);
-            RenderTexture.active = rt;
-            Graphics.Blit(source, rt);
+            try
+            {
+                Graphics.Blit(source, rt);
+                RenderTexture.active = rt;
 
-            var result = new Texture2D(width, height, TextureFormat.RGB24, false);
-            result.ReadPixels(new Rect(0, 0, width, height), 0, 0);
-            result.Apply();
-
-            RenderTexture.active = null;
-            RenderTexture.ReleaseTemporary(rt);
-            return result;
+                var result = new Texture2D(width, height, TextureFormat.RGB24, false);
+                result.ReadPixels(new Rect(0, 0, width, height), 0, 0);
+                result.Apply();
+                return result;
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                RenderTexture.ReleaseTemporary(rt);
+            }
         }
     }
 }

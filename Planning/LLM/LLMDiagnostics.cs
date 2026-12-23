@@ -8,6 +8,7 @@
 //   같은 클래스의 문제가 그대로 남아 있었다. 오류 해석을 한 곳에 두어 두 스택이 같은 문구를 쓴다.
 
 using System;
+using System.Text.RegularExpressions;
 using CompanionAI_v3.Logging;
 using UnityEngine;
 
@@ -18,6 +19,24 @@ namespace CompanionAI_v3.Planning.LLM
         // ════════════════════════════════════════════════════════════
         // 공용: 실패 → 조치 가능한 한 문장
         // ════════════════════════════════════════════════════════════
+
+        /// <summary>모델이 빈 응답을 보냈을 때의 원시 오류 문자열.</summary>
+        public const string EmptyResponse = "Empty response from LLM";
+
+        /// <summary>글을 쓰기 전에 토큰 한도에 걸렸을 때의 원시 오류 문자열.</summary>
+        public const string TokenLimitReached = "Empty response (token limit reached)";
+
+        private static readonly Regex HttpStatusPrefix = new Regex(@"^HTTP (\d+)");
+
+        /// <summary>
+        /// "HTTP 404: …" 꼴의 오류 문자열에서 상태 코드를 읽는다.
+        /// 적혀 있지 않으면 200 — 응답은 받았지만 내용이 문제였던 경우(빈 응답, 해석 실패)다.
+        /// </summary>
+        public static int StatusCodeOf(string rawError)
+        {
+            var m = HttpStatusPrefix.Match(rawError ?? "");
+            return m.Success && int.TryParse(m.Groups[1].Value, out int code) ? code : 200;
+        }
 
         /// <summary>
         /// 원시 실패 정보를 사용자가 조치할 수 있는 한 문장으로 변환.
@@ -68,7 +87,10 @@ namespace CompanionAI_v3.Planning.LLM
                 return "Rate limited by the provider (HTTP 429). Wait a moment and try again.";
 
             if (httpStatusCode >= 500 || StartsWith(e, "HTTP 5"))
-                return $"The server returned an error (HTTP {httpStatusCode}). Try again shortly.";
+                return $"The server returned an error ({(e.Length > 0 ? e : $"HTTP {httpStatusCode}")}). Try again shortly.";
+
+            if (Contains(e, TokenLimitReached))
+                return $"The model '{model}' used up the token limit before writing a reply. Raise Max Tokens or pick another model.";
 
             if (Contains(e, "Empty response"))
                 return $"The model '{model}' returned an empty response. Try another model.";

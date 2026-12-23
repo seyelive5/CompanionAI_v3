@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using CompanionAI_v3.Analysis;
+using CompanionAI_v3.Data;
 using CompanionAI_v3.Settings;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -10,7 +11,7 @@ using CompanionAI_v3.Logging;
 namespace CompanionAI_v3.Diagnostics
 {
     /// <summary>
-    /// ★ v3.48.0: Tactical Narrator 대사 데이터베이스
+    /// Tactical Narrator 대사 데이터베이스
     /// JSON 파일 로드 + 3-Layer 대사 선택 (no-repeat) + placeholder 치환
     /// </summary>
     public static class TacticalDialogueDB
@@ -32,8 +33,7 @@ namespace CompanionAI_v3.Diagnostics
 
         #region No-Repeat History
 
-        // 최근 사용 인덱스 추적 (반복 방지)
-        private static readonly Dictionary<string, int> _lastUsedIndex = new Dictionary<string, int>();
+        private static readonly LineRotation<string> _lines = new LineRotation<string>();
         private static readonly System.Random _rng = new System.Random();
 
         #endregion
@@ -51,10 +51,6 @@ namespace CompanionAI_v3.Diagnostics
         public static void LoadFromJson(string modPath)
         {
             _modPath = modPath;
-            _isLoaded = false;
-            _situation.Clear();
-            _plan.Clear();
-            _personality.Clear();
 
             var lang = ModSettings.Instance?.UILanguage ?? Language.English;
             string langCode = lang == Language.Korean ? "ko" :
@@ -62,69 +58,45 @@ namespace CompanionAI_v3.Diagnostics
                               lang == Language.Russian ? "ru" :
                               lang == Language.Chinese ? "zh" : "en";
 
-            string filePath = Path.Combine(modPath, "Dialogue", $"tactical_{langCode}.json");
+            // 모드 폴더에 파일이 있으면 그것을(사용자가 고칠 수 있다), 없으면 DLL 에 든 원본을 쓴다.
+            string file = $"tactical_{langCode}.json";
+            _isLoaded = TryLoad(Path.Combine(modPath, "Dialogue", file))
+                || TryLoadBuiltIn(file)
+                || TryLoadBuiltIn("tactical_en.json");   // 번역이 없는 언어(중국어)
+        }
 
-            // 해당 언어 파일 없으면 영어 폴백
-            if (!File.Exists(filePath))
+        private static bool TryLoad(string path)
+            => File.Exists(path) && TryParse(File.ReadAllText(path), path);
+
+        private static bool TryLoadBuiltIn(string file)
+        {
+            using (var stream = typeof(TacticalDialogueDB).Assembly.GetManifestResourceStream(file))
             {
-                filePath = Path.Combine(modPath, "Dialogue", "tactical_en.json");
+                if (stream == null) return false;
+                using (var reader = new StreamReader(stream)) return TryParse(reader.ReadToEnd(), $"built-in {file}");
             }
+        }
 
-            if (!File.Exists(filePath))
-            {
-                Log.Diagnostics.Info("[TacticalDialogueDB] No dialogue files found, using hardcoded fallback");
-                LoadHardcodedFallback();
-                return;
-            }
-
+        private static bool TryParse(string json, string source)
+        {
             try
             {
-                string json = File.ReadAllText(filePath);
                 var root = JObject.Parse(json);
+                var situation = root["situation"].ToObject<Dictionary<string, string[]>>();
+                var plan = root["plan"].ToObject<Dictionary<string, string[]>>();
+                var personality = root["personality"].ToObject<Dictionary<string, Dictionary<string, string[]>>>();
 
-                // situation
-                if (root["situation"] is JObject sitObj)
-                {
-                    foreach (var prop in sitObj.Properties())
-                    {
-                        _situation[prop.Name] = prop.Value.ToObject<string[]>();
-                    }
-                }
-
-                // plan
-                if (root["plan"] is JObject planObj)
-                {
-                    foreach (var prop in planObj.Properties())
-                    {
-                        _plan[prop.Name] = prop.Value.ToObject<string[]>();
-                    }
-                }
-
-                // personality
-                if (root["personality"] is JObject persObj)
-                {
-                    foreach (var compProp in persObj.Properties())
-                    {
-                        var catDict = new Dictionary<string, string[]>();
-                        if (compProp.Value is JObject catObj)
-                        {
-                            foreach (var catProp in catObj.Properties())
-                            {
-                                catDict[catProp.Name] = catProp.Value.ToObject<string[]>();
-                            }
-                        }
-                        _personality[compProp.Name] = catDict;
-                    }
-                }
-
-                _isLoaded = true;
-                Log.Diagnostics.Info($"[TacticalDialogueDB] Loaded from {filePath}: " +
+                _situation = situation;
+                _plan = plan;
+                _personality = personality;
+                Log.Diagnostics.Info($"[TacticalDialogueDB] Loaded from {source}: " +
                     $"sit={_situation.Count} plan={_plan.Count} personality={_personality.Count} companions");
+                return true;
             }
             catch (Exception ex)
             {
-                Log.Diagnostics.Error($"[TacticalDialogueDB] Failed to load {filePath}: {ex.Message}");
-                LoadHardcodedFallback();
+                Log.Diagnostics.Error(ex, $"[TacticalDialogueDB] Failed to load {source}");
+                return false;
             }
         }
 
@@ -138,13 +110,13 @@ namespace CompanionAI_v3.Diagnostics
         /// </summary>
         public static string[] GetLines(TacticalNarrator.SpeechCategory category, string companionKey, Situation situation)
         {
-            if (!_isLoaded) LoadHardcodedFallback();
+            if (!_isLoaded) return null;
 
             string catKey = category.ToString();
 
-            string sitLine = PickRandom("sit_" + catKey, GetArray(_situation, catKey));
-            string planLine = PickRandom("plan_" + catKey, GetArray(_plan, catKey));
-            string persLine = PickRandom("pers_" + companionKey + "_" + catKey,
+            string sitLine = _lines.Pick("sit_" + catKey, GetArray(_situation, catKey));
+            string planLine = _lines.Pick("plan_" + catKey, GetArray(_plan, catKey));
+            string persLine = _lines.Pick("pers_" + companionKey + "_" + catKey,
                 GetPersonalityArray(companionKey, catKey));
 
             // placeholder 치환
@@ -179,31 +151,10 @@ namespace CompanionAI_v3.Diagnostics
             return result.Count > 0 ? result.ToArray() : null;
         }
 
-        /// <summary>no-repeat 랜덤 선택</summary>
-        private static string PickRandom(string historyKey, string[] options)
-        {
-            if (options == null || options.Length == 0) return null;
-            if (options.Length == 1) return options[0];
-
-            int lastIdx = -1;
-            _lastUsedIndex.TryGetValue(historyKey, out lastIdx);
-
-            int idx;
-            int attempts = 0;
-            do
-            {
-                idx = _rng.Next(options.Length);
-                attempts++;
-            } while (idx == lastIdx && attempts < 5);
-
-            _lastUsedIndex[historyKey] = idx;
-            return options[idx];
-        }
-
         /// <summary>반복 히스토리 초기화 (전투 종료 시)</summary>
         public static void ResetHistory()
         {
-            _lastUsedIndex.Clear();
+            _lines.Clear();
         }
 
         #endregion
@@ -298,50 +249,5 @@ namespace CompanionAI_v3.Diagnostics
 
         #endregion
 
-        #region Hardcoded Fallback
-
-        /// <summary>JSON 파일 없을 때 최소 영어 기본 대사</summary>
-        private static void LoadHardcodedFallback()
-        {
-            _situation = new Dictionary<string, string[]>
-            {
-                ["Emergency"] = new[] { "Critical situation — wounded allies detected.", "This is dire. Medical attention needed." },
-                ["Retreat"] = new[] { "Enemy closing in — tactical withdrawal advised.", "Too close for comfort." },
-                ["KillTarget"] = new[] { "{target} is weakened — finishing blow possible.", "Enemy {target} is vulnerable." },
-                ["Attack"] = new[] { "{enemyCount} hostiles in sight.", "Engaging {hittable} targets." },
-                ["AoE"] = new[] { "Enemy cluster detected — area attack opportunity.", "Multiple targets grouped together." },
-                ["Support"] = new[] { "Allies need support.", "Providing tactical assistance." },
-                ["EndTurn"] = new[] { "No viable actions remaining.", "Holding position." }
-            };
-
-            _plan = new Dictionary<string, string[]>
-            {
-                ["Emergency"] = new[] { "Prioritizing emergency healing.", "Treating wounds first." },
-                ["Retreat"] = new[] { "Falling back to safe distance.", "Repositioning for safety." },
-                ["KillTarget"] = new[] { "Moving to eliminate {target}.", "Finishing off {target} this turn." },
-                ["Attack"] = new[] { "Engaging the enemy.", "Pressing the attack." },
-                ["AoE"] = new[] { "Deploying area attack.", "Targeting the cluster." },
-                ["Support"] = new[] { "Supporting the team.", "Buffing allies for combat." },
-                ["EndTurn"] = new[] { "Nothing more to do.", "Standing by." }
-            };
-
-            _personality = new Dictionary<string, Dictionary<string, string[]>>
-            {
-                ["Unknown"] = new Dictionary<string, string[]>
-                {
-                    ["Emergency"] = new[] { "We must endure.", "Stay focused." },
-                    ["Retreat"] = new[] { "A tactical retreat, nothing more.", "Living to fight another day." },
-                    ["KillTarget"] = new[] { "This one falls now.", "No mercy." },
-                    ["Attack"] = new[] { "For the Emperor!", "Into the fray!" },
-                    ["AoE"] = new[] { "They won't know what hit them.", "Cleansing fire!" },
-                    ["Support"] = new[] { "We stand together.", "I've got your back." },
-                    ["EndTurn"] = new[] { "Patience...", "Waiting for the right moment." }
-                }
-            };
-
-            _isLoaded = true;
-        }
-
-        #endregion
     }
 }

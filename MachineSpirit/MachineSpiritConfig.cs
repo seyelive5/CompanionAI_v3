@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Newtonsoft.Json;
 using UnityEngine;
 
 namespace CompanionAI_v3.MachineSpirit
@@ -35,21 +36,37 @@ namespace CompanionAI_v3.MachineSpirit
         public string ApiUrl { get; set; } = "http://localhost:11434/v1";
         public string Model { get; set; } = "gemma4:e4b-it-qat";
         public int MaxTokens { get; set; } = 500;
+        /// <summary>옛 기본값에서 올리는 작업을 마쳤는지 (ModSettings.Load).</summary>
+        public bool MaxTokensMigrated { get; set; }
         public float Temperature { get; set; } = 0.8f;
         public KeyCode Hotkey { get; set; } = KeyCode.F2;
 
-        // ★ v3.60.0: Personality, Idle Commentary, Vision
+        // Personality, Idle Commentary, Vision
         public PersonalityType Personality { get; set; } = PersonalityType.Mechanicus;
         public IdleFrequency IdleMode { get; set; } = IdleFrequency.Off;
         public bool EnableVision { get; set; } = false;
 
-        // ★ v3.70.0: Knowledge Base (RAG)
+        // Knowledge Base (RAG)
         public bool EnableKnowledge { get; set; } = true;
 
-        // ★ Per-provider API keys (each provider stores its own key)
+        /// <summary>
+        /// Ollama 서버 주소 (/v1 없이). 클라우드 서비스를 고른 동안에도 전투 LLM 과 모델 관리는
+        /// 로컬 Ollama 를 쓰므로, 클라우드 주소로 보내지 않는다.
+        /// </summary>
+        [JsonIgnore]
+        public string OllamaUrl
+        {
+            get
+            {
+                bool cloud = Provider == ApiProvider.Gemini || Provider == ApiProvider.Groq || Provider == ApiProvider.OpenAI;
+                return Planning.LLM.LLMHttpClient.NormalizeBaseUrl(cloud ? null : ApiUrl);
+            }
+        }
+
+        // Per-provider API keys (each provider stores its own key)
         public Dictionary<ApiProvider, string> ProviderApiKeys { get; set; } = new();
 
-        // ★ Legacy single ApiKey — kept for JSON migration only.
+        // Legacy single ApiKey — kept for JSON migration only.
         //   On first load, if this has a value and ProviderApiKeys is empty,
         //   we migrate it to the current provider's slot.
         public string ApiKey

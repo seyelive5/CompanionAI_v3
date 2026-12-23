@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using CompanionAI_v3.UI;
+using Kingmaker.UI.InputSystems;
 
 namespace CompanionAI_v3.MachineSpirit
 {
@@ -44,7 +45,46 @@ namespace CompanionAI_v3.MachineSpirit
         private static float _stylesScale;
 
         public static void SetThinking(bool thinking) => _isThinking = thinking;
-        public static void SetVisible(bool visible) => _visible = visible;
+        public static void SetVisible(bool visible)
+        {
+            _visible = visible;
+            if (!visible) ReleaseKeyboard();
+        }
+
+        // ── 입력 중 게임 단축키 막기 ──
+        // 게임은 자기 UI 의 입력 칸만 확인하므로, 이 창에 글을 쓰는 동안 단축키가 함께 눌린다.
+        private const string INPUT_CONTROL = "CompanionAI_ChatInput";
+        private static bool _keyboardHeld;
+
+        private static void HoldKeyboard(bool typing)
+        {
+            if (typing == _keyboardHeld) return;
+            KeyboardAccess.Instance.Disabled.SetValue(typing);   // 횟수를 세는 잠금 — 켠 만큼만 푼다
+            _keyboardHeld = typing;
+        }
+
+        /// <summary>
+        /// 창이 닫히거나 기능이 꺼질 때 게임에 키보드를 돌려준다.
+        /// 입력 칸의 초점도 풀어야 한다 — 남아 있으면 창을 다시 여는 순간 단축키가 또 막힌다.
+        /// </summary>
+        public static void ReleaseKeyboard()
+        {
+            if (!_keyboardHeld) return;
+            GUIUtility.keyboardControl = 0;
+            HoldKeyboard(false);
+        }
+
+        /// <summary>창 밖을 누르거나 Esc 를 누르면 입력을 끝낸 것으로 본다.</summary>
+        private static void LeaveInputIfRequested()
+        {
+            if (!_keyboardHeld) return;
+            var ev = Event.current;
+            bool clickedOutside = ev.type == EventType.MouseDown && !_windowRect.Contains(ev.mousePosition);
+            bool escaped = ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape;
+            if (!clickedOutside && !escaped) return;
+            ReleaseKeyboard();
+            if (escaped) ev.Use();
+        }
 
         private static string GetCategoryColor(MessageCategory category) => category switch
         {
@@ -62,7 +102,7 @@ namespace CompanionAI_v3.MachineSpirit
             // Hotkey toggle
             if (Event.current.type == EventType.KeyDown && Event.current.keyCode == config.Hotkey)
             {
-                _visible = !_visible;
+                SetVisible(!_visible);
                 Event.current.Use();
             }
 
@@ -79,6 +119,7 @@ namespace CompanionAI_v3.MachineSpirit
                 _windowRect = new Rect(Screen.width - w - 20, 100, w, h);
             }
 
+            LeaveInputIfRequested();
             _windowRect = GUI.Window(WINDOW_ID, _windowRect, _ => DrawWindow(chatHistory), "", _windowStyle);
 
             // Apply pending resize/position AFTER GUI.Window returns
@@ -173,7 +214,7 @@ namespace CompanionAI_v3.MachineSpirit
                 normal = { textColor = new Color(1f, 0.4f, 0.4f) }
             }, GUILayout.Width(UIStyles.Sd(24f)), GUILayout.Height(UIStyles.Sd(24f))))
             {
-                _visible = false;
+                SetVisible(false);
             }
             GUILayout.EndHorizontal();
             UIStyles.DrawDivider();
@@ -205,7 +246,7 @@ namespace CompanionAI_v3.MachineSpirit
                     : GetCategoryColor(msg.Category);
                 string prefix = msg.IsUser ? "You" : "Machine Spirit";
 
-                GUILayout.Label($"<color={color}><b>{prefix}:</b> {msg.Text}</color>", _chatBubbleStyle);
+                GUILayout.Label($"<color={color}><b>{prefix}:</b> {LLMText.EscapeRichText(msg.Text)}</color>", _chatBubbleStyle);
             }
 
             if (_isThinking)
@@ -218,9 +259,12 @@ namespace CompanionAI_v3.MachineSpirit
             // Input
             GUILayout.BeginHorizontal();
 
-            bool enterPressed = Event.current.type == EventType.KeyDown &&
-                                Event.current.keyCode == KeyCode.Return;
+            bool typing = GUI.GetNameOfFocusedControl() == INPUT_CONTROL;
+            bool enterPressed = typing && Event.current.type == EventType.KeyDown &&
+                (Event.current.keyCode == KeyCode.Return || Event.current.keyCode == KeyCode.KeypadEnter);
+            if (Event.current.type == EventType.Repaint) HoldKeyboard(typing && _visible);
 
+            GUI.SetNextControlName(INPUT_CONTROL);
             _inputText = GUILayout.TextField(_inputText, _inputFieldStyle, GUILayout.ExpandWidth(true));
             bool sendClicked = GUILayout.Button("Send", UIStyles.Button, GUILayout.Width(UIStyles.Sd(60f)));
 

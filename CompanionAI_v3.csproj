@@ -101,6 +101,18 @@
       <HintPath>$(ManagedPath)\Kingmaker.EntitySystem.Stats.Base.dll</HintPath>
       <Private>False</Private>
     </Reference>
+    <Reference Include="Kingmaker.GameInfo">
+      <HintPath>$(ManagedPath)\Kingmaker.GameInfo.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Kingmaker.Localization.Enums">
+      <HintPath>$(ManagedPath)\Kingmaker.Localization.Enums.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="CountingGuard">
+      <HintPath>$(ManagedPath)\CountingGuard.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
     <Reference Include="ContextData">
       <HintPath>$(ManagedPath)\ContextData.dll</HintPath>
       <Private>False</Private>
@@ -141,6 +153,11 @@
 
     <!-- Json -->
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+  </ItemGroup>
+
+  <!-- 전술 대사: 배포 파일이 DLL 과 Info.json 뿐이므로 DLL 안에 넣는다 -->
+  <ItemGroup>
+    <EmbeddedResource Include="Dialogue\tactical_*.json" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
 
   <!-- Info.json 자동 복사 -->

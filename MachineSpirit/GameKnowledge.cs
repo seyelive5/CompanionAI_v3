@@ -279,75 +279,31 @@ namespace CompanionAI_v3.MachineSpirit
         //  Location intel (exploration)
         // -----------------------------------------------------------------
 
-        /// <summary>
-        /// Build location intel for exploration — area name + active quest objectives.
-        /// Returns null if in combat or no meaningful data.
-        /// </summary>
-        public static string BuildLocationIntel()
+        /// <summary>임무의 표시 이름. 제목이 비어 있는 임무만 내부 이름을 쓴다.</summary>
+        public static string QuestTitle(Quest quest)
         {
-            try
+            var blueprint = quest?.Blueprint;
+            if (blueprint == null) return "Unknown";
+            string title = blueprint.Title;
+            return string.IsNullOrWhiteSpace(title) ? blueprint.name : title;
+        }
+
+        /// <summary>진행 중인 임무 이름. 주의가 필요한 임무가 앞에 온다.</summary>
+        public static List<string> ActiveQuestTitles(int max)
+        {
+            var titles = new List<string>();
+            var questBook = Game.Instance?.Player?.QuestBook;
+            if (questBook == null) return titles;
+
+            int urgent = 0;
+            foreach (var quest in questBook.Quests)
             {
-                bool inCombat = false;
-                try { inCombat = Game.Instance?.Player?.IsInCombat ?? false; } catch { }
-                if (inCombat) return null; // combat has its own intel
-
-                var sb = new StringBuilder();
-                sb.AppendLine("[LOCATION INTEL]");
-
-                // Current area — Game.Instance.CurrentlyLoadedArea.AreaDisplayName
-                try
-                {
-                    var area = Game.Instance?.CurrentlyLoadedArea;
-                    if (area != null)
-                    {
-                        string areaName = area.AreaDisplayName;
-                        if (!string.IsNullOrEmpty(areaName))
-                            sb.Append("Area: ").AppendLine(areaName);
-                    }
-                }
-                catch { }
-
-                // Active quests — Player.QuestBook.Quests (IEnumerable<Quest>)
-                try
-                {
-                    var questBook = Game.Instance?.Player?.QuestBook;
-                    if (questBook != null)
-                    {
-                        int count = 0;
-                        foreach (var quest in questBook.Quests)
-                        {
-                            if (quest == null) continue;
-                            try
-                            {
-                                // Quest.State: Started (also catches Updated which maps to Started)
-                                if (quest.State != QuestState.Started) continue;
-
-                                // Quest.Blueprint → BlueprintQuest.Title (LocalizedString)
-                                var bpQuest = quest.Blueprint;
-                                if (bpQuest == null) continue;
-
-                                string title = null;
-                                try { title = bpQuest.Title; } catch { }
-                                if (string.IsNullOrEmpty(title))
-                                    try { title = bpQuest.name; } catch { }
-
-                                if (!string.IsNullOrEmpty(title))
-                                {
-                                    sb.Append("Active Quest: ").AppendLine(title);
-                                    if (++count >= 3) break;
-                                }
-                            }
-                            catch { }
-                        }
-                    }
-                }
-                catch { }
-
-                string result = sb.ToString();
-                // Only return if we have more than just the header
-                return result.Length > 30 ? result : null;
+                if (quest == null || quest.State != QuestState.Started) continue;
+                if (quest.NeedToAttention) titles.Insert(urgent++, "★ " + QuestTitle(quest));
+                else titles.Add(QuestTitle(quest));
             }
-            catch { return null; }
+            if (titles.Count > max) titles.RemoveRange(max, titles.Count - max);
+            return titles;
         }
     }
 }

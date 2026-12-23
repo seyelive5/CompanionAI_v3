@@ -1,513 +1,221 @@
 // MachineSpirit/Knowledge/KnowledgeIndex.cs
-// ★ v3.70.0: Background Blueprint/Encyclopedia indexing for RAG search
+// 게임 지식 색인 — 한 번 만들어 파일에 저장하고, 게임이나 언어가 바뀌면 다시 만든다.
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using UnityEngine;
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using CompanionAI_v3.Logging;
 using Kingmaker;
 using Kingmaker.Blueprints;
-using CompanionAI_v3.Logging;
+using Kingmaker.EntitySystem.Persistence;
+using Kingmaker.GameInfo;
+using Kingmaker.Localization;
+using Kingmaker.Localization.Enums;
+using Newtonsoft.Json;
+using UnityEngine;
 
 namespace CompanionAI_v3.MachineSpirit.Knowledge
 {
     public static class KnowledgeIndex
     {
-        private static List<KnowledgeEntry> _entries = new List<KnowledgeEntry>();
-        private static BM25Search _bm25 = new BM25Search();
-        private static bool _isIndexing;
-        private static bool _isReady;
-        private static int _indexedCount;
-        private static int _totalEstimate;
+        /// <summary>항목을 만드는 방법이 바뀌면 올린다 — 이전 파일을 버리고 다시 만든다.</summary>
+        private const int FormatVersion = 2;
+        /// <summary>한 프레임에 쓰는 시간. 넘으면 다음 프레임으로 넘긴다.</summary>
+        private const long FrameBudgetMs = 4;
 
-        public static bool IsReady => _isReady;
-        public static bool IsIndexing => _isIndexing;
-        public static int IndexedCount => _indexedCount;
-        public static IReadOnlyList<KnowledgeEntry> Entries => _entries;
-        public static float Progress => _totalEstimate > 0 ? (float)_indexedCount / _totalEstimate : 0f;
+        private sealed class CacheFile
+        {
+            public string Fingerprint;
+            public List<KnowledgeEntry> Entries;
+        }
+
+        private static KnowledgeSearch _search;
+        private static bool _failed;
+        private static Locale _locale;
+
+        public static bool IsReady => _search != null;
+        public static bool IsIndexing { get; private set; }
+        public static int IndexedCount { get; private set; }
+        public static float Progress { get; private set; }
         public static string StatusText { get; private set; } = "";
 
-        public static void StartIndexing()
+        /// <summary>필요할 때 매 프레임 불러도 된다. 저장을 불러온 뒤 한 번, 언어가 바뀌면 다시 시작한다.</summary>
+        public static void EnsureStarted()
         {
-            if (_isIndexing || _isReady) return;
+            if (IsIndexing) return;
+            if ((IsReady || _failed) && !LanguageChanged) return;
+            if (string.IsNullOrEmpty(Game.Instance?.Player?.GameId) || LoadingProcess.Instance.IsLoadingInProcess) return;
 
-            // Try loading from cache first
-            if (TryLoadCache())
-            {
-                Log.MachineSpirit.Debug($"[KnowledgeIndex] Loaded from cache — {_entries.Count} entries");
-                return;
-            }
-
-            _isIndexing = true;
-            CoroutineRunner.Start(IndexCoroutine());
+            IsIndexing = true;
+            _failed = false;
+            _search = null;
+            _locale = LocalizationManager.Instance.CurrentLocale;
+            CoroutineRunner.Start(PrepareRoutine());
         }
 
-        private static IEnumerator IndexCoroutine()
-        {
-            // ★ Wait for game to fully load — BlueprintsCache needs Init() to complete
-            Log.MachineSpirit.Debug("[KnowledgeIndex] Waiting for game to finish loading...");
-            StatusText = "Waiting for game...";
-            yield return new WaitForSeconds(15f);
+        private static bool LanguageChanged => LocalizationManager.Instance.CurrentLocale != _locale;
 
-            // Verify BlueprintsCache has data
-            int retries = 0;
-            while (retries < 5)
-            {
-                int guidCount = CountCacheEntries();
-                if (guidCount > 0)
-                {
-                    Log.MachineSpirit.Debug($"[KnowledgeIndex] BlueprintsCache has {guidCount} entries, proceeding");
-                    break;
-                }
-                retries++;
-                Log.MachineSpirit.Debug($"[KnowledgeIndex] BlueprintsCache empty, retry {retries}/5 in 10s...");
-                yield return new WaitForSeconds(10f);
-            }
-
-            Log.MachineSpirit.Debug("[KnowledgeIndex] Starting background indexing...");
-            _entries.Clear();
-            _indexedCount = 0;
-
-            // ★ Single-pass indexing: iterate all GUIDs once, classify by type
-            // 157K GUIDs × 4 type checks = too slow. Instead: load once, check type.
-            var guids = CollectAllGuids();
-            _totalEstimate = guids.Count;
-            Log.MachineSpirit.Debug($"[KnowledgeIndex] Single-pass indexing {guids.Count} blueprints...");
-
-            StatusText = "Indexing blueprints...";
-            int processed = 0;
-            int weapons = 0, abilities = 0, enemies = 0, quests = 0;
-
-            foreach (string guid in guids)
-            {
-                try
-                {
-                    // Load as base type — one load per GUID, not four
-                    var bp = ResourcesLibrary.TryGetBlueprint(guid);
-                    if (bp == null) { processed++; continue; }
-
-                    string category = null;
-                    string text = "";
-                    string title = bp.name;
-
-                    if (string.IsNullOrEmpty(title)) { processed++; continue; }
-
-                    // Classify by type (check most specific first)
-                    if (bp is Kingmaker.Blueprints.Items.Weapons.BlueprintItemWeapon weapon)
-                    {
-                        category = "weapon";
-                        try { text = weapon.Description; } catch { }
-                        if (string.IsNullOrEmpty(text))
-                        {
-                            try
-                            {
-                                var sb = new System.Text.StringBuilder();
-                                try { sb.Append($"Damage: {weapon.WarhammerDamage}-{weapon.WarhammerMaxDamage}. "); } catch { }
-                                try { sb.Append($"Penetration: {weapon.WarhammerPenetration}. "); } catch { }
-                                try { sb.Append($"Range: {weapon.WarhammerMaxDistance}. "); } catch { }
-                                try { if (weapon.DamageType?.Type != null) sb.Append($"Type: {weapon.DamageType.Type}. "); } catch { }
-                                text = sb.ToString();
-                            }
-                            catch { }
-                        }
-                        weapons++;
-                    }
-                    else if (bp is Kingmaker.UnitLogic.Abilities.Blueprints.BlueprintAbility ability)
-                    {
-                        category = "ability";
-                        try { text = ability.Description; } catch { }
-                        abilities++;
-                    }
-                    else if (bp is Kingmaker.Blueprints.BlueprintUnit unit)
-                    {
-                        category = "enemy";
-                        try { text = unit.Description; } catch { }
-                        enemies++;
-                    }
-                    else if (bp is Kingmaker.Blueprints.Quests.BlueprintQuest quest)
-                    {
-                        category = "quest";
-                        try { text = quest.GetDescription(); } catch { }
-                        quests++;
-                    }
-                    // Skip types we don't care about
-                    else { processed++; continue; }
-
-                    if (string.IsNullOrEmpty(text) && string.IsNullOrEmpty(title)) { processed++; continue; }
-
-                    _entries.Add(new KnowledgeEntry
-                    {
-                        Id = bp.AssetGuid ?? "",
-                        Title = title,
-                        Text = text ?? "",
-                        Category = category
-                    });
-                    _indexedCount++;
-                }
-                catch { }
-
-                processed++;
-                if (processed % 100 == 0)
-                {
-                    StatusText = $"Indexing... {processed * 100 / guids.Count}%";
-                    yield return null; // yield every 100
-                }
-            }
-
-            Log.MachineSpirit.Debug($"[KnowledgeIndex] Blueprint pass: {weapons} weapons, {abilities} abilities, {enemies} enemies, {quests} quests");
-
-            // Phase 5: Encyclopedia
-            StatusText = "Indexing lore...";
-            yield return IndexEncyclopedia();
-
-            // Build BM25 index
-            Log.MachineSpirit.Debug($"[KnowledgeIndex] Tokenizing {_entries.Count} entries...");
-            for (int i = 0; i < _entries.Count; i++)
-            {
-                var entry = _entries[i];
-                string combined = (entry.Title ?? "") + " " + (entry.Text ?? "");
-                entry.Tokens = BM25Search.Tokenize(combined);
-
-                if (i % 50 == 0) yield return null; // yield every 50
-            }
-
-            _bm25.BuildIndex(_entries);
-            _isReady = true;
-            _isIndexing = false;
-            StatusText = $"Ready ({_entries.Count} entries)";
-            Log.MachineSpirit.Debug($"[KnowledgeIndex] Indexing complete: {_entries.Count} entries, BM25 ready");
-            SaveCache();
-
-            // ★ 지식베이스 준비 완료 — 채팅 노이즈 방지 위해 로그로만 (구 AddSystemMessage 제거)
-            Log.MachineSpirit.Debug($"[KnowledgeIndex] Ready — {_entries.Count} entries indexed");
-        }
-
-        // Cached GUID list — collected once, shared across all IndexBlueprints calls
-        private static List<string> _allGuids;
-
-        private static int CountCacheEntries()
+        private static IEnumerator PrepareRoutine()
         {
             try
             {
-                var dict = GetBlueprintsDictionary();
-                return dict?.Count ?? 0;
-            }
-            catch { return 0; }
-        }
+                Progress = 0f;
+                StatusText = "Preparing knowledge...";
+                yield return null;
 
-        private static System.Collections.IDictionary GetBlueprintsDictionary()
-        {
-            try
-            {
-                // ResourcesLibrary.BlueprintsCache is public static readonly
-                var cache = ResourcesLibrary.BlueprintsCache;
-                if (cache == null) return null;
-
-                var dictField = cache.GetType().GetField("m_LoadedBlueprints",
-                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-                return dictField?.GetValue(cache) as System.Collections.IDictionary;
-            }
-            catch { return null; }
-        }
-
-        private static List<string> CollectAllGuids()
-        {
-            if (_allGuids != null && _allGuids.Count > 0) return _allGuids;
-
-            _allGuids = new List<string>();
-            try
-            {
-                var dict = GetBlueprintsDictionary();
-                if (dict == null)
+                string fingerprint = Fingerprint();
+                var entries = LoadCache(fingerprint);
+                if (entries == null)
                 {
-                    Log.MachineSpirit.Debug("[KnowledgeIndex] m_LoadedBlueprints dictionary is null");
-                    return _allGuids;
+                    var collector = new KnowledgeCollector();
+                    yield return CollectRoutine(collector);
+                    if (LanguageChanged) yield break;   // 두 언어가 섞였다 — 버리고 다음 프레임에 새 언어로 다시 시작한다
+                    entries = collector.Entries;
+                    if (entries.Count == 0)
+                    {
+                        Log.MachineSpirit.Warn("[KnowledgeIndex] No game texts found — knowledge search is off for this session");
+                        yield break;
+                    }
+                    SaveCache(fingerprint, entries);
                 }
 
-                foreach (var key in dict.Keys)
-                    _allGuids.Add(key.ToString());
+                var search = new KnowledgeSearch(entries);
+                var watch = Stopwatch.StartNew();
+                foreach (int done in search.Build())
+                {
+                    if (watch.ElapsedMilliseconds < FrameBudgetMs) continue;
+                    Progress = done / (float)entries.Count;
+                    yield return null;
+                    watch.Restart();
+                }
 
-                Log.MachineSpirit.Debug($"[KnowledgeIndex] Collected {_allGuids.Count} blueprint GUIDs from cache");
+                IndexedCount = entries.Count;
+                StatusText = $"Ready ({entries.Count} entries)";
+                _search = search;
+                Log.MachineSpirit.Info($"[KnowledgeIndex] Ready — {entries.Count} entries ({fingerprint})");
+            }
+            finally
+            {
+                IsIndexing = false;
+                _failed = _search == null;
+            }
+        }
+
+        private static IEnumerator CollectRoutine(KnowledgeCollector collector)
+        {
+            List<string> guids;
+            try
+            {
+                guids = BlueprintKnowledge.AllGuids();
             }
             catch (Exception ex)
             {
-                Log.MachineSpirit.Error(ex, $"[KnowledgeIndex] CollectAllGuids failed");
-            }
-            return _allGuids;
-        }
-
-        /// <summary>
-        /// Index blueprints by iterating all cached GUIDs and filtering by type T.
-        /// </summary>
-        private static IEnumerator IndexBlueprints<T>(string category, Func<T, string> textExtractor)
-            where T : BlueprintScriptableObject
-        {
-            var guids = CollectAllGuids();
-            if (guids.Count == 0)
-            {
-                Log.MachineSpirit.Debug($"[KnowledgeIndex] No GUIDs available for {category}");
+                Log.MachineSpirit.Error(ex, "[KnowledgeIndex] Cannot list game blueprints");
                 yield break;
             }
-            _totalEstimate = guids.Count;
 
-            int batch = 0;
-            int typeMatches = 0;
-            foreach (string guid in guids)
+            StatusText = "Reading game texts...";
+            int unreadable = 0;
+            var watch = Stopwatch.StartNew();
+            for (int i = 0; i < guids.Count; i++)
             {
                 try
                 {
-                    var bp = ResourcesLibrary.TryGetBlueprint<T>(guid);
-                    if (bp == null) continue; // Not this type — skip
-
-                    typeMatches++;
-                    string internalName = bp.name;
-                    if (string.IsNullOrEmpty(internalName)) continue;
-
-                    string text = "";
-                    try { text = textExtractor(bp); } catch { }
-
-                    if (string.IsNullOrEmpty(text) && string.IsNullOrEmpty(internalName)) continue;
-
-                    _entries.Add(new KnowledgeEntry
-                    {
-                        Id = bp.AssetGuid ?? "",
-                        Title = internalName,
-                        Text = text ?? "",
-                        Category = category
-                    });
-                    _indexedCount++;
+                    if (ResourcesLibrary.TryGetBlueprint(guids[i]) is BlueprintScriptableObject blueprint)
+                        BlueprintKnowledge.Collect(blueprint, collector);
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    // 게임 자료 하나가 잘못돼도 나머지는 읽는다. 같은 원인이 반복되므로 처음 것만 자세히 남긴다.
+                    if (unreadable++ == 0) Log.MachineSpirit.Error(ex, $"[KnowledgeIndex] Cannot read blueprint {guids[i]}");
+                }
 
-                if (++batch % 10 == 0) yield return null;
+                if (watch.ElapsedMilliseconds < FrameBudgetMs) continue;
+                Progress = i / (float)guids.Count;
+                do yield return null;
+                while (LoadingProcess.Instance.IsLoadingInProcess);   // 불러오는 동안에는 쉰다
+                if (LanguageChanged) yield break;
+                watch.Restart();
             }
-
-            Log.MachineSpirit.Debug($"[KnowledgeIndex] Indexed {_indexedCount} entries (after {category}, {typeMatches} type matches)");
+            Log.MachineSpirit.Info($"[KnowledgeIndex] Read {guids.Count} blueprints: {collector.Entries.Count} entries, {unreadable} unreadable");
         }
 
-        private static IEnumerator IndexEncyclopedia()
-        {
-            // Collect all pages via non-iterator recursive method (C# iterators can't yield inside try/catch)
-            var pages = new List<Kingmaker.Blueprints.Encyclopedia.BlueprintEncyclopediaPage>();
+        // ── 파일 ──
 
+        /// <summary>글이 달라질 수 있는 조건: 게임 버전, 언어, 언어 파일(번역 패치가 바꾼다).</summary>
+        private static string Fingerprint()
+        {
+            var textFile = new FileInfo(Path.Combine(Application.streamingAssetsPath, "Localization", _locale + ".json"));
+            string text = textFile.Exists ? $"{textFile.Length}-{textFile.LastWriteTimeUtc:yyyyMMddHHmmss}" : "none";
+            return $"v{FormatVersion}|{GameVersion.GetVersion()}|{_locale}|{text}";
+        }
+
+        private static string CachePath => Path.Combine(
+            Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "knowledge_cache.json");
+
+        private static List<KnowledgeEntry> LoadCache(string fingerprint)
+        {
             try
             {
-                var chapterList = Game.Instance?.BlueprintRoot?.UIConfig?.ChapterList;
-                if (chapterList == null)
-                {
-                    Log.MachineSpirit.Debug("[KnowledgeIndex] Encyclopedia ChapterList not available");
-                    yield break;
-                }
-
-                foreach (var chapter in chapterList)
-                {
-                    if (chapter != null)
-                        CollectEncyclopediaPages(chapter, pages);
-                }
+                if (!File.Exists(CachePath)) return null;
+                var cache = JsonConvert.DeserializeObject<CacheFile>(File.ReadAllText(CachePath));
+                if (cache?.Fingerprint == fingerprint && cache.Entries?.Count > 0) return cache.Entries;
+                Log.MachineSpirit.Info($"[KnowledgeIndex] Cached texts are from {cache?.Fingerprint ?? "an unknown version"} — reading them again");
+            }
+            catch (JsonException)
+            {
+                // 지문이 없던 이전 형식이거나 쓰다 만 파일 — 다시 만들어 덮어쓴다
+                Log.MachineSpirit.Info("[KnowledgeIndex] Cache file is in an old format — reading game texts again");
             }
             catch (Exception ex)
             {
-                Log.MachineSpirit.Error(ex, $"[KnowledgeIndex] Encyclopedia collection failed");
+                Log.MachineSpirit.Error(ex, "[KnowledgeIndex] Cache load failed");
             }
-
-            // Index collected pages with yielding (outside try/catch)
-            int encyclopediaCount = 0;
-            for (int i = 0; i < pages.Count; i++)
-            {
-                IndexSingleEncyclopediaPage(pages[i], ref encyclopediaCount);
-                if (i % 10 == 0) yield return null;
-            }
-
-            Log.MachineSpirit.Debug($"[KnowledgeIndex] Indexed {encyclopediaCount} encyclopedia entries");
+            return null;
         }
 
-        private static void CollectEncyclopediaPages(
-            Kingmaker.Blueprints.Encyclopedia.BlueprintEncyclopediaPage page,
-            List<Kingmaker.Blueprints.Encyclopedia.BlueprintEncyclopediaPage> result)
-        {
-            if (page == null) return;
-            result.Add(page);
-            try
-            {
-                var children = page.ChildPages;
-                if (children == null) return;
-                foreach (var childRef in children)
-                {
-                    try
-                    {
-                        var child = childRef?.Get();
-                        if (child != null) CollectEncyclopediaPages(child, result);
-                    }
-                    catch { }
-                }
-            }
-            catch { }
-        }
-
-        private static void IndexSingleEncyclopediaPage(
-            Kingmaker.Blueprints.Encyclopedia.BlueprintEncyclopediaPage page,
-            ref int count)
+        private static void SaveCache(string fingerprint, List<KnowledgeEntry> entries)
         {
             try
             {
-                string title = null;
-                try { title = page.Title?.Text; } catch { }
-                if (string.IsNullOrEmpty(title)) title = page.name;
-
-                var sb = new System.Text.StringBuilder();
-                try
-                {
-                    var blocks = page.Blocks;
-                    if (blocks != null)
-                    {
-                        foreach (var block in blocks)
-                        {
-                            var textBlock = block as Kingmaker.Blueprints.Encyclopedia.Blocks.BlueprintEncyclopediaBlockText;
-                            if (textBlock?.Text != null)
-                            {
-                                try
-                                {
-                                    string blockText = textBlock.Text.Text;
-                                    if (!string.IsNullOrEmpty(blockText))
-                                    {
-                                        if (sb.Length > 0) sb.Append(" ");
-                                        sb.Append(blockText);
-                                    }
-                                }
-                                catch { }
-                            }
-                        }
-                    }
-                }
-                catch { }
-
-                string text = sb.ToString();
-                if (text.Length > 500) text = text.Substring(0, 500);
-
-                if (!string.IsNullOrEmpty(title) || !string.IsNullOrEmpty(text))
-                {
-                    _entries.Add(new KnowledgeEntry
-                    {
-                        Id = page.AssetGuid ?? "",
-                        Title = title ?? "",
-                        Text = text,
-                        Category = "lore"
-                    });
-                    _indexedCount++;
-                    count++;
-                }
-            }
-            catch { }
-        }
-
-        private static string GetCachePath()
-        {
-            return System.IO.Path.Combine(
-                System.IO.Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location),
-                "knowledge_cache.json");
-        }
-
-        public static bool TryLoadCache()
-        {
-            try
-            {
-                string path = GetCachePath();
-                if (!System.IO.File.Exists(path)) return false;
-
-                string json = System.IO.File.ReadAllText(path);
-                var cached = Newtonsoft.Json.JsonConvert.DeserializeObject<List<KnowledgeEntry>>(json);
-                if (cached == null || cached.Count == 0) return false;
-
-                _entries = cached;
-                _indexedCount = _entries.Count;
-
-                // Rebuild BM25 tokens (not saved in cache to reduce file size)
-                foreach (var entry in _entries)
-                {
-                    string combined = (entry.Title ?? "") + " " + (entry.Text ?? "");
-                    entry.Tokens = BM25Search.Tokenize(combined);
-                }
-
-                _bm25.BuildIndex(_entries);
-                _isReady = true;
-                StatusText = $"Loaded from cache ({_entries.Count} entries)";
-                Log.MachineSpirit.Debug($"[KnowledgeIndex] Loaded {_entries.Count} entries from cache");
-                return true;
+                File.WriteAllText(CachePath,
+                    JsonConvert.SerializeObject(new CacheFile { Fingerprint = fingerprint, Entries = entries }));
             }
             catch (Exception ex)
             {
-                Log.MachineSpirit.Error(ex, $"[KnowledgeIndex] Cache load failed");
-                return false;
+                Log.MachineSpirit.Error(ex, "[KnowledgeIndex] Cache save failed");
             }
         }
 
-        private static void SaveCache()
-        {
-            try
-            {
-                // Clear tokens and embeddings before saving (rebuilt on load)
-                var saveEntries = new List<KnowledgeEntry>();
-                foreach (var entry in _entries)
-                {
-                    saveEntries.Add(new KnowledgeEntry
-                    {
-                        Id = entry.Id,
-                        Title = entry.Title,
-                        Text = entry.Text,
-                        Category = entry.Category
-                        // Tokens and Embedding are NOT saved
-                    });
-                }
+        // ── 검색 ──
 
-                string json = Newtonsoft.Json.JsonConvert.SerializeObject(saveEntries, Newtonsoft.Json.Formatting.None);
-                System.IO.File.WriteAllText(GetCachePath(), json);
-                Log.MachineSpirit.Debug($"[KnowledgeIndex] Saved {_entries.Count} entries to cache");
-            }
-            catch (Exception ex)
-            {
-                Log.MachineSpirit.Error(ex, $"[KnowledgeIndex] Cache save failed");
-            }
-        }
+        /// <summary>이름이 정확히 같은 항목의 설명. 없으면 null.</summary>
+        public static string DescribeByTitle(string title) => _search?.FindByTitle(title)?.Text;
 
         /// <summary>
-        /// Search for query. Returns top-K results from BM25 (hybrid when vector ready).
-        /// </summary>
-        public static List<SearchResult> Search(string query, int topK = 5)
-        {
-            if (!_isReady) return new List<SearchResult>();
-            return _bm25.Search(query, topK);
-        }
-
-        /// <summary>
-        /// Detect if message is a game knowledge question and search if so.
-        /// Returns null if not a question or no relevant results.
+        /// 게임 지식을 묻는 말이면 관련 자료를 찾는다. 질문이 아니거나 관련 자료가 없으면 null.
         /// </summary>
         public static List<SearchResult> DetectAndSearch(string message)
         {
-            if (!_isReady || string.IsNullOrEmpty(message)) return null;
-
-            // Heuristic: is this a game knowledge question?
-            bool isQuestion = message.Contains("?")
-                || ContainsAny(message, "뭐", "어떻게", "추천", "최적", "비교", "차이", "알려", "설명")
-                || ContainsAny(message, "what", "how", "best", "recommend", "damage", "range",
-                    "weapon", "ability", "quest", "enemy", "where", "which", "tell me");
-
-            if (!isQuestion) return null;
-
-            var results = Search(message, 5);
-
-            // Only return if we have meaningful results (score threshold)
-            if (results.Count == 0 || results[0].Score < 0.5f) return null;
-
-            return results;
+            const int MaxResults = 3;
+            if (_search == null || !LooksLikeQuestion(message)) return null;
+            var results = _search.Search(message, MaxResults);
+            return results.Count > 0 ? results : null;
         }
 
-        private static bool ContainsAny(string text, params string[] keywords)
+        private static readonly string[] QuestionMarks =
         {
-            foreach (var kw in keywords)
-            {
-                if (text.IndexOf(kw, StringComparison.OrdinalIgnoreCase) >= 0)
-                    return true;
-            }
+            "?", "？", "뭐", "무엇", "어떻게", "어떤", "추천", "최적", "비교", "차이", "알려", "설명",
+            "what", "how", "best", "recommend", "where", "which", "tell me", "explain"
+        };
+
+        private static bool LooksLikeQuestion(string message)
+        {
+            if (string.IsNullOrEmpty(message)) return false;
+            foreach (string mark in QuestionMarks)
+                if (message.IndexOf(mark, StringComparison.OrdinalIgnoreCase) >= 0) return true;
             return false;
         }
     }

@@ -1,52 +1,57 @@
 // MachineSpirit/MachineSpirit.cs
-// ★ v3.58.0: Ollama streaming routing + background conversation summary
+// 머신 스피릿의 중심 — 대화 기록, 발화 시점, 요청 전송, 요약.
 using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using CompanionAI_v3.Planning.LLM;
 using CompanionAI_v3.Settings;
 using Newtonsoft.Json;
 using UnityEngine;
 using CompanionAI_v3.Logging;
+using Kingmaker.EntitySystem.Persistence;
 
 namespace CompanionAI_v3.MachineSpirit
 {
     public static class MachineSpirit
     {
         private const int MAX_CHAT_HISTORY = 100;
-        private const float SPONTANEOUS_COOLDOWN = 15f;
-        private const float DIALOGUE_COOLDOWN = 30f; // ★ v3.66.0: Separate cooldown for dialogue reactions
         private const float AREA_TRANSITION_COOLDOWN = 30f;
-        private const int SUMMARY_THRESHOLD = 30; // Summarize when history exceeds this
-        private const int SUMMARY_WINDOW = 20;    // Number of old messages to summarize
+        /// <summary>문맥 창 밖으로 밀려난 메시지가 이만큼 쌓이면 요약한다.</summary>
+        private const int SUMMARY_BATCH = 10;
 
-        // ★ 채팅 영속화 토글 — false: 매 세션 새 대화(저장/로드 안 함). 세션 종속 플레이버라 fresh 가 기본.
+        // 채팅 영속화 토글 — false: 매 세션 새 대화(저장/로드 안 함). 세션 종속 플레이버라 fresh 가 기본.
         //   true 로 바꾸면 chat_history.json 에 저장/로드 (단 모델 JSON 래핑 오염이 재유입될 위험 있음).
         private static readonly bool PersistChatHistory = false;
 
         private static readonly List<ChatMessage> _chatHistory = new List<ChatMessage>();
         private static MachineSpiritConfig Config => Main.Settings?.MachineSpirit;
-        private static float _lastSpontaneousTime;
-        private static float _lastDialogueCommentTime; // ★ v3.66.0
         private static float _lastAreaTransitionTime;
         private static bool _hasGreeted;
-        private static bool _isTemplateChecking; // ★ v3.72.0: Block LLM calls during template check
 
-        // ★ v3.112.4 (C2): Shutdown 이중 호출 방어.
-        //   UMM OnToggle(false) + Application.quitting 양쪽 모두 발화 가능.
-        //   Initialize 에서 reset, Shutdown 에서 set.
+        // Shutdown 이중 호출 방어 — UMM OnToggle(false) + Application.quitting 양쪽 모두 발화 가능.
         private static bool _hasShutdown;
 
-        // ★ v3.60.0: Idle commentary
+        // 설정에서 켜고 끄는 것을 Update 가 알아차리기 위한 직전 상태
+        private static bool _wasActive;
+        private static bool _seenInactive;
+
+        // Ollama 모델 틀 점검
+        private static bool _isTemplateChecking;       // 점검 중에는 자동 발화를 미룬다
+        private static string _templateCheckedModel;
+
+        // 혼잣말
         private static float _lastActivityTime;
         private static float _nextIdleTextTime;
         private static float _nextIdleVisionTime;
         private static bool _idleVisionPending;
+        private static IdleFrequency _timerMode;
 
-        // ★ v3.68.0: Polling for entity-bound events
+        // 주기적으로 살펴보는 게임 상태
         private static float _lastPollTime;
-        private static int _lastKnownLevelTotal;
-        private static bool _wasInWarp;
+        private static readonly Dictionary<string, int> _knownLevels = new Dictionary<string, int>();
+        private static bool? _wasInWarp;               // null = 불러온 직후라 아직 모름
+        private static string _conversationGameId;     // 이 대화가 속한 회차
 
         private static readonly Dictionary<IdleFrequency, (float textInterval, float visionInterval)> IdleIntervals
             = new Dictionary<IdleFrequency, (float, float)>
@@ -57,17 +62,35 @@ namespace CompanionAI_v3.MachineSpirit
             { IdleFrequency.High,   (60f,  180f) },
         };
 
-        // ★ Conversation summary (background summarization of old messages)
+        // 대화 요약. 위치는 지워진 메시지까지 센 누적 번호라, 앞쪽 기록이 잘려도 어긋나지 않는다.
         private static string _conversationSummary;
         private static bool _isSummarizing;
-        private static int _summarizedUpToIndex; // Last message index that was included in summary
+        private static int _summarizedUpTo;
+        private static int _trimmedCount;
+
+        /// <summary>대화를 새로 시작할 때마다 오른다 — 이전 대화를 위해 돌던 작업이 결과를 버리는 기준.</summary>
+        private static int _conversationEpoch;
+
+        /// <summary>사용자가 말했는데 아직 답을 요청하지 못했음 (다른 응답을 만드는 중이었음).</summary>
+        private static bool _replyPending;
 
         public static bool IsActive =>
-            Config != null && Config.Enabled && !string.IsNullOrEmpty(Config.ApiUrl);
+            Main.Enabled && Config != null && Config.Enabled && !string.IsNullOrEmpty(Config.ApiUrl);
 
-        private static void ResetIdleTimers()
+        /// <summary>스스로 말을 꺼내도 되는지. 혼잣말 Off 는 모든 자동 발화를 끈다.</summary>
+        private static bool MaySpeakUnprompted =>
+            IsActive && Config.IdleMode != IdleFrequency.Off && IsReadyToSend && !_replyPending;
+
+        private static bool IsReadyToSend =>
+            !LLMClient.IsRequesting && !_idleVisionPending && !_isTemplateChecking;
+
+        private static bool InCombat => Kingmaker.Game.Instance?.Player?.IsInCombat ?? false;
+
+        private static void MarkActivity()
         {
-            var intervals = IdleIntervals[Config?.IdleMode ?? IdleFrequency.Off];
+            _lastActivityTime = Time.time;
+            _timerMode = Config?.IdleMode ?? IdleFrequency.Off;
+            var intervals = IdleIntervals[_timerMode];
             _nextIdleTextTime = Time.time + intervals.textInterval;
             _nextIdleVisionTime = Time.time + intervals.visionInterval;
         }
@@ -78,45 +101,51 @@ namespace CompanionAI_v3.MachineSpirit
             GameEventCollector.Subscribe();
             CoroutineRunner.EnsureInstance(); // OnGUI 렌더링을 위해 즉시 생성
             LoadChatHistory();
-            _lastActivityTime = Time.time;
-            ResetIdleTimers();
             _hasGreeted = false;
-            _lastKnownLevelTotal = 0;
-            _wasInWarp = false;
+            _wasActive = false;
+            _seenInactive = false;
+            _templateCheckedModel = null;
             _lastPollTime = 0f;
+            ForgetGameState();
+            MarkActivity();
+        }
+
+        /// <summary>저장을 불러오는 중 — 이전 판의 사건과 관찰값을 버린다. 대화는 회차가 바뀔 때만 새로 시작한다.</summary>
+        public static void OnSaveLoading()
+        {
+            GameEventCollector.ClearDialogueBuffer();
+            GameEventCollector.ClearEvents();
+            ForgetGameState();
+        }
+
+        private static void ForgetGameState()
+        {
             EventCoalescer.Clear();
-
-            // ★ v3.70.0: Start background knowledge indexing (if enabled)
-            if (Config.EnableKnowledge)
-                Knowledge.KnowledgeIndex.StartIndexing();
-
-            // ★ v3.71.0: Auto-fix template for community models on Ollama
-            if (Config.Provider == ApiProvider.Ollama && !string.IsNullOrEmpty(Config.Model))
-                CoroutineRunner.Start(CheckAndApplyTemplateFix());
+            _knownLevels.Clear();
+            _wasInWarp = null;
         }
 
         /// <summary>
-        /// ★ v3.71.0: Check current Ollama model's template and auto-fix if missing.
-        /// Runs on Initialize and when model selection changes.
+        /// Check current Ollama model's template and auto-fix if missing.
+        /// 모델마다 한 번 — 켤 때와 모델이 바뀔 때.
         /// </summary>
-        private static IEnumerator CheckAndApplyTemplateFix()
+        private static IEnumerator CheckAndApplyTemplateFix(string model)
         {
             _isTemplateChecking = true;
+            _templateCheckedModel = model;
             try
             {
                 // Small delay to let Ollama server be ready
-                yield return new UnityEngine.WaitForSeconds(2f);
+                yield return new WaitForSeconds(2f);
+                yield return OllamaSetup.CheckAndFixTemplate(model);
 
-                if (Config == null || Config.Provider != ApiProvider.Ollama)
-                    yield break;
-
-                yield return OllamaSetup.CheckAndFixTemplate(Config.Model);
-
-                if (!string.IsNullOrEmpty(OllamaSetup.TemplateFixedModel))
+                string fixedModel = OllamaSetup.TakeTemplateFixedModel();
+                bool stillSelected = Config != null && Config.Provider == ApiProvider.Ollama && Config.Model == model;
+                if (fixedModel != null && stillSelected)
                 {
-                    Log.MachineSpirit.Debug($"[MachineSpirit] Switching to template-fixed model: {OllamaSetup.TemplateFixedModel}");
-                    Config.Model = OllamaSetup.TemplateFixedModel;
-                    OllamaSetup.TemplateFixedModel = null;
+                    Log.MachineSpirit.Debug($"[MachineSpirit] Switching to template-fixed model: {fixedModel}");
+                    Config.Model = fixedModel;
+                    _templateCheckedModel = fixedModel;
                 }
             }
             finally
@@ -127,7 +156,6 @@ namespace CompanionAI_v3.MachineSpirit
 
         public static void Shutdown()
         {
-            // ★ v3.112.4 (C2): 이중 호출 방지 (UMM 토글 + Application.quitting 양쪽 fire).
             if (_hasShutdown)
             {
                 Log.MachineSpirit.Debug("[MachineSpirit] Shutdown already executed — skipping");
@@ -137,21 +165,17 @@ namespace CompanionAI_v3.MachineSpirit
 
             SaveChatHistory();
             GameEventCollector.Unsubscribe();
-            GameEventCollector.Clear();
-            _chatHistory.Clear();
-            _conversationSummary = null;
-            _isSummarizing = false;
-            _summarizedUpToIndex = 0;
-            LLMClient.Reset();
+            GameEventCollector.ClearDialogueBuffer();
+            GameEventCollector.ClearEvents();
+            ResetConversation();
+            ChatWindow.ReleaseKeyboard();
 
-            // ★ v3.112.3: Ollama 모델 VRAM 해제 (keep_alive=-1 로 영구 유지 중인 모델 언로드).
+            // Ollama 모델 VRAM 해제 (keep_alive=-1 로 영구 유지 중인 모델 언로드).
             try
             {
-                string apiUrl = Main.Settings?.MachineSpirit?.ApiUrl;
-                if (string.IsNullOrEmpty(apiUrl)) apiUrl = "http://localhost:11434";
-                Planning.LLM.LLMWarmup.UnloadAllModels(apiUrl);
+                LLMWarmup.UnloadAllModels(Config?.OllamaUrl);
             }
-            catch (System.Exception ex)
+            catch (Exception ex)
             {
                 Log.MachineSpirit.Error(ex, $"[MachineSpirit] Ollama unload request failed");
             }
@@ -210,12 +234,6 @@ namespace CompanionAI_v3.MachineSpirit
                     _chatHistory.Clear();
                     _chatHistory.AddRange(data.Messages);
                     _conversationSummary = data.Summary;
-                    _summarizedUpToIndex = 0; // Will re-evaluate on next summarization pass
-
-                    // ★ v3.72.0: Clear stale event/dialogue buffers on history restore
-                    GameEventCollector.ClearDialogueBuffer();
-                    GameEventCollector.ClearEvents();
-
                     Log.MachineSpirit.Debug($"[MachineSpirit] Chat loaded: {_chatHistory.Count} messages");
                 }
             }
@@ -225,75 +243,60 @@ namespace CompanionAI_v3.MachineSpirit
             }
         }
 
-        // ★ v3.62.0: Clear history on personality change to prevent style bleed
-        public static void ClearChatHistory()
+        /// <summary>대화를 새로 시작한다: 진행 중인 요청을 끊고 기록과 요약을 비운다.</summary>
+        private static void ResetConversation()
         {
-            // ★ v3.70.0: Cancel any in-flight LLM request before clearing
-            LLMClient.Reset();
+            LLMClient.CancelActive();
             ChatWindow.SetThinking(false);
+            _conversationEpoch++;
+            _idleVisionPending = false;
+            _replyPending = false;
+            _diagnosticPending = false;
+            _isSummarizing = false;
 
             _chatHistory.Clear();
             _conversationSummary = null;
-            _summarizedUpToIndex = 0;
-            try { File.Delete(GetChatHistoryPath()); }
-            catch { /* ignore */ }
-            Log.MachineSpirit.Debug("[MachineSpirit] Chat history cleared (personality change)");
+            _summarizedUpTo = 0;
+            _trimmedCount = 0;
+        }
+
+        /// <summary>말투나 답하는 모델이 바뀌면 이전 대화가 새 응답을 끌고 가므로 처음부터 다시 인사한다.</summary>
+        private static void RestartConversation()
+        {
+            ResetConversation();
+            ClearLastError();
+            _hasGreeted = false;
+            MarkActivity();
         }
 
         /// <summary>
-        /// ★ v3.72.0: Handle model switch — reset state for clean transition.
+        /// Handle model switch — reset state for clean transition.
         /// Called from UI when user selects a different model.
         /// </summary>
         public static void OnModelChanged(string newModel)
         {
-            if (Config == null) return;
-            string oldModel = Config.Model;
-            if (oldModel == newModel) return;
-
-            Log.MachineSpirit.Debug($"[MachineSpirit] Model changed: {oldModel} → {newModel}");
-
-            // 1. Cancel any in-flight request
-            LLMClient.Reset();
-            ChatWindow.SetThinking(false);
-
-            // 2. Clear chat history (old model's responses will confuse new model)
-            _chatHistory.Clear();
-            _conversationSummary = null;
-            _summarizedUpToIndex = 0;
-
-            // 3. Set new model
+            if (Config == null || Config.Model == newModel) return;
+            Log.MachineSpirit.Debug($"[MachineSpirit] Model changed: {Config.Model} → {newModel}");
             Config.Model = newModel;
-
-            // 4. Re-check template for community models
-            if (Config.Provider == ApiProvider.Ollama)
-                CoroutineRunner.Start(CheckAndApplyTemplateFix());
-
-            // 5. Trigger fresh greeting
-            _hasGreeted = false;
-            _lastActivityTime = Time.time;
-            ResetIdleTimers();
+            RestartConversation();
         }
 
-        /// <summary>★ v3.72.0: Reset and re-greet when personality changes.</summary>
+        /// <summary>서비스 전환 — 이전 서비스로 보낸 요청의 답이 새 대화에 섞이지 않게 한다.</summary>
+        public static void OnProviderChanged(ApiProvider provider)
+        {
+            if (Config == null) return;
+            Log.MachineSpirit.Debug($"[MachineSpirit] Provider changed: {Config.Provider} → {provider}");
+            Config.ApplyPreset(provider);
+            DiagnosticStatus = null;
+            RestartConversation();
+        }
+
+        /// <summary>Reset and re-greet when personality changes.</summary>
         public static void OnPersonalityChanged()
         {
             if (Config == null) return;
-
             Log.MachineSpirit.Debug($"[MachineSpirit] Personality changed to: {Config.Personality}");
-
-            // 1. Cancel any in-flight request
-            LLMClient.Reset();
-            ChatWindow.SetThinking(false);
-
-            // 2. Clear chat history (old personality responses will confuse new one)
-            _chatHistory.Clear();
-            _conversationSummary = null;
-            _summarizedUpToIndex = 0;
-
-            // 3. Trigger fresh greeting with new personality
-            _hasGreeted = false;
-            _lastActivityTime = Time.time;
-            ResetIdleTimers();
+            RestartConversation();
         }
 
         public static void OnGUI()
@@ -302,24 +305,28 @@ namespace CompanionAI_v3.MachineSpirit
             ChatWindow.OnGUI(Config, _chatHistory);
         }
 
-        private static void TrimHistory()
+        private static void AddMessage(ChatMessage message)
         {
+            _chatHistory.Add(message);
             while (_chatHistory.Count > MAX_CHAT_HISTORY)
+            {
                 _chatHistory.RemoveAt(0);
+                _trimmedCount++;
+            }
         }
 
         // ════════════════════════════════════════════════════════════
-        // ★ Id 기반 스트리밍 추적 — 고정 인덱스+ts 의 시프트/충돌 취약성 해결.
-        //   placeholder 를 고유 Id 로 추적 → 히스토리 변형(trim/clear/add)·ts 충돌 무관하게 정확한
-        //   메시지에 append, 사라졌으면 안전 중단. 빈/[SKIP] placeholder 는 정리(고아 방지).
+        // Id 기반 응답 추적 — 기록이 변형(trim/clear/add)돼도 정확한 메시지에 이어 붙인다.
+        //   사라졌으면 안전하게 중단하고, 빈/[SKIP] 응답 자리는 정리한다.
         // ════════════════════════════════════════════════════════════
 
+        private const string SKIP_MARK = "[SKIP]";
         private static int _nextMsgId = 1;
 
         private static int AddAssistantPlaceholder(MessageCategory category)
         {
             int id = _nextMsgId++;
-            _chatHistory.Add(new ChatMessage { Id = id, IsUser = false, Text = "", Timestamp = UnityEngine.Time.time, Category = category });
+            AddMessage(new ChatMessage { Id = id, IsUser = false, Text = "", Timestamp = Time.time, Category = category });
             return id;
         }
 
@@ -340,20 +347,27 @@ namespace CompanionAI_v3.MachineSpirit
             _chatHistory[idx] = msg;
         }
 
-        /// <summary>완료 처리 — StripNarration 후 빈/[SKIP]이면 제거(고아 방지). 살아남은 최종 텍스트 반환(제거 시 null).</summary>
-        private static string FinalizeStreamedMsg(int id)
+        /// <summary>
+        /// 응답을 정리해 확정한다. 남길 것이 없으면 자리를 지우고 null.
+        /// [SKIP] 은 자동 발화에서 "할 말 없음" — 사용자 질문에 붙어 오면 표시만 떼고 답은 남긴다.
+        /// </summary>
+        private static string FinalizeMsg(int id, bool userInitiated)
         {
             int idx = FindMsgIndexById(id);
             if (idx < 0) return null;
             var msg = _chatHistory[idx];
-            msg.Text = LLMClient.StripNarration(msg.Text);
-            _chatHistory[idx] = msg;
-            if (string.IsNullOrWhiteSpace(msg.Text) || msg.Text.Trim().Contains("[SKIP]"))
+            string text = LLMText.Clean(msg.Text);
+            if (text.Contains(SKIP_MARK))
+                text = userInitiated ? text.Replace(SKIP_MARK, "").Trim() : "";
+
+            if (text.Length == 0)
             {
-                _chatHistory.RemoveAt(idx);   // 빈/[SKIP] 고아 제거
+                _chatHistory.RemoveAt(idx);
                 return null;
             }
-            return msg.Text;
+            msg.Text = text;
+            _chatHistory[idx] = msg;
+            return text;
         }
 
         #region Connection Diagnostic
@@ -411,13 +425,12 @@ namespace CompanionAI_v3.MachineSpirit
                     DiagnosticStatus = "Checking Ollama server...";
                     yield return OllamaSetup.FetchInstalledModels();
 
-                    var installed = OllamaSetup.InstalledModels;
-                    if (installed == null || installed.Count == 0)
+                    if (!OllamaSetup.ServerReachable)
                     {
-                        DiagnosticStatus = "Ollama server not responding (or no models installed). "
-                            + "Start the Ollama server, then test again.";
+                        DiagnosticStatus = $"Ollama server not responding at {Config.OllamaUrl}. Start the Ollama server, then test again.";
                         yield break;
                     }
+                    var installed = OllamaSetup.InstalledModels;
 
                     bool hasModel = false;
                     var names = new List<string>();
@@ -455,18 +468,24 @@ namespace CompanionAI_v3.MachineSpirit
                     DiagnosticStatus = "Sending a test message...";
                 }
 
-                // 실제 왕복 1회 — 성공/실패는 ReportLLMFailure/응답 경로가 채팅에도 남긴다.
+                // 실제 왕복 1회 — 성공/실패는 Send 의 완료 경로가 알려 준다.
+                // 전송 계층이 스스로 시간 초과를 알리므로(최대 120초) 여기 한도는 신호가 끝내 오지 않을 때의 안전장치다.
+                int epoch = _conversationEpoch;
                 _diagnosticPending = true;
                 OnUserMessage("Hello, Machine Spirit. Respond with a brief greeting.");
 
-                float deadline = Time.time + 60f;
-                while (_diagnosticPending && Time.time < deadline)
+                float deadline = Time.realtimeSinceStartup + 300f;
+                while (_diagnosticPending && epoch == _conversationEpoch && Time.realtimeSinceStartup < deadline)
                     yield return null;
 
-                if (_diagnosticPending)
+                if (epoch != _conversationEpoch)
+                {
+                    DiagnosticStatus = "Settings changed during the test — run it again.";
+                }
+                else if (_diagnosticPending)
                 {
                     _diagnosticPending = false;
-                    DiagnosticStatus = "No response within 60s — the model may be too large for this machine.";
+                    DiagnosticStatus = "No response — the model may be too large for this machine.";
                 }
                 else if (!string.IsNullOrEmpty(LastError))
                 {
@@ -519,22 +538,11 @@ namespace CompanionAI_v3.MachineSpirit
         {
             LastError = DescribeLLMError(rawError);
             LastErrorTime = Time.time;
-            _diagnosticPending = false;  // 진단 대기 해제 (실패로 확정)
 
-            // "이미 요청 진행 중"은 정상적인 중복 방지라 사용자에게 알릴 실패가 아님 (로그만)
-            bool userVisible = userInitiated
-                && !string.IsNullOrEmpty(rawError)
-                && rawError.IndexOf("already in progress", StringComparison.OrdinalIgnoreCase) < 0;
-
-            if (userVisible)
+            if (userInitiated)
             {
-                _chatHistory.Add(new ChatMessage
-                {
-                    IsUser = false,
-                    Text = $"[ERROR] {LastError}",
-                    Timestamp = Time.time
-                });
-                TrimHistory();
+                _diagnosticPending = false;  // 진단 대기 해제 (실패로 확정)
+                AddMessage(new ChatMessage { IsUser = false, Text = $"[ERROR] {LastError}", Timestamp = Time.time });
             }
 
             // 로그 억제: 같은 사유가 반복되면(서버가 계속 꺼져 있음) 60초에 한 번만 Warn.
@@ -553,15 +561,13 @@ namespace CompanionAI_v3.MachineSpirit
 
         /// <summary>
         /// 원시 오류 문자열(HTTP 코드/예외 메시지)을 사용자가 조치할 수 있는 한 문장으로 변환.
-        /// 원문은 로그에 남으므로 여기서는 "무엇을 해야 하는가"에 집중한다.
+        /// 해석은 LLMDiagnostics 로 일원화 — 대화/전투 두 스택이 같은 문구를 쓴다.
         /// </summary>
         private static string DescribeLLMError(string rawError)
         {
-            // 해석은 Planning.LLM.LLMDiagnostics 로 일원화 — 대화/전투 두 스택이 같은 문구를 쓴다.
-            //   (원시 문자열에 "HTTP 404" 등이 박혀 오므로 상태 코드는 0으로 넘기고 텍스트 판정에 맡긴다)
-            return Planning.LLM.LLMDiagnostics.DescribeFailure(
+            return LLMDiagnostics.DescribeFailure(
                 rawError,
-                httpStatusCode: 0,
+                httpStatusCode: LLMDiagnostics.StatusCodeOf(rawError),
                 wasTimeout: false,
                 isLocalOllama: Config?.Provider == ApiProvider.Ollama,
                 apiUrl: Config?.ApiUrl,
@@ -570,426 +576,191 @@ namespace CompanionAI_v3.MachineSpirit
 
         #endregion
 
-        private static void RemoveMsgByIdIfEmpty(int id)
-        {
-            int idx = FindMsgIndexById(id);
-            if (idx < 0) return;
-            if (string.IsNullOrEmpty(_chatHistory[idx].Text?.Trim()))
-                _chatHistory.RemoveAt(idx);
-        }
-
         /// <summary>
-        /// ★ Ollama 스트리밍 응답 공통 헬퍼 — placeholder(Id) 추가 + onToken/onComplete/onError 표준화.
-        /// 9개 응답 경로의 중복(~40줄×9) 제거 + Id 추적으로 잘림/고아 버그 해결. summarize: 채팅 경로만 true.
+        /// 모든 발화의 공통 전송 경로 — 응답 자리 추가, 전송, 정리, 오류 처리.
         /// </summary>
-        private static void StartOllamaStream(List<LLMClient.ChatMessage> messages, MessageCategory category, bool summarize,
-            Action<string> onFinalText = null, Action onAlways = null, bool userInitiated = false)
+        /// <param name="userInitiated">사용자의 말에 대한 답인지 (오류를 채팅에 표시, [SKIP] 무시).</param>
+        /// <param name="onFinalText">남길 답이 있을 때만 호출.</param>
+        private static void Send(List<LLMClient.ChatMessage> messages, MessageCategory category,
+            bool userInitiated = false, Action<string> onFinalText = null)
         {
             int id = AddAssistantPlaceholder(category);
-            CoroutineRunner.Start(LLMClient.SendOllamaStreaming(
-                Config, messages,
-                onToken: tokens =>
+            bool received = false;
+            ChatWindow.SetThinking(true);
+
+            void OnText(string text)
+            {
+                received = true;
+                AppendToMsgById(id, text);
+                ChatWindow.SetThinking(false);
+            }
+
+            string Finish()
+            {
+                ChatWindow.SetThinking(false);
+                _idleVisionPending = false;
+                return FinalizeMsg(id, userInitiated);
+            }
+
+            void OnComplete()
+            {
+                string finalText = Finish();
+                if (Config.Provider == ApiProvider.Ollama) LLMWarmup.MarkLoadedByChat(Config.Model);
+
+                bool nothingToShow = !received || (userInitiated && finalText == null);
+                if (nothingToShow)
                 {
-                    AppendToMsgById(id, tokens);
-                    ChatWindow.SetThinking(false);
-                },
-                onComplete: () =>
-                {
-                    string finalText = FinalizeStreamedMsg(id);   // 빈/[SKIP] 이면 null
-                    ChatWindow.SetThinking(false);
-                    if (!string.IsNullOrEmpty(finalText))
-                    {
-                        _diagnosticPending = false;  // 진단 대기 해제 (성공)
-                        onFinalText?.Invoke(finalText);
-                    }
-                    if (summarize) MaybeSummarize();
-                    onAlways?.Invoke();
-                },
-                onError: error =>
-                {
-                    RemoveMsgByIdIfEmpty(id);
-                    ChatWindow.SetThinking(false);
-                    ReportLLMFailure(error, userInitiated);
-                    onAlways?.Invoke();
+                    ReportLLMFailure(LLMDiagnostics.EmptyResponse, userInitiated);
+                    return;
                 }
-            ));
+
+                ClearLastError();
+                if (userInitiated) _diagnosticPending = false;
+                if (finalText != null) onFinalText?.Invoke(finalText);
+                MaybeSummarize();
+            }
+
+            void OnError(string error)
+            {
+                Finish();   // 도중까지 받은 글은 남긴다
+                ReportLLMFailure(error, userInitiated);
+            }
+
+            if (Config.Provider == ApiProvider.Ollama)
+            {
+                CoroutineRunner.Start(LLMClient.SendOllamaStreaming(Config, messages, OnText, OnComplete, OnError));
+            }
+            else
+            {
+                CoroutineRunner.Start(LLMClient.SendChatRequest(Config, messages,
+                    onResponse: response => { OnText(response); OnComplete(); },
+                    onError: OnError));
+            }
         }
 
         public static void OnUserMessage(string text)
         {
-            _lastActivityTime = Time.time;
-            ResetIdleTimers();
+            if (!IsActive || string.IsNullOrWhiteSpace(text)) return;
+            MarkActivity();
 
-            if (string.IsNullOrWhiteSpace(text)) return;
-
-            _chatHistory.Add(new ChatMessage
-            {
-                IsUser = true,
-                Text = text,
-                Timestamp = Time.time
-            });
-            TrimHistory();
-
-            // ★ v3.70.0: RAG — detect game knowledge questions and inject search results
-            List<Knowledge.SearchResult> searchResults = null;
-            if (Config.EnableKnowledge && Knowledge.KnowledgeIndex.IsReady)
-            {
-                searchResults = Knowledge.KnowledgeIndex.DetectAndSearch(text);
-            }
-
-            var messages = (searchResults != null && searchResults.Count > 0)
-                ? ContextBuilder.BuildForKnowledgeQuery(text, searchResults, _chatHistory, Config, _conversationSummary)
-                : ContextBuilder.Build(_chatHistory, Config, conversationSummary: _conversationSummary);
-            ChatWindow.SetThinking(true);
-
-            if (Config.Provider == ApiProvider.Ollama)
-            {
-                // ★ Streaming (Id 추적): placeholder 추가 + 토큰 append. 잘림/고아 버그 해결 + 중복 제거.
-                StartOllamaStream(messages, MessageCategory.Default, summarize: true, userInitiated: true);
-            }
-            else
-            {
-                // ★ Non-streaming: wait for complete response (Gemini, Groq, OpenAI, Custom)
-                CoroutineRunner.Start(LLMClient.SendChatRequest(
-                    Config, messages,
-                    onResponse: response =>
-                    {
-                        if (!string.IsNullOrEmpty(response?.Trim()))
-                        {
-                            _chatHistory.Add(new ChatMessage
-                            {
-                                IsUser = false,
-                                Text = response,
-                                Timestamp = Time.time
-                            });
-                            _diagnosticPending = false;  // 진단 대기 해제 (성공)
-                        }
-                        ChatWindow.SetThinking(false);
-                        MaybeSummarize();
-                    },
-                    onError: error =>
-                    {
-                        ChatWindow.SetThinking(false);
-                        ReportLLMFailure(error, userInitiated: true);   // 사용자 채팅 입력 — 채팅에 오류 표시
-                    }
-                ));
-            }
+            AddMessage(new ChatMessage { IsUser = true, Text = text, Timestamp = Time.time });
+            _replyPending = true;
+            AnswerPendingUserMessage();
         }
 
-        // ★ v3.94.0: 전투 중 자동 대화 비활성화 — 전투 몰입 방해 피드백 반영
-        // 전투 이벤트(CombatStart/End, UnitDeath, 대미지)에 대한 LLM 반응을 중단.
-        // 이벤트 수집(GameEventCollector)은 그대로 유지하여 컨텍스트 빌드에는 활용 가능.
-        public static void OnMajorEvent(GameEvent evt)
+        /// <summary>
+        /// 사용자의 말에 답을 요청한다. 다른 응답을 만드는 중이면 그대로 두고, Update 가 끝난 뒤 다시 부른다.
+        /// 그 사이 여러 번 말했다면 한 번에 답한다.
+        /// </summary>
+        private static void AnswerPendingUserMessage()
         {
-            // ★ v3.94.0: Combat dialogue disabled — events still collected for context
-            return;
+            if (!_replyPending || LLMClient.IsRequesting) return;
+            _replyPending = false;
 
-            /*
-            if (!IsActive) return;
-            if (LLMClient.IsRequesting) return;
-            if (Time.time - _lastSpontaneousTime < SPONTANEOUS_COOLDOWN) return;
-            _lastSpontaneousTime = Time.time;
-            _lastActivityTime = Time.time;
-            ResetIdleTimers();
+            string question = null;
+            for (int i = _chatHistory.Count - 1; i >= 0 && question == null; i--)
+                if (_chatHistory[i].IsUser) question = _chatHistory[i].Text;
 
-            var messages = ContextBuilder.BuildForEvent(evt, _chatHistory, Config, _conversationSummary);
-            ChatWindow.SetThinking(true);
-
-            if (Config.Provider == ApiProvider.Ollama)
-            {
-                StartOllamaStream(messages, MessageCategory.Combat, summarize: false);
-            }
-            else
-            {
-                CoroutineRunner.Start(LLMClient.SendChatRequest(
-                    Config, messages,
-                    onResponse: response =>
-                    {
-                        if (!string.IsNullOrEmpty(response?.Trim()))
-                        {
-                            _chatHistory.Add(new ChatMessage
-                            {
-                                IsUser = false,
-                                Text = response,
-                                Timestamp = Time.time,
-                                Category = MessageCategory.Combat
-                            });
-                        }
-                        ChatWindow.SetThinking(false);
-                    },
-                    onError: error =>
-                    {
-                        ChatWindow.SetThinking(false);
-                        ReportLLMFailure(error, userInitiated);
-                    }
-                ));
-            }
-            */
+            var references = Config.EnableKnowledge ? Knowledge.KnowledgeIndex.DetectAndSearch(question) : null;
+            Send(ContextBuilder.BuildReply(_chatHistory, Config, _conversationSummary, references),
+                MessageCategory.Default, userInitiated: true);
         }
 
         // ════════════════════════════════════════════════════════════
-        // ★ v3.66.0: Dialogue Reaction — comment on NPC conversations
+        // 게임 사건에 대한 반응
+        //   전투 사건과 대화 시작에는 반응하지 않는다(몰입 방해 피드백). 수집은 계속해 문맥에 쓴다.
         // ════════════════════════════════════════════════════════════
 
-        public static void OnDialogueEvent(GameEvent evt)
-        {
-            if (!IsActive) return;
-            if (_isTemplateChecking) return;
-            if (LLMClient.IsRequesting) return;
-            if (Config?.IdleMode == IdleFrequency.Off) return; // Respect idle setting
-            if (Time.time - _lastDialogueCommentTime < DIALOGUE_COOLDOWN) return;
-            if (Time.time - _lastSpontaneousTime < SPONTANEOUS_COOLDOWN) return;
-            _lastDialogueCommentTime = Time.time;
-            _lastSpontaneousTime = Time.time;
-            _lastActivityTime = Time.time;
-            ResetIdleTimers();
-
-            var messages = ContextBuilder.BuildForDialogue(evt, _chatHistory, Config, _conversationSummary);
-            ChatWindow.SetThinking(true);
-
-            if (Config.Provider == ApiProvider.Ollama)
-            {
-                StartOllamaStream(messages, MessageCategory.Vox, summarize: false);
-            }
-            else
-            {
-                CoroutineRunner.Start(LLMClient.SendChatRequest(
-                    Config, messages,
-                    onResponse: response =>
-                    {
-                        if (!string.IsNullOrEmpty(response?.Trim()) && !response.Trim().Contains("[SKIP]"))
-                        {
-                            _chatHistory.Add(new ChatMessage
-                            {
-                                IsUser = false,
-                                Text = response,
-                                Timestamp = Time.time,
-                                Category = MessageCategory.Vox
-                            });
-                        }
-                        ChatWindow.SetThinking(false);
-                    },
-                    onError: error =>
-                    {
-                        ChatWindow.SetThinking(false);
-                        ReportLLMFailure(error, userInitiated: false);  // 자동 발화 — 상태줄로만 알림
-                    }
-                ));
-            }
-        }
-
-        // ════════════════════════════════════════════════════════════
-        // ★ v3.70.0: Smart Dialogue Timing — react at scene start/end
-        // ════════════════════════════════════════════════════════════
-
-        // ★ v3.94.0: 대화씬 시작 반응 비활성화 — NPC 대화 반응 축소 (종료 시 1회만 반응)
-        public static void OnDialogueStarted()
-        {
-            // ★ v3.94.0: Dialogue start reaction disabled — only react at scene end
-            // 대화 버퍼는 계속 수집되므로 OnDialogueEnded에서 전체 맥락 파악 가능
-            _lastActivityTime = Time.time;
-            ResetIdleTimers();
-            return;
-
-            /*
-            if (!IsActive) return;
-            if (LLMClient.IsRequesting) return;
-            if (Config?.IdleMode == IdleFrequency.Off) return;
-
-            _lastDialogueCommentTime = Time.time;
-            _lastActivityTime = Time.time;
-            ResetIdleTimers();
-
-            var messages = ContextBuilder.BuildForDialogueStart(_chatHistory, Config, _conversationSummary);
-            ChatWindow.SetThinking(true);
-
-            if (Config.Provider == ApiProvider.Ollama)
-            {
-                StartOllamaStream(messages, MessageCategory.Vox, summarize: false);
-            }
-            else
-            {
-                CoroutineRunner.Start(LLMClient.SendChatRequest(Config, messages,
-                    onResponse: response =>
-                    {
-                        if (!string.IsNullOrEmpty(response?.Trim()) && !response.Contains("[SKIP]"))
-                            _chatHistory.Add(new ChatMessage { IsUser = false, Text = response, Timestamp = Time.time, Category = MessageCategory.Vox });
-                        ChatWindow.SetThinking(false);
-                    },
-                    onError: error =>
-                    {
-                        ChatWindow.SetThinking(false);
-                        ReportLLMFailure(error, userInitiated);
-                    }
-                ));
-            }
-            */
-        }
+        /// <summary>대화 장면이 시작되면 끝날 때까지 혼잣말을 미룬다.</summary>
+        public static void OnDialogueStarted() => MarkActivity();
 
         public static void OnDialogueEnded()
         {
-            if (!IsActive) return;
-            if (LLMClient.IsRequesting) return;
-            if (Config?.IdleMode == IdleFrequency.Off) return;
-
-            _lastDialogueCommentTime = Time.time;
-            _lastActivityTime = Time.time;
-            ResetIdleTimers();
-
-            var messages = ContextBuilder.BuildForDialogueEnd(_chatHistory, Config, _conversationSummary);
-            ChatWindow.SetThinking(true);
-
-            if (Config.Provider == ApiProvider.Ollama)
-            {
-                StartOllamaStream(messages, MessageCategory.Vox, summarize: false);
-            }
-            else
-            {
-                CoroutineRunner.Start(LLMClient.SendChatRequest(Config, messages,
-                    onResponse: response =>
-                    {
-                        if (!string.IsNullOrEmpty(response?.Trim()) && !response.Contains("[SKIP]"))
-                            _chatHistory.Add(new ChatMessage { IsUser = false, Text = response, Timestamp = Time.time, Category = MessageCategory.Vox });
-                        ChatWindow.SetThinking(false);
-                    },
-                    onError: error =>
-                    {
-                        ChatWindow.SetThinking(false);
-                        ReportLLMFailure(error, userInitiated: false);  // 자동 발화 — 상태줄로만 알림
-                    }
-                ));
-            }
+            if (!MaySpeakUnprompted) return;
+            MarkActivity();
+            Send(ContextBuilder.BuildForDialogueEnd(_chatHistory, Config, _conversationSummary), MessageCategory.Vox);
         }
-
-        // ════════════════════════════════════════════════════════════
-        // ★ v3.66.0: Area Transition — scan new locations
-        // ════════════════════════════════════════════════════════════
 
         public static void OnAreaTransition(GameEvent evt)
         {
-            if (!IsActive) return;
-            if (_isTemplateChecking) return;
-            if (LLMClient.IsRequesting) return;
+            if (!MaySpeakUnprompted || InCombat) return;
             if (Time.time - _lastAreaTransitionTime < AREA_TRANSITION_COOLDOWN) return;
 
-            // Skip during combat
-            bool inCombat = false;
-            try { inCombat = Kingmaker.Game.Instance?.Player?.IsInCombat ?? false; } catch { }
-            if (inCombat) return;
-
             _lastAreaTransitionTime = Time.time;
-            _lastActivityTime = Time.time;
-            ResetIdleTimers();
-
-            var messages = ContextBuilder.BuildForAreaTransition(evt, _chatHistory, Config, _conversationSummary);
-            ChatWindow.SetThinking(true);
-
-            if (Config.Provider == ApiProvider.Ollama)
-            {
-                StartOllamaStream(messages, MessageCategory.Scan, summarize: false);
-            }
-            else
-            {
-                CoroutineRunner.Start(LLMClient.SendChatRequest(
-                    Config, messages,
-                    onResponse: response =>
-                    {
-                        if (!string.IsNullOrEmpty(response?.Trim()))
-                        {
-                            _chatHistory.Add(new ChatMessage
-                            {
-                                IsUser = false,
-                                Text = response,
-                                Timestamp = Time.time,
-                                Category = MessageCategory.Scan
-                            });
-                        }
-                        ChatWindow.SetThinking(false);
-                    },
-                    onError: error =>
-                    {
-                        ChatWindow.SetThinking(false);
-                        ReportLLMFailure(error, userInitiated: false);  // 자동 발화 — 상태줄로만 알림
-                    }
-                ));
-            }
+            MarkActivity();
+            Send(ContextBuilder.BuildForAreaTransition(evt, _chatHistory, Config, _conversationSummary), MessageCategory.Scan);
         }
 
         // ════════════════════════════════════════════════════════════
-        // ★ v3.68.0: Polling for entity-bound events
+        // 주기적으로 살펴보는 게임 상태
         // ════════════════════════════════════════════════════════════
 
-        private static void PollEntityEvents()
+        private static void PollGameState()
         {
             if (Time.time - _lastPollTime < 2f) return;
             _lastPollTime = Time.time;
 
             try
             {
+                if (LoadingProcess.Instance.IsLoadingInProcess)
+                {
+                    // 불러오는 동안에는 이전 판과 새 판의 값이 섞인다
+                    _knownLevels.Clear();
+                    _wasInWarp = null;
+                    return;
+                }
+
                 var player = Kingmaker.Game.Instance?.Player;
                 if (player == null) return;
 
-                // Level-up detection: track total party levels
-                int levelTotal = 0;
-                string leveledChar = null;
-                foreach (var unit in player.PartyAndPets)
-                {
-                    if (unit == null || unit.IsPet) continue;
-                    int lvl = 0;
-                    try { lvl = unit.Progression?.CharacterLevel ?? 0; } catch { }
-                    levelTotal += lvl;
-                }
-                if (_lastKnownLevelTotal > 0 && levelTotal > _lastKnownLevelTotal)
-                {
-                    // Find who leveled up (check each unit's level vs expected)
-                    foreach (var unit in player.PartyAndPets)
-                    {
-                        if (unit == null || unit.IsPet) continue;
-                        try
-                        {
-                            if (Kingmaker.UnitLogic.Levelup.Obsolete.LevelUpController.CanLevelUp(unit))
-                                continue;
-                            leveledChar = unit.CharacterName ?? "Unknown";
-                        }
-                        catch { }
-                    }
-                    if (leveledChar == null) leveledChar = "A crew member";
-
-                    GameEventCollector.AddEvent(GameEventType.LevelUp, leveledChar, $"{leveledChar} has advanced in rank");
-                    EventCoalescer.Enqueue(GameEventCollector.RecentEvents[GameEventCollector.RecentEvents.Count - 1]);
-                }
-                _lastKnownLevelTotal = levelTotal;
-
-                // Warp travel detection
-                bool inWarp = false;
-                try { inWarp = player.WarpTravelState?.IsInWarpTravel ?? false; } catch { }
-                if (inWarp && !_wasInWarp)
-                {
-                    GameEventCollector.AddEvent(GameEventType.WarpTravel, null, "Warp travel initiated — Gellar field engaged");
-                    EventCoalescer.Enqueue(GameEventCollector.RecentEvents[GameEventCollector.RecentEvents.Count - 1]);
-                }
-                else if (!inWarp && _wasInWarp)
-                {
-                    GameEventCollector.AddEvent(GameEventType.WarpTravel, null, "Warp travel concluded — Translation to realspace complete");
-                    EventCoalescer.Enqueue(GameEventCollector.RecentEvents[GameEventCollector.RecentEvents.Count - 1]);
-                }
-                _wasInWarp = inWarp;
+                StartOverForAnotherPlaythrough(player.GameId);
+                DetectLevelUps(player);
+                DetectWarpTravel(player);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                // 구역 전환 중에는 게임 쪽 객체가 비어 있을 수 있다. 다음 주기에 다시 본다.
+                Log.MachineSpirit.Debug($"[MachineSpirit] Game state poll skipped: {ex.Message}");
+            }
         }
 
-        // ════════════════════════════════════════════════════════════
-        // ★ v3.68.0: Merged event handler — batched response
-        // ════════════════════════════════════════════════════════════
-
-        public static void OnMergedEvents(List<GameEvent> events)
+        private static void StartOverForAnotherPlaythrough(string gameId)
         {
-            if (!IsActive) return;
-            if (_isTemplateChecking) return;
-            if (LLMClient.IsRequesting) return;
+            if (string.IsNullOrEmpty(gameId) || gameId == _conversationGameId) return;
+            bool switched = _conversationGameId != null;
+            _conversationGameId = gameId;
+            if (switched) RestartConversation();
+        }
 
-            _lastActivityTime = Time.time;
-            ResetIdleTimers();
+        /// <summary>유닛마다 직전 레벨과 비교한다. 처음 보는 유닛(합류·편성 변경·불러오기)은 기억만 한다.</summary>
+        private static void DetectLevelUps(Kingmaker.Player player)
+        {
+            foreach (var unit in player.PartyAndPets)
+            {
+                if (unit == null || unit.IsPet || unit.Progression == null) continue;
+                int level = unit.Progression.CharacterLevel;
+                bool leveledUp = _knownLevels.TryGetValue(unit.UniqueId, out int before) && level > before;
+                _knownLevels[unit.UniqueId] = level;
+                if (leveledUp)
+                    GameEventCollector.AddAndQueue(GameEventType.LevelUp, unit.CharacterName,
+                        $"{unit.CharacterName} has advanced in rank");
+            }
+        }
+
+        private static void DetectWarpTravel(Kingmaker.Player player)
+        {
+            bool inWarp = player.WarpTravelState?.IsInWarpTravel ?? false;
+            if (_wasInWarp.HasValue && inWarp != _wasInWarp.Value)
+                GameEventCollector.AddAndQueue(GameEventType.WarpTravel, null, inWarp
+                    ? "Warp travel initiated — Gellar field engaged"
+                    : "Warp travel concluded — Translation to realspace complete");
+            _wasInWarp = inWarp;
+        }
+
+        /// <summary>짧은 사이에 모인 사건들에 한 번에 반응한다.</summary>
+        private static void ReactToEvents(List<GameEvent> events)
+        {
+            MarkActivity();
 
             // Determine best category from events
             MessageCategory category = MessageCategory.Default;
@@ -1001,150 +772,98 @@ namespace CompanionAI_v3.MachineSpirit
                 if (evt.Type == GameEventType.PlayerChoice && category == MessageCategory.Default) category = MessageCategory.Vox;
             }
 
-            var messages = ContextBuilder.BuildForMergedEvents(events, _chatHistory, Config, _conversationSummary);
-            ChatWindow.SetThinking(true);
-
-            if (Config.Provider == ApiProvider.Ollama)
-            {
-                StartOllamaStream(messages, category, summarize: true);
-            }
-            else
-            {
-                CoroutineRunner.Start(LLMClient.SendChatRequest(
-                    Config, messages,
-                    onResponse: response =>
-                    {
-                        if (!string.IsNullOrEmpty(response?.Trim()))
-                        {
-                            _chatHistory.Add(new ChatMessage
-                            {
-                                IsUser = false,
-                                Text = response,
-                                Timestamp = Time.time,
-                                Category = category
-                            });
-                        }
-                        ChatWindow.SetThinking(false);
-                        MaybeSummarize();
-                    },
-                    onError: error =>
-                    {
-                        ChatWindow.SetThinking(false);
-                        ReportLLMFailure(error, userInitiated: false);  // 자동 발화 — 상태줄로만 알림
-                    }
-                ));
-            }
+            Send(ContextBuilder.BuildForMergedEvents(events, _chatHistory, Config, _conversationSummary), category);
         }
 
         // ════════════════════════════════════════════════════════════
-        // Idle Commentary (v3.60.0)
+        // 매 프레임
         // ════════════════════════════════════════════════════════════
 
-        /// <summary>
-        /// ★ v3.60.0: Called every frame. Checks idle timers for autonomous commentary.
-        /// ★ v3.98.0: LLM 전투 AI 모델 warmup 체크 (IsActive와 무관하게 동작)
-        /// </summary>
         public static void Update()
         {
-            // ★ v3.98.0: LLM 전투 AI 모델 사전 로딩 — IsActive 체크 앞에 위치
-            // MachineSpirit OFF 상태여도 LLM 전투 AI만 켜져 있으면 warmup 진행
-            CompanionAI_v3.Planning.LLM.LLMWarmup.TryTickWarmup();
+            // 전투 LLM 준비 — 머신 스피릿이 꺼져 있어도 전투 LLM 만 켜져 있으면 진행
+            LLMWarmup.TryTickWarmup();
+            if (Config != null && Config.EnableKnowledge && (IsActive || Main.Settings.EnableLLMCombatAI))
+                Knowledge.KnowledgeIndex.EnsureStarted();
 
-            if (!IsActive) return;
+            if (!TrackActivation()) return;
 
-            // ★ v3.66.0: Session greeting — wait 3 seconds after init for provider readiness
-            if (!_hasGreeted && !_isTemplateChecking && Time.time - _lastActivityTime > 3f)
+            StartTemplateCheckIfNeeded();
+            PollGameState();
+            AnswerPendingUserMessage();
+
+            if (Config.IdleMode != _timerMode) MarkActivity();
+            if (Config.IdleMode == IdleFrequency.Off)
             {
-                _hasGreeted = true;
-                TriggerGreeting();
+                EventCoalescer.Clear();
+                return;
+            }
+            if (!MaySpeakUnprompted) return;   // 모인 사건은 다음 차례까지 남겨 둔다
+
+            // Session greeting — wait 3 seconds after init for provider readiness
+            if (!_hasGreeted)
+            {
+                if (Time.time - _lastActivityTime > 3f) Greet();
                 return;
             }
 
-            // ★ v3.68.0: Process coalesced events
-            var mergedEvents = EventCoalescer.TryFlush();
-            if (mergedEvents != null && mergedEvents.Count > 0)
+            var events = EventCoalescer.TryFlush();
+            if (events != null)
             {
-                OnMergedEvents(mergedEvents);
+                ReactToEvents(events);
+                return;
             }
 
-            // ★ v3.68.0: Poll for entity-bound events (level-up, warp travel)
-            PollEntityEvents();
-
-            if (LLMClient.IsRequesting) return;
-            if (_idleVisionPending) return;
-
-            var idleMode = Config?.IdleMode ?? IdleFrequency.Off;
-            if (idleMode == IdleFrequency.Off) return;
-
-            // Don't idle-chat during combat (existing spontaneous system handles that)
-            bool inCombat = false;
-            try { inCombat = Kingmaker.Game.Instance?.Player?.IsInCombat ?? false; } catch { }
-            if (inCombat) return;
-
-            float now = Time.time;
+            if (InCombat) return;
 
             // Vision check (longer interval, Ollama-only)
-            if (Config.EnableVision && Config.Provider == ApiProvider.Ollama && now >= _nextIdleVisionTime)
-            {
-                TriggerIdleVision();
-                return;
-            }
-
-            // Text idle check
-            if (now >= _nextIdleTextTime)
-            {
+            if (Config.EnableVision && Config.Provider == ApiProvider.Ollama && Time.time >= _nextIdleVisionTime)
+                CoroutineRunner.Start(IdleVisionRoutine());
+            else if (Time.time >= _nextIdleTextTime)
                 TriggerIdleText();
-            }
         }
 
-        private static void TriggerGreeting()
+        /// <summary>설정에서 켜고 끈 순간을 처리한다. 켜져 있으면 true.</summary>
+        private static bool TrackActivation()
         {
-            if (LLMClient.IsRequesting) return;
+            bool active = IsActive;
+            if (active && !_wasActive)
+            {
+                MarkActivity();
+                if (_seenInactive) ChatWindow.SetVisible(true);   // 방금 켰다 — 대화 창으로 알린다
+            }
+            else if (!active && _wasActive)
+            {
+                ResetConversation();
+                EventCoalescer.Clear();
+                ChatWindow.ReleaseKeyboard();
+                _hasGreeted = false;
+            }
+            _wasActive = active;
+            _seenInactive |= !active;
+            return active;
+        }
 
+        private static void StartTemplateCheckIfNeeded()
+        {
+            if (Config.Provider != ApiProvider.Ollama || _isTemplateChecking) return;
+            if (string.IsNullOrEmpty(Config.Model) || Config.Model == _templateCheckedModel) return;
+            CoroutineRunner.Start(CheckAndApplyTemplateFix(Config.Model));
+        }
+
+        private static void Greet()
+        {
+            _hasGreeted = true;
             ChatWindow.SetVisible(true);
-            ChatWindow.SetThinking(true);
-            _lastActivityTime = Time.time;
-            ResetIdleTimers();
-
-            var messages = ContextBuilder.BuildForGreeting(_chatHistory, Config, _conversationSummary);
-
-            if (Config.Provider == ApiProvider.Ollama)
-            {
-                StartOllamaStream(messages, MessageCategory.Greeting, summarize: false);
-            }
-            else
-            {
-                CoroutineRunner.Start(LLMClient.SendChatRequest(
-                    Config, messages,
-                    onResponse: response =>
-                    {
-                        if (!string.IsNullOrEmpty(response?.Trim()))
-                        {
-                            _chatHistory.Add(new ChatMessage
-                            {
-                                IsUser = false,
-                                Text = response,
-                                Timestamp = Time.time,
-                                Category = MessageCategory.Greeting
-                            });
-                        }
-                        ChatWindow.SetThinking(false);
-                    },
-                    onError: error =>
-                    {
-                        ChatWindow.SetThinking(false);
-                        ReportLLMFailure(error, userInitiated: false);  // 자동 발화 — 상태줄로만 알림
-                    }
-                ));
-            }
+            MarkActivity();
+            Send(ContextBuilder.BuildForGreeting(_chatHistory, Config, _conversationSummary), MessageCategory.Greeting);
         }
 
         private static void TriggerIdleText()
         {
-            _lastActivityTime = Time.time;
-            ResetIdleTimers();
+            MarkActivity();
 
-            // ★ v3.66.0: Context-aware idle prompt — check if recent sensor log has dialogue
+            // Context-aware idle prompt — check if recent sensor log has dialogue
             bool hasRecentDialogue = false;
             var events = GameEventCollector.RecentEvents;
             for (int i = events.Count - 1; i >= Math.Max(0, events.Count - 5); i--)
@@ -1181,21 +900,25 @@ namespace CompanionAI_v3.MachineSpirit
                 };
             }
 
-            var messages = ContextBuilder.Build(_chatHistory, Config, instruction, _conversationSummary);
-            SendIdleRequest(messages);
+            Send(ContextBuilder.Build(_chatHistory, Config, instruction, _conversationSummary),
+                MessageCategory.Scan, onFinalText: _ => MarkActivity());
         }
 
-        private static void TriggerIdleVision()
+        private static IEnumerator IdleVisionRoutine()
         {
             _idleVisionPending = true;
-            _lastActivityTime = Time.time;
-            ResetIdleTimers();
+            int epoch = _conversationEpoch;
+            MarkActivity();
+
+            // 화면이 다 그려진 뒤에 캡처해야 한다
+            yield return new WaitForEndOfFrame();
+            if (epoch != _conversationEpoch) yield break;
 
             string base64Image = VisionCapture.CaptureBase64();
-            if (base64Image == null)
+            if (base64Image == null || LLMClient.IsRequesting)   // 그 사이 사용자가 말을 걸었으면 양보한다
             {
                 _idleVisionPending = false;
-                return;
+                yield break;
             }
 
             var lang = Main.Settings?.UILanguage ?? Language.English;
@@ -1209,67 +932,14 @@ namespace CompanionAI_v3.MachineSpirit
             };
 
             var messages = ContextBuilder.Build(_chatHistory, Config, instruction, _conversationSummary);
+            messages[messages.Count - 1].Images = new List<string> { base64Image };   // 마지막은 항상 user 턴
 
-            // Attach image to the last user message
-            if (messages.Count > 0)
+            Send(messages, MessageCategory.Scan, onFinalText: text =>
             {
-                var lastMsg = messages[messages.Count - 1];
-                if (lastMsg.Role == "user")
-                {
-                    lastMsg.Images = new System.Collections.Generic.List<string> { base64Image };
-                }
-            }
-
-            SendIdleRequest(messages, isVision: true);
-        }
-
-        private static void SendIdleRequest(System.Collections.Generic.List<LLMClient.ChatMessage> messages, bool isVision = false)
-        {
-            ChatWindow.SetThinking(true);
-
-            if (Config.Provider == ApiProvider.Ollama)
-            {
-                // ★ Id 추적 + idle/vision 부수효과 복원(onFinalText: 활동시간·타이머·비전관찰, onAlways: pending 해제).
-                StartOllamaStream(messages, MessageCategory.Scan, summarize: false,
-                    onFinalText: text =>
-                    {
-                        _lastActivityTime = Time.time;
-                        ResetIdleTimers();
-                        if (isVision)
-                        {
-                            string summary = text.Length > 80 ? text.Substring(0, 80) + "..." : text;
-                            GameEventCollector.AddEvent(GameEventType.VisionObservation, null, summary);
-                        }
-                    },
-                    onAlways: () => _idleVisionPending = false);
-            }
-            else
-            {
-                CoroutineRunner.Start(LLMClient.SendChatRequest(
-                    Config, messages,
-                    onResponse: response =>
-                    {
-                        if (!string.IsNullOrEmpty(response?.Trim()) && !response.Trim().Contains("[SKIP]"))
-                        {
-                            _chatHistory.Add(new ChatMessage
-                            {
-                                IsUser = false,
-                                Text = response,
-                                Timestamp = Time.time,
-                                Category = MessageCategory.Scan
-                            });
-                            _lastActivityTime = Time.time;
-                            ResetIdleTimers();
-                        }
-                        ChatWindow.SetThinking(false);
-                    },
-                    onError: error =>
-                    {
-                        ChatWindow.SetThinking(false);
-                        ReportLLMFailure(error, userInitiated: false);  // 자동 발화 — 상태줄로만 알림
-                    }
-                ));
-            }
+                MarkActivity();
+                string summary = text.Length > 80 ? text.Substring(0, 80) + "..." : text;
+                GameEventCollector.AddEvent(GameEventType.VisionObservation, null, summary);
+            });
         }
 
         // ════════════════════════════════════════════════════════════
@@ -1277,78 +947,48 @@ namespace CompanionAI_v3.MachineSpirit
         // ════════════════════════════════════════════════════════════
 
         /// <summary>
-        /// Trigger background summarization if chat history has grown beyond the context window.
-        /// Only runs for Ollama (free/unlimited) to avoid burning API quotas.
+        /// 문맥 창 밖으로 밀려난 메시지가 충분히 쌓였으면 뒤에서 요약한다.
         /// </summary>
         private static void MaybeSummarize()
         {
             if (_isSummarizing) return;
-            if (_chatHistory.Count <= SUMMARY_THRESHOLD) return;
 
-            // Check if there are unsummarized messages outside the 20-message context window
-            int unsummarizedCount = _chatHistory.Count - 20 - _summarizedUpToIndex;
-            if (unsummarizedCount < 10) return; // Not enough new messages to warrant re-summarization
-
-            _isSummarizing = true;
-            CoroutineRunner.Start(SummarizeCoroutine());
-        }
-
-        private static IEnumerator SummarizeCoroutine()
-        {
-            // Collect messages that won't fit in the 20-message context window
-            // ★ v3.64.0: Match summarization window to history window
-            int historyWindow = 20;
-            if (Config.Provider == ApiProvider.Ollama)
-            {
-                string model = Config.Model?.ToLowerInvariant() ?? "";
-                if (model.Contains("1b") || model.Contains("3b") || model.Contains("4b"))
-                    historyWindow = 12;
-                else if (!model.Contains("27b") && !model.Contains("70b"))
-                    historyWindow = 16;
-            }
-            int endIdx = _chatHistory.Count - historyWindow;
-            if (endIdx <= 0)
-            {
-                _isSummarizing = false;
-                yield break;
-            }
+            int start = Math.Max(0, _summarizedUpTo - _trimmedCount);
+            int end = _chatHistory.Count - ContextBuilder.GetHistoryWindow(Config);
+            if (end - start < SUMMARY_BATCH) return;
 
             var toSummarize = new List<ChatMessage>();
-            for (int i = 0; i < endIdx && i < _chatHistory.Count; i++)
-            {
-                var msg = _chatHistory[i];
-                if (!msg.Text.StartsWith("[ERROR]"))
-                    toSummarize.Add(msg);
-            }
+            for (int i = start; i < end; i++)
+                if (!_chatHistory[i].Text.StartsWith("[ERROR]"))
+                    toSummarize.Add(_chatHistory[i]);
 
-            if (toSummarize.Count < 4)
-            {
-                _isSummarizing = false;
-                yield break;
-            }
+            CoroutineRunner.Start(SummarizeRoutine(toSummarize, _trimmedCount + end));
+        }
 
+        private static IEnumerator SummarizeRoutine(List<ChatMessage> toSummarize, int summarizedUpTo)
+        {
+            _isSummarizing = true;
+            int epoch = _conversationEpoch;
+            string summary = null;
             Log.MachineSpirit.Debug($"[MachineSpirit] Summarizing {toSummarize.Count} old messages...");
 
-            var summaryMessages = ContextBuilder.BuildSummaryPrompt(toSummarize);
+            try
+            {
+                yield return LLMClient.SendBackgroundRequest(Config,
+                    ContextBuilder.BuildSummaryPrompt(toSummarize, _conversationSummary),
+                    onDone: result => summary = result);
+            }
+            finally
+            {
+                if (epoch == _conversationEpoch) _isSummarizing = false;
+            }
 
-            yield return LLMClient.SendBackgroundRequest(
-                Config,
-                summaryMessages,
-                onResponse: summary =>
-                {
-                    // 요약 요청(10-30s) 도중 성격/모델 전환·수동 클리어로 _chatHistory 가 비워졌을 수 있다.
-                    // captured endIdx 가 stale → 범위 밖 값으로 _summarizedUpToIndex 를 고정하면 이후 요약이
-                    // 영구 중단된다(MaybeSummarize 의 unsummarizedCount 가 음수 고정). 현재 히스토리와 정합할 때만 커밋.
-                    if (endIdx <= _chatHistory.Count && endIdx > _summarizedUpToIndex)
-                    {
-                        _conversationSummary = summary;
-                        _summarizedUpToIndex = endIdx;
-                        Log.MachineSpirit.Debug($"[MachineSpirit] Summary updated: {summary.Length} chars");
-                    }
-                }
-            );
+            if (epoch != _conversationEpoch) yield break;   // 대화가 새로 시작됨 — 이 요약은 이전 대화의 것
+            if (summary == null) yield break;               // 다음 응답 뒤에 다시 시도한다
 
-            _isSummarizing = false;
+            _conversationSummary = summary;
+            _summarizedUpTo = summarizedUpTo;
+            Log.MachineSpirit.Debug($"[MachineSpirit] Summary updated: {summary.Length} chars");
         }
     }
 
@@ -1363,7 +1003,9 @@ namespace CompanionAI_v3.MachineSpirit
         public static void Start(IEnumerator coroutine)
         {
             EnsureInstance();
-            _instance.StartCoroutine(coroutine);
+            _instance.StartCoroutine(GuardedCoroutine.Run(coroutine,
+                isUnityInstruction: step => step is CustomYieldInstruction,
+                onFault: ex => Log.MachineSpirit.Error(ex, $"[CoroutineRunner] {coroutine} stopped")));
         }
 
         public static void EnsureInstance()
@@ -1377,7 +1019,8 @@ namespace CompanionAI_v3.MachineSpirit
 
         private void Update()
         {
-            Core.TurnOrchestrator.Instance.OnFrame();
+            Core.TurnOrchestrator.Instance.OnFrame();   // 모드를 끈 동안의 정리도 스스로 한다
+            if (!Main.Enabled) return;
             MachineSpirit.Update();
         }
 

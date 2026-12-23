@@ -442,17 +442,14 @@ namespace CompanionAI_v3.UI
             Main.Settings.EnableTrainingDataCollection = DrawCheckbox(
                 Main.Settings.EnableTrainingDataCollection, L("EnableTrainingDataCollection"));
             GUILayout.Label($"<color={UIStyles.TextMid}>{L("TrainingDataCollectionDesc")}\n" +
-                $"Buffered entries: {TrainingDataCollector.BufferCount}</color>", UIStyles.Description);
+                $"Recorded turns (this session): {TrainingDataCollector.TotalRecorded}</color>", UIStyles.Description);
         }
 
         // ═════════════════════════════════════════════════════════
         // LLM Combat AI Tab
         // ═════════════════════════════════════════════════════════
 
-        private static bool _llmCombatScannedOnce;
-        private static bool _llmCombatInstallingModel;
-        private static string _llmCombatInstallStatus = "";
-        private static string _llmCombatPendingModelSelect;
+        private static bool _ollamaScannedOnce;
         private static bool _llmCombatCatalogExpanded;  // 다운로드 카탈로그 펼침 상태
         private static string _llmCombatDeleteConfirm;   // ★ v3.94.0: 삭제 확인 대기 중인 모델
 
@@ -518,25 +515,9 @@ namespace CompanionAI_v3.UI
                 UIStyles.Space(UIStyles.SpaceXS);
             }
 
-            var ollamaState = MSp.OllamaSetup.State;
-            bool ollamaReady = ollamaState == MSp.OllamaSetup.SetupState.Ready;
-
-            if (!_llmCombatScannedOnce && !MSp.OllamaSetup.IsFetchingModels)
-            {
-                _llmCombatScannedOnce = true;
-                MSp.CoroutineRunner.Start(MSp.OllamaSetup.FetchInstalledModels());
-            }
-
-            bool ollamaConnected = MSp.OllamaSetup.InstalledModels.Count > 0 || ollamaReady;
-            string statusIcon = ollamaConnected ? $"<color={UIStyles.Green}>\u2713 Running</color>" : $"<color={UIStyles.Danger}>\u2717 Not Found</color>";
-            GUILayout.Label($"<color={UIStyles.TextLight}>Ollama Status: </color>{statusIcon}", UIStyles.BoldLabel);
-
-            if (!ollamaConnected)
-            {
-                GUILayout.Label($"<color={UIStyles.TextMid}>{L("LLMCombatAIOllamaHint")}</color>", UIStyles.Description);
-            }
-
             if (!Main.Settings.EnableLLMCombatAI) return;
+
+            DrawOllamaStatus();
 
             UIStyles.DrawDivider();
             UIStyles.Space(UIStyles.SpaceSM);
@@ -547,13 +528,6 @@ namespace CompanionAI_v3.UI
 
             GUILayout.Label($"<color={UIStyles.Gold}>{L("LLMCombatAIModel")}</color>", UIStyles.SubHeader);
             UIStyles.Space(UIStyles.SpaceXS);
-
-            // Auto-select after install completes
-            if (_llmCombatPendingModelSelect != null && !_llmCombatInstallingModel)
-            {
-                Main.Settings.LLMJudgeModel = _llmCombatPendingModelSelect;
-                _llmCombatPendingModelSelect = null;
-            }
 
             string currentModel = Main.Settings.LLMJudgeModel;
             if (string.IsNullOrEmpty(currentModel)) currentModel = RECOMMENDED_JUDGE_MODEL;
@@ -571,12 +545,7 @@ namespace CompanionAI_v3.UI
             GUILayout.Label($"<color={UIStyles.TextMid}>{L("LLMCombatAIRecommendedDesc")}</color>", UIStyles.Description);
             UIStyles.Space(UIStyles.SpaceSM);
 
-            // Install progress indicator
-            if (_llmCombatInstallingModel && !string.IsNullOrEmpty(_llmCombatInstallStatus))
-            {
-                GUILayout.Label($"<color={UIStyles.Gold}>{_llmCombatInstallStatus}</color>", UIStyles.BoldLabel);
-                UIStyles.Space(UIStyles.SpaceXS);
-            }
+            DrawInstallStatus();
 
             // Installed models list
             GUILayout.Label($"<color={UIStyles.TextLight}>{L("LLMCombatAIAvailable")}</color>", UIStyles.BoldLabel);
@@ -628,13 +597,6 @@ namespace CompanionAI_v3.UI
 
             UIStyles.Space(UIStyles.SpaceSM);
 
-            // Refresh button
-            if (GUILayout.Button($"<color={UIStyles.TextLight}>\u21bb {L("LLMCombatAIRefresh")}</color>",
-                UIStyles.Button, GUILayout.Width(UIStyles.Sd(160)), GUILayout.Height(BUTTON_HEIGHT)))
-            {
-                MSp.CoroutineRunner.Start(MSp.OllamaSetup.FetchInstalledModels());
-            }
-
             UIStyles.DrawDivider();
             UIStyles.Space(UIStyles.SpaceSM);
 
@@ -642,7 +604,7 @@ namespace CompanionAI_v3.UI
             // Section 2b: Downloadable Model Catalog (Collapsible)
             // ══════════════════════════════════════════════════════
 
-            DrawLLMCombatAIDownloadCatalog(ollamaConnected, installed);
+            DrawLLMCombatAIDownloadCatalog(installed);
 
             UIStyles.DrawDivider();
             UIStyles.Space(UIStyles.SpaceSM);
@@ -732,7 +694,7 @@ namespace CompanionAI_v3.UI
         /// 다운로드 가능 모델 카탈로그 (Collapsible).
         /// 헤더를 클릭하면 접고/펼침. 펼친 상태에서는 표 형태로 모델 표시.
         /// </summary>
-        private static void DrawLLMCombatAIDownloadCatalog(bool ollamaConnected, System.Collections.Generic.IReadOnlyList<MSp.OllamaSetup.InstalledModel> installed)
+        private static void DrawLLMCombatAIDownloadCatalog(System.Collections.Generic.IReadOnlyList<MSp.OllamaSetup.InstalledModel> installed)
         {
             // ── Collapsible Header (clickable) ──
             string arrow = _llmCombatCatalogExpanded ? "\u25bc" : "\u25b6"; // ▼ : ▶
@@ -746,12 +708,6 @@ namespace CompanionAI_v3.UI
             if (!_llmCombatCatalogExpanded) return;
 
             UIStyles.Space(UIStyles.SpaceSM);
-
-            if (!ollamaConnected)
-            {
-                GUILayout.Label($"<color={UIStyles.Danger}>Ollama not running. Start Ollama first.</color>", UIStyles.Description);
-                return;
-            }
 
             // ── Table Header Row ── (gold for visibility)
             GUILayout.BeginHorizontal(UIStyles.SectionBox);
@@ -803,13 +759,13 @@ namespace CompanionAI_v3.UI
                 // Description cell — 흰색
                 GUILayout.Label($"<color=#FFFFFF>{entry.Desc}</color>", UIStyles.Label, GUILayout.ExpandWidth(true));
 
-                // Action cell — ★ v3.94.0: Download / Delete 분기
+                // Action cell — Download / Delete 분기
                 if (alreadyInstalled)
                 {
                     if (isDeletePending)
                     {
                         // 삭제 확인 모드: Yes / No
-                        GUI.enabled = !MSp.OllamaSetup.IsDeletingModel && !_llmCombatInstallingModel;
+                        GUI.enabled = !MSp.OllamaSetup.IsDeletingModel && !MSp.OllamaInstaller.IsInstalling;
                         if (GUILayout.Button($"<color={UIStyles.Danger}>Yes</color>", UIStyles.Button, GUILayout.Width(UIStyles.Sd(52)), GUILayout.Height(BUTTON_HEIGHT)))
                         {
                             _llmCombatDeleteConfirm = null;
@@ -824,7 +780,7 @@ namespace CompanionAI_v3.UI
                     else
                     {
                         // 삭제 버튼
-                        GUI.enabled = !MSp.OllamaSetup.IsDeletingModel && !_llmCombatInstallingModel;
+                        GUI.enabled = !MSp.OllamaSetup.IsDeletingModel && !MSp.OllamaInstaller.IsInstalling;
                         if (GUILayout.Button($"<color={UIStyles.Danger}>\u2716 Delete</color>", UIStyles.Button, GUILayout.Width(UIStyles.Sd(110)), GUILayout.Height(BUTTON_HEIGHT)))
                         {
                             _llmCombatDeleteConfirm = entry.Name;
@@ -835,12 +791,10 @@ namespace CompanionAI_v3.UI
                 else
                 {
                     // 다운로드 버튼
-                    GUI.enabled = !_llmCombatInstallingModel;
+                    GUI.enabled = !MSp.OllamaInstaller.IsInstalling;
                     if (GUILayout.Button($"<color={UIStyles.Gold}>\u2b07 Download</color>", UIStyles.Button, GUILayout.Width(UIStyles.Sd(110)), GUILayout.Height(BUTTON_HEIGHT)))
                     {
-                        _llmCombatInstallingModel = true;
-                        _llmCombatPendingModelSelect = entry.Name;
-                        MSp.CoroutineRunner.Start(LLMCombatInstallModel(entry.Name));
+                        MSp.OllamaInstaller.Install(entry.Name, model => Main.Settings.LLMJudgeModel = model);
                     }
                     GUI.enabled = true;
                 }
@@ -850,86 +804,41 @@ namespace CompanionAI_v3.UI
             }
         }
 
-        /// <summary>Install an Ollama model for LLM Combat AI (reuses same pattern as Machine Spirit)</summary>
-        private static System.Collections.IEnumerator LLMCombatInstallModel(string modelId)
+        /// <summary>모델 설치 진행 상황과 마지막 결과 (두 탭 공용).</summary>
+        private static void DrawInstallStatus()
         {
-            _llmCombatInstallStatus = $"Starting download: {modelId}...";
+            string status = MSp.OllamaInstaller.Status;
+            if (string.IsNullOrEmpty(status)) return;
+            string color = MSp.OllamaInstaller.Failed ? UIStyles.Danger : UIStyles.Gold;
+            GUILayout.Label($"<color={color}>{status}</color>", UIStyles.Label);
+            UIStyles.Space(UIStyles.SpaceXS);
+        }
 
-            string ollamaPath = "ollama";
-            string localAppData = System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData);
-            string localOllama = System.IO.Path.Combine(localAppData, "Programs", "Ollama", "ollama.exe");
-            if (System.IO.File.Exists(localOllama)) ollamaPath = localOllama;
-
-            System.Diagnostics.Process proc = null;
-            bool startFailed = false;
-            try
+        /// <summary>Ollama 서버 응답 여부. 처음 보여 줄 때 한 번 확인한다 (다시 확인은 새로고침 버튼).</summary>
+        private static void DrawOllamaStatus()
+        {
+            if (!_ollamaScannedOnce)
             {
-                proc = new System.Diagnostics.Process();
-                proc.StartInfo.FileName = ollamaPath;
-                proc.StartInfo.Arguments = $"pull {modelId}";
-                proc.StartInfo.UseShellExecute = false;
-                proc.StartInfo.RedirectStandardOutput = true;
-                proc.StartInfo.RedirectStandardError = true;
-                proc.StartInfo.CreateNoWindow = true;
-                proc.Start();
-
-                proc.BeginErrorReadLine();
-                proc.ErrorDataReceived += (sender, e) =>
-                {
-                    if (string.IsNullOrEmpty(e.Data)) return;
-                    string line = e.Data;
-                    var match = System.Text.RegularExpressions.Regex.Match(line, @"(\d+)%");
-                    if (match.Success)
-                        _llmCombatInstallStatus = $"Downloading {modelId}... {match.Groups[1].Value}%";
-                    else if (line.Contains("success"))
-                        _llmCombatInstallStatus = $"\u2713 {modelId} installed!";
-                };
-
-                proc.BeginOutputReadLine();
-                proc.OutputDataReceived += (sender, e) =>
-                {
-                    if (string.IsNullOrEmpty(e.Data)) return;
-                    var match = System.Text.RegularExpressions.Regex.Match(e.Data, @"(\d+)%");
-                    if (match.Success)
-                        _llmCombatInstallStatus = $"Downloading {modelId}... {match.Groups[1].Value}%";
-                    else if (e.Data.Contains("success"))
-                        _llmCombatInstallStatus = $"\u2713 {modelId} installed!";
-                };
-            }
-            catch
-            {
-                startFailed = true;
-                _llmCombatInstallStatus = "Failed to start Ollama. Is it installed?";
+                _ollamaScannedOnce = true;
+                MSp.CoroutineRunner.Start(MSp.OllamaSetup.FetchInstalledModels());
             }
 
-            if (!startFailed && proc != null)
+            string status = MSp.OllamaSetup.IsFetchingModels ? $"<color={UIStyles.TextMid}>...</color>"
+                : MSp.OllamaSetup.ServerReachable ? $"<color={UIStyles.Green}>\u2713 Running</color>"
+                : $"<color={UIStyles.Danger}>\u2717 Not Found ({MSp.OllamaSetup.BaseUrl})</color>";
+
+            GUILayout.BeginHorizontal();
+            GUILayout.Label($"<color={UIStyles.TextLight}>Ollama Status: </color>{status}", UIStyles.BoldLabel);
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button($"<color={UIStyles.TextLight}>\u21bb {L("LLMCombatAIRefresh")}</color>",
+                UIStyles.Button, GUILayout.Width(UIStyles.Sd(160)), GUILayout.Height(BUTTON_HEIGHT)))
             {
-                float deadline = Time.realtimeSinceStartup + 1800f;
-                while (!proc.HasExited && Time.realtimeSinceStartup < deadline)
-                    yield return new WaitForSeconds(0.5f);
-
-                if (proc.HasExited && proc.ExitCode == 0)
-                {
-                    _llmCombatInstallStatus = $"\u2713 {modelId} installed!";
-                    yield return new WaitForSeconds(2f);
-                    MSp.CoroutineRunner.Start(MSp.OllamaSetup.FetchInstalledModels());
-                }
-                else
-                {
-                    _llmCombatInstallStatus = "Install failed. Check Ollama is running.";
-                    yield return new WaitForSeconds(5f);
-                }
-
-                proc.Dispose();
+                MSp.CoroutineRunner.Start(MSp.OllamaSetup.FetchInstalledModels());
             }
-            else
-            {
-                yield return new WaitForSeconds(5f);
-            }
+            GUILayout.EndHorizontal();
 
-            _llmCombatInstallingModel = false;
-            _llmCombatInstallStatus = "";
-            _llmCombatPendingModelSelect = null;
+            if (!MSp.OllamaSetup.IsFetchingModels && !MSp.OllamaSetup.ServerReachable)
+                GUILayout.Label($"<color={UIStyles.TextMid}>{L("LLMCombatAIOllamaHint")}</color>", UIStyles.Description);
         }
 
         // ═════════════════════════════════════════════════════════
@@ -982,15 +891,9 @@ namespace CompanionAI_v3.UI
             if (newChoice != _mainProviderChoice)
             {
                 _mainProviderChoice = newChoice;
-                if (newChoice == 0)
-                {
-                    ms.ApplyPreset(MSp.ApiProvider.Ollama);
-                    MSp.OllamaSetup.Reset();
-                }
-                else
-                {
-                    ms.ApplyPreset((MSp.ApiProvider)(_selectedCloudIdx + 1));
-                }
+                MSp.MachineSpirit.OnProviderChanged(newChoice == 0
+                    ? MSp.ApiProvider.Ollama
+                    : (MSp.ApiProvider)(_selectedCloudIdx + 1));
             }
 
             UIStyles.DrawDivider();
@@ -1066,10 +969,6 @@ namespace CompanionAI_v3.UI
                     if (ms.EnableVision)
                         GUILayout.Label($"<color={UIStyles.TextMid}>{L("MSVisionDesc")}</color>", UIStyles.Description);
                 }
-                else
-                {
-                    ms.EnableVision = false;
-                }
 
                 // ── Advanced Settings (Cloud providers only) ──
                 if (ms.Provider != MSp.ApiProvider.Ollama)
@@ -1079,10 +978,10 @@ namespace CompanionAI_v3.UI
                     GUILayout.Label($"<color={UIStyles.TextDim}>{L("MSAdvancedHint")}</color>", UIStyles.Description);
                     UIStyles.Space(UIStyles.SpaceXS);
 
-                    // Max Tokens slider (50-500)
+                    // Max Tokens slider — 생각하는 모델은 생각에도 토큰을 쓰므로 넉넉히 줄 수 있어야 한다
                     GUILayout.BeginHorizontal();
                     GUILayout.Label($"<color={UIStyles.TextLight}>{L("MSMaxTokens")}</color>", UIStyles.BoldLabel, GUILayout.Width(UIStyles.Sd(120)));
-                    ms.MaxTokens = Mathf.RoundToInt(GUILayout.HorizontalSlider(ms.MaxTokens, 50, 500, GUILayout.Width(UIStyles.Sd(200)), GUILayout.Height(UIStyles.Sd(15))));
+                    ms.MaxTokens = Mathf.RoundToInt(GUILayout.HorizontalSlider(ms.MaxTokens, 50, 2000, GUILayout.Width(UIStyles.Sd(200)), GUILayout.Height(UIStyles.Sd(15))));
                     GUILayout.Label($"<color={UIStyles.Gold}>{ms.MaxTokens}</color>", UIStyles.Label, GUILayout.Width(UIStyles.Sd(50)));
                     GUILayout.EndHorizontal();
                     UIStyles.Space(UIStyles.SpaceXS);
@@ -1149,14 +1048,8 @@ namespace CompanionAI_v3.UI
 
         private static void DrawOllamaSection(MSp.MachineSpiritConfig ms)
         {
-            // Status text (only when actively checking/pulling)
-            if (MSp.OllamaSetup.State != MSp.OllamaSetup.SetupState.Idle)
-            {
-                string statusColor = MSp.OllamaSetup.State == MSp.OllamaSetup.SetupState.Error
-                    ? UIStyles.RoleRed : UIStyles.Gold;
-                GUILayout.Label($"<color={statusColor}>{MSp.OllamaSetup.StatusText}</color>", UIStyles.Label);
-                UIStyles.Space(UIStyles.SpaceXS);
-            }
+            DrawOllamaStatus();
+            UIStyles.Space(UIStyles.SpaceXS);
 
             // Model selection (Ollama presets + scan installed)
             DrawModelSelection(ms);
@@ -1175,7 +1068,7 @@ namespace CompanionAI_v3.UI
             if (newCloudIdx != _selectedCloudIdx)
             {
                 _selectedCloudIdx = newCloudIdx;
-                ms.ApplyPreset((MSp.ApiProvider)(newCloudIdx + 1));
+                MSp.MachineSpirit.OnProviderChanged((MSp.ApiProvider)(newCloudIdx + 1));
             }
 
             // Provider guide
@@ -1270,7 +1163,6 @@ namespace CompanionAI_v3.UI
         };
 
         private static int _selectedTierIdx = 0;
-        private static bool _isInstallingModel;
 
         private static readonly Dictionary<MSp.ApiProvider, ModelPreset[]> _cloudPresets = new()
         {
@@ -1334,7 +1226,7 @@ namespace CompanionAI_v3.UI
                 if (newIdx != _selectedModelIdx)
                 {
                     _selectedModelIdx = newIdx;
-                    ms.Model = presets[newIdx].Id;
+                    MSp.MachineSpirit.OnModelChanged(presets[newIdx].Id);
                 }
 
                 if (_selectedModelIdx >= 0 && _selectedModelIdx < presets.Length)
@@ -1347,26 +1239,8 @@ namespace CompanionAI_v3.UI
             }
         }
 
-        // ★ v3.72.0: Clean Ollama model selection UI
-        private static bool _ollamaScannedOnce;
-
         private static void DrawOllamaModelSelection(MSp.MachineSpiritConfig ms)
         {
-            // Auto-select after install
-            if (_pendingModelSelect != null && !_isInstallingModel)
-            {
-                MSp.MachineSpirit.OnModelChanged(_pendingModelSelect);
-                _pendingModelSelect = null;
-                _selectedModelIdx = -1;
-            }
-
-            // Auto-scan installed models on first draw
-            if (!_ollamaScannedOnce && !MSp.OllamaSetup.IsFetchingModels)
-            {
-                _ollamaScannedOnce = true;
-                MSp.CoroutineRunner.Start(MSp.OllamaSetup.FetchInstalledModels());
-            }
-
             // ── Active Model ──
             GUILayout.Label($"<color={UIStyles.Gold}>\u25b6 Active: {(string.IsNullOrEmpty(ms.Model) ? "None" : ms.Model)}</color>", UIStyles.SubHeader);
             UIStyles.Space(UIStyles.SpaceXS);
@@ -1503,12 +1377,11 @@ namespace CompanionAI_v3.UI
                     }
                     else
                     {
-                        GUI.enabled = !_isInstallingModel;
+                        GUI.enabled = !MSp.OllamaInstaller.IsInstalling;
                         if (GUILayout.Button($"<color={UIStyles.TextLight}>Install</color>", UIStyles.Button,
                             GUILayout.Width(UIStyles.Sd(80)), GUILayout.Height(BUTTON_HEIGHT)))
                         {
-                            _isInstallingModel = true;
-                            MSp.CoroutineRunner.Start(InstallOllamaModel(models[i].Id));
+                            MSp.OllamaInstaller.Install(models[i].Id, MSp.MachineSpirit.OnModelChanged);
                         }
                         GUI.enabled = true;
                     }
@@ -1521,154 +1394,7 @@ namespace CompanionAI_v3.UI
                 }
             }
 
-            // Install progress (always visible during install, even if foldout closed)
-            if (_isInstallingModel && !string.IsNullOrEmpty(_installStatus))
-            {
-                UIStyles.Space(UIStyles.SpaceXS);
-                GUILayout.Label($"<color={UIStyles.Gold}>{_installStatus}</color>", UIStyles.Label);
-            }
-        }
-
-        private static string _installStatus = "";
-
-        private static string _pendingModelSelect; // auto-select after install
-
-        private static System.Collections.IEnumerator InstallOllamaModel(string modelId)
-        {
-            _installStatus = $"Starting download: {modelId}...";
-            _pendingModelSelect = modelId;
-
-            // Find ollama executable
-            string ollamaPath = "ollama";
-            string localAppData = System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData);
-            string localOllama = System.IO.Path.Combine(localAppData, "Programs", "Ollama", "ollama.exe");
-            if (System.IO.File.Exists(localOllama)) ollamaPath = localOllama;
-
-            System.Diagnostics.Process proc = null;
-            bool startFailed = false;
-            try
-            {
-                proc = new System.Diagnostics.Process();
-                proc.StartInfo.FileName = ollamaPath;
-                proc.StartInfo.Arguments = $"pull {modelId}";
-                proc.StartInfo.UseShellExecute = false;
-                proc.StartInfo.RedirectStandardOutput = true;
-                proc.StartInfo.RedirectStandardError = true;
-                proc.StartInfo.CreateNoWindow = true;
-                proc.Start();
-
-                // Read stderr async (ollama outputs progress to stderr)
-                proc.BeginErrorReadLine();
-                proc.ErrorDataReceived += (sender, e) =>
-                {
-                    if (string.IsNullOrEmpty(e.Data)) return;
-                    // Parse progress: "pulling abc123... 45% ▕████▏ 1.2 GB/3.1 GB"
-                    string line = e.Data;
-                    int pctIdx = line.IndexOf('%');
-                    if (pctIdx > 0)
-                    {
-                        // Find the number before %
-                        int start = pctIdx - 1;
-                        while (start > 0 && (char.IsDigit(line[start - 1]) || line[start - 1] == ' ')) start--;
-                        string pctStr = line.Substring(start, pctIdx - start).Trim();
-                        // Find GB info after %
-                        int gbIdx = line.LastIndexOf("GB");
-                        string sizeInfo = "";
-                        if (gbIdx > pctIdx)
-                        {
-                            // Find the size range like "1.2 GB/3.1 GB"
-                            int rangeStart = pctIdx + 1;
-                            while (rangeStart < line.Length && !char.IsDigit(line[rangeStart])) rangeStart++;
-                            if (rangeStart < gbIdx + 2)
-                                sizeInfo = " — " + line.Substring(rangeStart, gbIdx + 2 - rangeStart).Trim();
-                        }
-                        _installStatus = $"Downloading: {pctStr}%{sizeInfo}";
-                    }
-                    else if (line.Contains("pulling"))
-                    {
-                        _installStatus = "Pulling manifest...";
-                    }
-                    else if (line.Contains("verifying"))
-                    {
-                        _installStatus = "Verifying...";
-                    }
-                    else if (line.Contains("writing"))
-                    {
-                        _installStatus = "Finalizing...";
-                    }
-                };
-            }
-            catch (System.Exception ex)
-            {
-                Log.UI.Error(ex, $"[MachineSpirit] Failed to start ollama pull");
-                _installStatus = $"Error: {ex.Message}";
-                startFailed = true;
-            }
-
-            if (startFailed)
-            {
-                yield return new UnityEngine.WaitForSeconds(3f);
-                _isInstallingModel = false;
-                _installStatus = "";
-                yield break;
-            }
-
-            // Poll process until done
-            float startTime = UnityEngine.Time.time;
-            while (!proc.HasExited)
-            {
-                yield return new UnityEngine.WaitForSeconds(0.5f);
-
-                // Safety timeout: 60 minutes
-                if (UnityEngine.Time.time - startTime > 3600f)
-                {
-                    try { proc.Kill(); } catch { }
-                    _installStatus = "Timeout — download took too long";
-                    yield return new UnityEngine.WaitForSeconds(3f);
-                    _isInstallingModel = false;
-                    _installStatus = "";
-                    yield break;
-                }
-            }
-
-            if (proc.ExitCode == 0)
-            {
-                Log.UI.Debug($"[MachineSpirit] Model '{modelId}' installed successfully");
-                proc.Dispose();
-
-                // ★ v3.71.0: Check and fix template for community models
-                _installStatus = "Verifying template...";
-                yield return MSp.OllamaSetup.CheckAndFixTemplate(modelId);
-
-                // If a template-fixed local model was created, use that instead
-                if (!string.IsNullOrEmpty(MSp.OllamaSetup.TemplateFixedModel))
-                {
-                    _pendingModelSelect = MSp.OllamaSetup.TemplateFixedModel;
-                    _installStatus = $"\u2713 {MSp.OllamaSetup.TemplateFixedModel} ready!";
-                    MSp.OllamaSetup.TemplateFixedModel = null;
-                }
-                else
-                {
-                    _installStatus = $"\u2713 {modelId} installed!";
-                }
-
-                _selectedModelIdx = -1;
-                yield return new UnityEngine.WaitForSeconds(2f);
-                MSp.CoroutineRunner.Start(MSp.OllamaSetup.FetchInstalledModels());
-            }
-            else
-            {
-                string err = "";
-                try { err = proc.StandardError.ReadToEnd(); } catch { }
-                Log.UI.Debug($"[MachineSpirit] Model install failed (exit {proc.ExitCode}): {err}");
-                _installStatus = $"Install failed. Check Ollama is running.";
-                proc.Dispose();
-                yield return new UnityEngine.WaitForSeconds(5f);
-            }
-
-            _isInstallingModel = false;
-            _installStatus = "";
-            _pendingModelSelect = null;
+            DrawInstallStatus();
         }
 
         // ═════════════════════════════════════════════════════════
@@ -1733,6 +1459,7 @@ namespace CompanionAI_v3.UI
 
             if (isSelected && _editingSettings != null)
             {
+                _editingSettings = settings;   // 다른 저장을 불러오면 설정 객체가 바뀐다 — 항상 지금 것을 고친다
                 GUILayout.BeginVertical(UIStyles.SectionBox);
                 DrawCharacterAISettings();
                 GUILayout.EndVertical();
@@ -1752,6 +1479,9 @@ namespace CompanionAI_v3.UI
         {
             if (_editingSettings == null) return;
 
+            bool changedOutside = GUI.changed;
+            GUI.changed = false;
+
             UIStyles.Space(UIStyles.SpaceMD);
             DrawRoleSelection();
             UIStyles.Space(UIStyles.SpaceLG);
@@ -1770,7 +1500,16 @@ namespace CompanionAI_v3.UI
 
             DrawAdvancedSettings();
             UIStyles.Space(UIStyles.SpaceMD);
+
+            // 바뀐 설정은 바로 저장한다. 슬라이더를 끄는 동안에는 놓을 때까지 기다린다.
+            _characterSettingsDirty |= GUI.changed;
+            GUI.changed |= changedOutside;
+            if (!_characterSettingsDirty || GUIUtility.hotControl != 0) return;
+            _characterSettingsDirty = false;
+            Main.Settings.SaveCharacterSettings();
         }
+
+        private static bool _characterSettingsDirty;
 
         private static void DrawAdvancedSettings()
         {
@@ -1794,7 +1533,6 @@ namespace CompanionAI_v3.UI
             // Reset button
             if (GUILayout.Button($"<color={UIStyles.Gold}>{L("ResetToDefault")}</color>", UIStyles.Button, GUILayout.Width(UIStyles.Sd(134)), GUILayout.Height(UIStyles.Sd(24))))
             {
-                // ★ v3.110.11: MinSafeDistance, MinEnemiesForAoE 삭제 (자동 계산 / AIConfig로 이전)
                 _editingSettings.HealAtHPPercent = 50;
                 _editingSettings.UseKillSimulator = true;
                 _editingSettings.UseAoEOptimization = true;
@@ -1818,8 +1556,6 @@ namespace CompanionAI_v3.UI
             UIStyles.Space(UIStyles.SpaceLG);
 
             // Sliders
-            // ★ v3.110.11: MinSafeDistance 슬라이더 삭제 — WeaponRangeProfile 자동 계산.
-            // ★ v3.110.11: MinEnemiesForAoE 슬라이더 삭제 — AIConfig.AoE.MinClusterSize (고급 설정 탭)로 이전.
             _editingSettings.HealAtHPPercent = DrawSliderSettingInt(
                 L("HealAtHPPercent"),
                 L("HealAtHPPercentDesc"),
@@ -1852,7 +1588,6 @@ namespace CompanionAI_v3.UI
                 if (GUILayout.Toggle(isSelected, buttonText, UIStyles.Button, GUILayout.Width(ROLE_BUTTON_WIDTH), GUILayout.Height(BUTTON_HEIGHT)) && !isSelected)
                 {
                     _editingSettings.Role = role;
-                    Main.Settings.SaveCharacterSettings();
                 }
             }
             GUILayout.EndHorizontal();
@@ -1878,7 +1613,6 @@ namespace CompanionAI_v3.UI
                 if (GUILayout.Toggle(isSelected, buttonText, UIStyles.Button, GUILayout.Width(RANGE_BUTTON_WIDTH), GUILayout.Height(BUTTON_HEIGHT)) && !isSelected)
                 {
                     _editingSettings.RangePreference = pref;
-                    Main.Settings.SaveCharacterSettings();
                 }
             }
             GUILayout.EndHorizontal();

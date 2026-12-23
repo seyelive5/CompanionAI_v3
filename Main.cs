@@ -54,18 +54,12 @@ namespace CompanionAI_v3
             // ★ v3.48.0: Tactical Narrator 대사 JSON 로드
             Diagnostics.TacticalDialogueDB.LoadFromJson(modEntry.Path);
 
-            // ★ v3.48.0: TacticalOverlay IMGUI 렌더러 초기화 (구 DirectiveOverlay 대체)
-            DirectiveOverlayUI.Initialize();
-
             // ★ Tactical Memory 초기화 (전투 간 전술 기억)
             Planning.LLM.TacticalMemory.Initialize(modEntry.Path);
 
             // ★ Skill Effect Cache 초기화 (LLM 스킬 효과 인식)
             MachineSpirit.CoroutineRunner.Start(
                 Planning.LLM.AbilityEffectCache.Initialize(modEntry.Path));
-
-            // ★ v3.52.0: Machine Spirit 초기화
-            MSController.Initialize();
 
             // ★ v3.112.3: 게임 종료 시 Ollama 모델 VRAM 해제 보장.
             // UMM OnToggle 은 mod 비활성 시에만 호출됨 — 실제 게임 종료 경로는 별도 훅 필요.
@@ -111,10 +105,14 @@ namespace CompanionAI_v3
 
                     Log.Engine.Info("Harmony patches applied");
 
-                    // ★ v3.0.76: 게임 턴 이벤트 구독
+                    // 게임 턴 이벤트 구독
                     TurnEventHandler.Instance.Subscribe();
-                    // ★ v3.117.12: 친선 사격 진단 (게임 native IWarhammerAttackHandler)
+                    // 친선 사격 진단 (게임 native IWarhammerAttackHandler)
                     Diagnostics.FriendlyFireDetector.Instance.Subscribe();
+
+                    // 끌 때 정리하는 것은 켤 때마다 다시 만든다 (모드 로드 직후에도 이 경로로 켜진다)
+                    DirectiveOverlayUI.Initialize();
+                    MSController.Initialize();
                 }
                 catch (Exception ex)
                 {

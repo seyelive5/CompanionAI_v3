@@ -37,6 +37,8 @@ namespace CompanionAI_v3.Diagnostics.Models
         // === 턴 종료 상태 ===
         public float EndAP { get; set; }
         public float EndMP { get; set; }
+        /// <summary>유닛이 턴을 마치기 전에 끊김 (전투 종료, 다른 유닛의 추가 턴) — 남은 AP 는 낭비가 아니다.</summary>
+        public bool CutShort { get; set; }
 
         // === 자동 감지된 이슈 ===
         public List<string> Issues { get; set; } = new List<string>();

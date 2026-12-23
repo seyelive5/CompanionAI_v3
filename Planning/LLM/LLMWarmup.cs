@@ -23,6 +23,8 @@ namespace CompanionAI_v3.Planning.LLM
     public static class LLMWarmup
     {
         private static readonly HashSet<string> _warmedModels = new HashSet<string>();
+        // 예열 말고 대화 요청으로 올라간 모델 — 끝낼 때 함께 내린다
+        private static readonly HashSet<string> _loadedByChat = new HashSet<string>();
         private static bool _isWarming;
         private const int WARMUP_TIMEOUT_SECONDS = 120; // 큰 모델도 로드 가능
 
@@ -45,6 +47,12 @@ namespace CompanionAI_v3.Planning.LLM
         {
             if (!string.IsNullOrEmpty(modelId))
                 _warmedModels.Remove(modelId);
+        }
+
+        /// <summary>대화 요청이 모델을 메모리에 올렸음을 기록 (keep_alive=-1 이라 직접 내려야 한다).</summary>
+        public static void MarkLoadedByChat(string modelId)
+        {
+            if (!string.IsNullOrEmpty(modelId)) _loadedByChat.Add(modelId);
         }
 
         private static string _lastCheckedModel;
@@ -74,10 +82,7 @@ namespace CompanionAI_v3.Planning.LLM
             // 백오프 대기 중이면 스킵 (실패 반복 시 5→15→30→60초로 간격 확대)
             if (Time.time < _nextAttemptTime) return;
 
-            string apiUrl = settings.MachineSpirit?.ApiUrl;
-            if (string.IsNullOrEmpty(apiUrl)) apiUrl = "http://localhost:11434";
-
-            CompanionAI_v3.MachineSpirit.CoroutineRunner.Start(WarmupModel(apiUrl, model));
+            CompanionAI_v3.MachineSpirit.CoroutineRunner.Start(WarmupModel(settings.MachineSpirit?.OllamaUrl, model));
         }
 
         /// <summary>
@@ -159,10 +164,11 @@ namespace CompanionAI_v3.Planning.LLM
         /// </summary>
         public static void UnloadAllModels(string baseUrl)
         {
-            if (_warmedModels.Count == 0) return;
-
-            var models = new List<string>(_warmedModels);
+            var models = new HashSet<string>(_warmedModels);
+            models.UnionWith(_loadedByChat);
             _warmedModels.Clear();  // 재진입 시 웜업 다시 트리거되도록
+            _loadedByChat.Clear();
+            if (models.Count == 0) return;
 
             // ★ v3.112.4 (C1): 총 셧다운 지연 budget cap.
             //   기존: 2000ms × N — Ollama 응답 없으면 사용자 체감 hang.
