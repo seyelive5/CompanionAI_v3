@@ -6,9 +6,11 @@ using Kingmaker.AreaLogic.Etudes;
 using Kingmaker.Designers.EventConditionActionSystem.Actions;
 using Kingmaker.ElementsSystem;
 using Kingmaker.EntitySystem.Entities;
+using Kingmaker.EntitySystem.Interfaces;
 using Kingmaker.Mechanics.Entities;
 using Kingmaker.UnitLogic.Buffs.Blueprints;
 using Kingmaker.UnitLogic.FactLogic;
+using Kingmaker.View;
 using Kingmaker.View.MapObjects;
 using Kingmaker.View.MapObjects.InteractionComponentBase;
 using Kingmaker.View.Mechanics.Destructible;
@@ -19,15 +21,19 @@ namespace CompanionAI_v3.GameInterface
 {
     /// <summary>
     /// 지금 전투에서 처리하면 이로운 구조물과 장치를 찾는다.
-    /// 목록(CombatObjectives)에 있거나, 눈앞의 적에게 걸린 무적을 푸는 것이 분명한 물체만 목표로 삼는다.
+    /// 목록(CombatObjectives)에 있거나, 눈앞의 적에게 걸린 무적을 풀거나 막힌 길을 여는 것이 분명한 물체만 목표로 삼는다.
     /// 그 밖에 동작이 달린 물체는 로그에만 남긴다.
     /// </summary>
     public static class ObjectiveScanner
     {
         private static readonly ObjectiveInfo _detectedProtection = new ObjectiveInfo(ObjectiveEffect.RemovesProtection, "Detected");
 
+        private static readonly ObjectiveInfo _detectedPath = new ObjectiveInfo(ObjectiveEffect.OpensPath, "DetectedPath");
+
         private static readonly List<CombatObjective> _objectives = new List<CombatObjective>();
         private static readonly HashSet<string> _reported = new HashSet<string>();
+        /// <summary>이번 전투에서 처음 본 문의 상태. 길을 막는 칸 정보가 없는 문은 상태가 바뀌었는지로 열렸는지 안다.</summary>
+        private static readonly Dictionary<string, bool> _initialDoorStates = new Dictionary<string, bool>();
         private static int _scannedRound = -1;
 
         /// <summary>전투가 시작될 때 이전 전투의 목록을 비운다.</summary>
@@ -35,6 +41,7 @@ namespace CompanionAI_v3.GameInterface
         {
             _objectives.Clear();
             _reported.Clear();
+            _initialDoorStates.Clear();
             _scannedRound = -1;
         }
 
@@ -48,6 +55,20 @@ namespace CompanionAI_v3.GameInterface
                 Scan();
             }
             return _objectives.FindAll(IsActive);
+        }
+
+        /// <summary>같은 묶음의 목표물 가운데 이미 처리한 것이 있는가.</summary>
+        public static bool IsPartlyDone(ObjectiveInfo info)
+        {
+            try
+            {
+                return _objectives.Exists(o => o.Info == info && !HasWorkLeft(o));
+            }
+            catch (Exception ex)
+            {
+                Log.Engine.Error(ex, $"[Objective] Group check failed for {info.Group}");
+                return false;
+            }
         }
 
         private static void Scan()
@@ -72,7 +93,8 @@ namespace CompanionAI_v3.GameInterface
         private static void Register(MapObjectEntity entity, ActionsHolder script, InteractionPart interaction, List<string> unlisted)
         {
             string guid = script.AssetGuid?.ToString();
-            var info = CombatObjectives.Find(guid) ?? (OnlyRemovesEnemyProtection(script) ? _detectedProtection : null);
+            var info = CombatObjectives.Find(guid) ?? (OnlyRemovesEnemyProtection(script) ? _detectedProtection
+                : OnlyOpensPath(script) ? _detectedPath : null);
             bool isNew = _reported.Add($"{entity.UniqueId}/{guid}");
             if (info == null)
             {
@@ -110,7 +132,7 @@ namespace CompanionAI_v3.GameInterface
         {
             try
             {
-                return objective.IsAvailable && HasWorkLeft(objective.Script)
+                return objective.IsAvailable && HasWorkLeft(objective)
                     && (objective.Info.RequiredDialog == null
                         || Game.Instance.Player.Dialog.ShownDialogs.Contains(objective.Info.RequiredDialog));
             }
@@ -125,10 +147,13 @@ namespace CompanionAI_v3.GameInterface
         /// 이 물체가 바꾸려는 게임 상태가 아직 바뀌지 않았는가. 이미 끝난 일이거나 아직 시작되지 않은 전투 단계의 장치를 거른다.
         /// 상태를 바꾸는 동작이 없으면 판단할 근거가 없으므로 남은 것으로 본다.
         /// </summary>
-        private static bool HasWorkLeft(ActionsHolder script)
+        private static bool HasWorkLeft(CombatObjective objective)
         {
+            var actions = objective.Script.Actions.Actions;
+            if (objective.Info.Effect == ObjectiveEffect.OpensPath) return actions.Any(OpensPath);
+
             bool changesState = false;
-            foreach (var action in script.Actions.Actions)
+            foreach (var action in actions)
             {
                 bool? pending = IsPending(action);
                 if (pending == true) return true;
@@ -164,6 +189,47 @@ namespace CompanionAI_v3.GameInterface
                 removes = true;
             }
             return removes;
+        }
+
+        /// <summary>문을 여닫거나 장애물을 치우는 것뿐인가. 이야기나 전투를 건드리는 동작이 섞이면 아니다.</summary>
+        private static bool OnlyOpensPath(ActionsHolder script)
+            => script.Actions.Actions.Any(a => a is SwitchDoor || a is HideMapObject)
+               && script.Actions.Actions.All(a => a is SwitchDoor || a is HideMapObject || a is SwitchInteraction || a is Play3DSound || a is SpawnFx);
+
+        /// <summary>지금 실행하면 막힌 길이 열리는 동작인가.</summary>
+        private static bool OpensPath(GameAction action)
+        {
+            switch (action)
+            {
+                case SwitchDoor door:
+                    return door.Door != null && door.Door.TryGetValue(out MapObjectEntity value) && value != null
+                        && value.GetOptional<InteractionDoorPart>() is InteractionDoorPart part && OpensPath(door, part);
+                case HideMapObject hide when !hide.Unhide:
+                    return hide.MapObject != null && hide.MapObject.TryGetValue(out MechanicEntity obstacle)
+                        && obstacle != null && obstacle.IsInGame && obstacle.View is EntityViewBase view && view.NavmeshCuts.Count > 0;
+                case Conditional conditional:
+                    return (conditional.ConditionsChecker.Check() ? conditional.IfTrue : conditional.IfFalse).Actions.Any(OpensPath);
+                default:
+                    return false;
+            }
+        }
+
+        private static bool OpensPath(SwitchDoor action, InteractionDoorPart door)
+        {
+            bool open = door.GetState();
+            if (!(open ? action.CloseIfAlreadyOpen : action.OpenIfAlreadyClosed)) return false;
+
+            var cut = door.Settings.NavmeshCutAction;
+            if (cut != InteractionDoorSettings.NavMeshCutActionSettings.DoNotTouchNavmeshCut && door.View.NavmeshCuts.Count > 0)
+            {
+                // 다리는 "열림"이 끊긴 상태인 경우가 많다. 어느 쪽이 막힌 상태인지는 문마다 정해져 있다.
+                bool blocksWhenOpen = cut == InteractionDoorSettings.NavMeshCutActionSettings.EnableNavmeshCutWhenOpen;
+                return blocksWhenOpen == open;
+            }
+
+            string id = door.Owner.UniqueId;
+            if (!_initialDoorStates.TryGetValue(id, out bool initial)) _initialDoorStates[id] = initial = open;
+            return open == initial;
         }
 
         private static bool IsEnemyProtection(DetachBuff detach)

@@ -74,6 +74,14 @@
       <HintPath>$(ManagedPath)\Kingmaker.PubSubSystem.Core.Interfaces.dll</HintPath>
       <Private>False</Private>
     </Reference>
+    <Reference Include="Kingmaker.ElementsSystem.Interfaces">
+      <HintPath>$(ManagedPath)\Kingmaker.ElementsSystem.Interfaces.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="Utility.Rounds">
+      <HintPath>$(ManagedPath)\Utility.Rounds.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
     <Reference Include="Kingmaker.Enums">
       <HintPath>$(ManagedPath)\Kingmaker.Enums.dll</HintPath>
       <Private>False</Private>

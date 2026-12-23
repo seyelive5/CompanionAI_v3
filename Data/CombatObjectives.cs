@@ -2,12 +2,14 @@ using System.Collections.Generic;
 
 namespace CompanionAI_v3.Data
 {
-    /// <summary>전투 목표물을 처리하면 얻는 것. 앞의 셋은 처리하지 않으면 적을 쓰러뜨려도 소용이 없다.</summary>
+    /// <summary>전투 목표물을 처리하면 얻는 것. 앞의 넷은 처리하지 않으면 적을 쓰러뜨려도 소용이 없거나 아예 닿지 못한다.</summary>
     public enum ObjectiveEffect
     {
         StopsRevival,
         PreventsDefeat,
         RemovesProtection,
+        /// <summary>끊긴 다리나 막힌 문을 이어 준다. 걸어서 닿을 적이 하나도 없을 때만 목표가 된다.</summary>
+        OpensPath,
         StopsReinforcements,
         StopsHarm
     }
@@ -34,7 +36,7 @@ namespace CompanionAI_v3.Data
         }
 
         /// <summary>적을 공격하는 것보다 먼저 해야 하는가.</summary>
-        public bool IsUrgent => Effect <= ObjectiveEffect.RemovesProtection;
+        public bool IsUrgent => Effect <= ObjectiveEffect.OpensPath;
     }
 
     /// <summary>
@@ -87,6 +89,18 @@ namespace CompanionAI_v3.Data
                 "8f2c109b0c3e4e57aba5c7c69d567384",
                 "a8ee399be7574153ab7f3ca90acd5d81"
             }, requiredDialog: "857e37e3904a47d6af708de609a324c2");
+            // 끊긴 다리와 접힌 계단. 원본에서 길을 잇는 일만 하는 것을 확인했다.
+            Add(ObjectiveEffect.OpensPath, "Bridge", new[]
+            {
+                "47e41bbe9a524402bbead216edbc63c8", // BoardedShip
+                "5347ca85891841e5b0fa4e309b058488", // ReavingTempestSpire
+                "0dc2a4a1334d4f4e930042bf026c05ba", // ReavingTempestSpire
+                "be44966eb10942a995b0243ff4c41ca8", // Prison
+                "8cc1db85bd0b418386423fa968686d6d", // Prison
+                "7b3c5fd18b784c69b1c0806a32f7ec32", // Prison
+                "7223bd5f52364d0083e14146b880c2ac", // ForgeHeart
+                "a26272d1f0234c9d993fdb437b592fe9" // DLC3_OilPlatform
+            });
             // 네크론을 매 라운드 불러오는 웜홀 발전기.
             Add(ObjectiveEffect.StopsReinforcements, "CrashedShip", new[]
             {

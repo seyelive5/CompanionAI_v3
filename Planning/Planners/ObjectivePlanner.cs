@@ -8,6 +8,7 @@ using Kingmaker.View.MapObjects.InteractionComponentBase;
 using UnityEngine;
 using CompanionAI_v3.Analysis;
 using CompanionAI_v3.Core;
+using CompanionAI_v3.Data;
 using CompanionAI_v3.GameInterface;
 using CompanionAI_v3.Logging;
 
@@ -28,15 +29,23 @@ namespace CompanionAI_v3.Planning.Planners
             var unit = situation.Unit;
             if (unit.IsPet) return null;
 
+            var lure = PlanLure(situation, roleName);
+            if (lure != null) return lure;
+
             var objectives = ObjectiveScanner.FindActive();
+            objectives.RemoveAll(o => o.Info.Effect == ObjectiveEffect.OpensPath);
+            // 길을 여는 장치는 걸어서도 쏘아서도 닿을 적이 없을 때만 찾는다.
+            if (IsCutOff(situation)) objectives = ObjectiveScanner.FindActive();
             if (objectives.Count == 0) return null;
 
             // 눈앞의 적을 끝낼 수 있으면 증원이나 지속 피해를 막는 일보다 그쪽이 먼저다.
             bool canFinishEnemy = situation.CanKillBestTarget && situation.HasHittableEnemies;
-            var wanted = objectives.FindAll(o => o.Info.IsUrgent || !canFinishEnemy);
+            // 여럿을 모두 처리해야 하는 묶음은 일부만 하고 두면 되돌아가므로 하나라도 했으면 끝까지 한다.
+            bool IsPressing(CombatObjective o) => o.Info.IsUrgent || ObjectiveScanner.IsPartlyDone(o.Info);
+            var wanted = objectives.FindAll(o => !canFinishEnemy || IsPressing(o));
 
             // 급한 것, 장치, 체력이 많이 남은 구조물 순. 함께 부숴야 하는 구조물은 많이 남은 쪽부터 때려야 비슷하게 줄어든다.
-            var ordered = wanted.OrderByDescending(o => o.Info.IsUrgent).ThenByDescending(o => o.Switch != null).ThenByDescending(o => o.HitPoints).ToList();
+            var ordered = wanted.OrderByDescending(o => o.Info.IsUrgent).ThenByDescending(IsPressing).ThenByDescending(o => o.Switch != null).ThenByDescending(o => o.HitPoints).ToList();
             var nodes = CollectNodes(situation);
             foreach (var objective in ordered)
             {
@@ -49,20 +58,23 @@ namespace CompanionAI_v3.Planning.Planners
             foreach (var objective in ordered)
             {
                 // 증원 사이에 적이 하나도 없으면 급하지 않은 목표물에도 미리 다가간다.
-                var step = objective.Info.IsUrgent || !situation.HasLivingEnemies ? PlanLongApproach(objective, situation, nodes) : null;
+                var step = IsPressing(objective) || !situation.HasLivingEnemies ? PlanLongApproach(objective, situation, nodes) : null;
                 if (step != null) return Announce(step, objective, roleName);
             }
             return null;
         }
 
         /// <summary>지금 노릴 구조물이 있는가. 재장전한 뒤 적을 쏘기 전에 다시 판단해야 하는지 정한다.</summary>
-        public static bool HasStructureTarget() => ObjectiveScanner.FindActive().Exists(o => o.Structure != null);
+        public static bool HasStructureTarget()
+            => ObjectiveScanner.FindActive().Exists(o => o.Structure != null && o.Info.Effect != ObjectiveEffect.OpensPath);
 
         /// <summary>AP 가 없어도 제자리에서 목표물에 할 수 있는 일이 있는가.</summary>
         public static bool HasFreeAction(BaseUnitEntity unit)
         {
             var objectives = ObjectiveScanner.FindActive();
             if (objectives.Count == 0 || unit.IsPet) return false;
+            if (objectives.Exists(o => o.Info.Effect == ObjectiveEffect.OpensPath) && MovementAPI.IsConnectedToAny(unit, CombatAPI.GetEnemies(unit)))
+                objectives.RemoveAll(o => o.Info.Effect == ObjectiveEffect.OpensPath);
 
             var attacks = CombatAPI.GetZeroAPAttacks(unit).FindAll(StructureAttack.IsSuitable);
             return objectives.Exists(o => o.Switch != null
@@ -85,6 +97,46 @@ namespace CompanionAI_v3.Planning.Planners
                 ? MovementAPI.FindStandableNodesByDistance(situation.Unit, situation.CurrentMP, avoidHazards: !situation.NeedsAoEEvacuation)
                 : new List<CustomGridNodeBase>();
         }
+
+        /// <summary>살아 있는 적이 있지만 지금 칠 수도, 쏠 자리로 갈 수도, 걸어서 다가갈 수도 없는가.</summary>
+        private static bool IsCutOff(Situation situation)
+            => situation.HasLivingEnemies && !situation.HasHittableEnemies
+               && !MovementAPI.IsConnectedToAny(situation.Unit, situation.Enemies)
+               && !MovementPlanner.HasRangedAttackPosition(situation);
+
+        #region 폭발 유도
+
+        /// <summary>
+        /// 적 두목의 폭발이 우리 공격이 통하지 않는 구조물에 떨어지도록, 두목에게 가장 가까운 유닛이 그 곁에 서게 한다.
+        /// 한 명이면 충분하므로 이미 되어 있으면 아무도 움직이지 않는다.
+        /// </summary>
+        private static PlannedAction PlanLure(Situation situation, string roleName)
+        {
+            var unit = situation.Unit;
+            var focus = BlastLure.GetFocus(unit);
+            if (focus == null || BlastLure.IsBaitSet(unit)) return null;
+
+            var nodes = CollectNodes(situation);
+            var bait = nodes.Find(n => BlastLure.IsBaitPosition(n.Vector3Position, unit));
+            if (bait == null && !IsClosestToFocus(focus, situation)) return null;
+
+            var step = bait != null
+                ? PlannedAction.MoveToObjective(bait.Vector3Position, $"Lure the blast onto {focus.CharacterName}")
+                : PlanStepTowards(focus.Position, situation, nodes);
+            if (step != null) Log.Planning.Info($"[{roleName}] Blast lure ({focus.CharacterName}): {step.Reason}");
+            return step;
+        }
+
+        /// <summary>이번 턴에 아무 데도 닿지 않으면 가장 가까운 한 명만 미리 다가간다.</summary>
+        private static bool IsClosestToFocus(BaseUnitEntity focus, Situation situation)
+        {
+            float own = CombatAPI.GetDistanceInTiles(situation.Unit, focus);
+            return !CollectionHelper.Any(situation.Allies, ally => ally != null && ally != situation.Unit && !ally.IsPet
+                && ally.IsConscious && ally.State.CanMove && TurnOrchestrator.Instance.ShouldControl(ally)
+                && CombatAPI.GetDistanceInTiles(ally, focus) < own);
+        }
+
+        #endregion
 
         #region 장치
 
@@ -119,6 +171,8 @@ namespace CompanionAI_v3.Planning.Planners
         {
             if (ally == null || ally == unit || ally.IsPet || !ally.State.CanAct || !ally.State.CanMove
                 || !TurnOrchestrator.Instance.ShouldControl(ally)) return false;
+            // 길이 끊긴 유닛만 이 장치를 찾는다. 건너편을 쏠 수 있는 동료에게 미루면 아무도 열지 않는다.
+            if (objective.Info.Effect == ObjectiveEffect.OpensPath) return false;
             if (!objective.HasSingleChance && TeamBlackboard.Instance.HasActedThisRound(ally)) return false;
 
             // 급한 장치는 여러 턴에 걸쳐서도 다가가므로, 기회가 한 번뿐이면 두 턴 거리의 동료까지 기다린다.
@@ -204,7 +258,7 @@ namespace CompanionAI_v3.Planning.Planners
         #endregion
 
         /// <summary>
-        /// 이번 턴에 닿지 않는 급한 목표물 쪽으로 간다. 장치는 조작을 맡은 동료가, 구조물은 지금 칠 적이 없는 동료가 간다.
+        /// 이번 턴에 닿지 않는 목표물 쪽으로 간다. 장치는 조작을 맡은 동료가, 구조물은 지금 칠 적이 없는 동료가 간다.
         /// </summary>
         private static PlannedAction PlanLongApproach(CombatObjective objective, Situation situation, List<CustomGridNodeBase> nodes)
         {
@@ -216,7 +270,14 @@ namespace CompanionAI_v3.Planning.Planners
                         && CombatAPI.CanUseAbilityOn(a, new TargetWrapper(objective.Structure), out _));
             if (!goes) return null;
 
-            float DistanceFrom(Vector3 position) => CombatAPI.GetDistanceInTiles(position, objective.Position);
+            return PlanStepTowards(objective.Position, situation, nodes);
+        }
+
+        /// <summary>갈 수 있는 칸 가운데 목적지에 가장 가까운 칸으로 간다. 한 칸도 가까워지지 않으면 null.</summary>
+        private static PlannedAction PlanStepTowards(Vector3 destination, Situation situation, List<CustomGridNodeBase> nodes)
+        {
+            if (nodes.Count == 0) return null;
+            float DistanceFrom(Vector3 position) => CombatAPI.GetDistanceInTiles(position, destination);
             var closest = nodes.OrderBy(n => DistanceFrom(n.Vector3Position)).First();
             return DistanceFrom(closest.Vector3Position) > DistanceFrom(situation.Unit.Position) - 1f
                 ? null

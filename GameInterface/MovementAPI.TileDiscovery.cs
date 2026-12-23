@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Kingmaker;
 using Kingmaker.AI;
 using Kingmaker.EntitySystem.Entities;
@@ -52,6 +53,26 @@ namespace CompanionAI_v3.GameInterface
         #endregion
 
         #region Tile Discovery
+
+        /// <summary>
+        /// 끊긴 다리나 닫힌 문에 막히지 않고 걸어서 이어진 곳에 있는 적이 하나라도 있는가. 유닛이 길목을 막은 것은 따지지 않는다.
+        /// </summary>
+        public static bool IsConnectedToAny(BaseUnitEntity unit, List<BaseUnitEntity> targets)
+        {
+            var start = unit.CurrentUnwalkableNode;
+            if (start == null || !start.Walkable) return true;
+
+            bool IsConnected(CustomGridNodeBase node) => node.Walkable && node.Area == start.Area;
+            return targets.Exists(target =>
+            {
+                var node = target != null && target.IsConscious ? target.CurrentUnwalkableNode : null;
+                if (node == null) return false;
+                // 포탑처럼 걸을 수 없는 칸에 선 적은 둘레의 칸으로 판단한다.
+                return node.Walkable
+                    ? IsConnected(node)
+                    : GridAreaHelper.GetNodesSpiralAround(node, target.SizeRect, 1).Any(IsConnected);
+            });
+        }
 
         public static Dictionary<GraphNode, WarhammerPathPlayerCell> FindAllReachableTilesSync(
             BaseUnitEntity unit,

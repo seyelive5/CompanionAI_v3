@@ -217,7 +217,8 @@ namespace CompanionAI_v3.Planning.Plans
         }
 
         /// <summary>
-        /// ★ v3.9.70: 긴급 AoE 대피 — 현재 위치가 피해 AoE 안이면 가장 가까운 안전 타일로 이동
+        /// 긴급 AoE 대피 — 현재 위치가 피해 AoE 안이면 가장 가까운 안전 타일로 이동.
+        /// 적의 폭발을 구조물로 끌어들이는 전투에서는 다음 폭발을 유도할 자리를 먼저 고른다.
         /// Phase 0.5 (Emergency Heal 전)에서 호출
         /// </summary>
         protected PlannedAction PlanAoEEvacuation(Situation situation)
@@ -249,6 +250,7 @@ namespace CompanionAI_v3.Planning.Plans
                 // 가장 가까운 안전 타일 탐색 (위험 구역 밖 + 정지 가능 + 최단 경로비용)
                 GraphNode bestNode = null;
                 float bestCost = float.MaxValue;
+                int bestRank = int.MaxValue;
 
                 // 그리드 노드 비교로 "Already at destination" 루프 방지
                 var currentNode = unit.Position.GetNearestNodeXZ();
@@ -273,8 +275,10 @@ namespace CompanionAI_v3.Planning.Plans
 
                     // 실경로 비용(MP) 기준 최단 — 직선거리는 벽/우회 경로를 왜곡
                     float pathCost = kvp.Value.Length;
-                    if (pathCost < bestCost)
+                    int rank = BlastLure.IsBaitPosition(pos, unit) ? 0 : BlastLure.WouldSpoil(pos, unit) ? 2 : 1;
+                    if (rank < bestRank || (rank == bestRank && pathCost < bestCost))
                     {
+                        bestRank = rank;
                         bestCost = pathCost;
                         bestNode = kvp.Key;
                     }

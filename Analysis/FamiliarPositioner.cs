@@ -261,13 +261,14 @@ namespace CompanionAI_v3.Analysis
             Vector3 center, BaseUnitEntity master, BaseUnitEntity familiar,
             List<BaseUnitEntity> allies, List<BaseUnitEntity> enemies, bool prioritizeAllies, float rangeMeters)
         {
-            PositionScore Search(Vector3 around, int radius)
+            PositionScore Search(Vector3 around, int radius, bool avoidHazards = true)
             {
                 PositionScore best = null;
                 foreach (var node in GetValidNodesAround(familiar, around, radius))
                 {
                     Vector3 position = node.Vector3Position;
                     if (Vector3.Distance(familiar.Position, position) > rangeMeters) continue;
+                    if (avoidHazards && CombatAPI.IsPositionInHazardZone(position, familiar)) continue;
 
                     var score = EvaluatePosition(position, allies, enemies, prioritizeAllies, master.Position);
                     if (best == null || score.Score > best.Score) best = score;
@@ -278,6 +279,8 @@ namespace CompanionAI_v3.Analysis
             int reach = Math.Min(Math.Max(1, (int)CombatAPI.MetersToTiles(rangeMeters)), MAX_SEARCH_RADIUS_TILES);
             return Search(center, MAX_SEARCH_RADIUS_TILES)
                    ?? Search(familiar.Position, reach)
+                   // 닿는 곳이 모두 위험하면 제자리도 마찬가지이므로 위험을 빼고 고른다.
+                   ?? (CombatAPI.IsUnitInHazardZone(familiar) ? Search(familiar.Position, reach, avoidHazards: false) : null)
                    ?? CreateDefaultPosition(familiar.Position);
         }
 

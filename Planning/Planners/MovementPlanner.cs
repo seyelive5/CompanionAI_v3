@@ -922,8 +922,18 @@ namespace CompanionAI_v3.Planning.Planners
 
         #region Helper Methods
 
+        /// <summary>원거리 유닛이 이번 턴에 걸어가서 적을 쏠 수 있는 자리가 있는가. 이동 계획과 같은 탐색이라 결과를 함께 쓴다.</summary>
+        public static bool HasRangedAttackPosition(Situation situation)
+        {
+            if (!situation.PrefersRanged || !situation.CanMove || situation.CurrentMP <= 0f) return false;
+            var best = MovementAPI.BeginRangedSearch(
+                situation.Unit, situation.Enemies, GetEffectiveRange(situation, null), situation.MinSafeDistance, situation.CurrentMP,
+                situation.CharacterSettings?.Role ?? AIRole.Auto, situation.LastMoveOrigin, situation).Complete();
+            return best != null && best.HittableEnemyCount > 0;
+        }
+
         /// <summary>
-        /// ★ v3.8.44: 유효 사거리 결정 (공격 Phase 컨텍스트 우선)
+        /// 유효 사거리 결정 (공격 Phase 컨텍스트 우선)
         /// ★ v3.9.24: 폴백을 중앙집중 WeaponRangeProfile로 변경
         /// 1순위: AttackPhaseContext의 능력 사거리 (정확)
         /// 2순위: Situation.WeaponRange.EffectiveRange (중앙집중)

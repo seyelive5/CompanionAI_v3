@@ -198,7 +198,7 @@ namespace CompanionAI_v3.GameInterface
         private static bool IsAffected(
             AbilityData ability, AbilityFacts facts, BaseUnitEntity caster, Vector3 casterPosition, BaseUnitEntity enemy)
         {
-            if (facts.Has(AbilityFact.EnemyDamage) && CombatAPI.IsTargetImmuneToDamage(enemy, caster)) return false;
+            if (CombatAPI.IsWastedOn(ability, enemy, caster)) return false;
             if (AbilityDatabase.RequiresDot(ability) && !SpecialAbilityHandler.HasDoT(enemy)) return false;
             // 끌어당기는 능력은 이미 붙어 있는 적에게는 할 일이 없다.
             return !facts.Has(AbilityFact.EnemyPull) || DistanceFrom(casterPosition, caster, enemy) > Adjacent;

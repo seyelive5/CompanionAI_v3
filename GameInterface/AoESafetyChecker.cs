@@ -125,6 +125,7 @@ namespace CompanionAI_v3.GameInterface
                 {
                     if (caster.CombatGroup.IsEnemy(unit))
                     {
+                        if (CombatAPI.IsWastedOn(ability, unit, caster)) continue;
                         // 적: +점수
                         score.EnemiesHit++;
                         totalScore += distanceBonus;
@@ -1067,7 +1068,7 @@ namespace CompanionAI_v3.GameInterface
             // 각 적을 주 타겟으로 평가 (방향 결정)
             foreach (var primaryTarget in enemies)
             {
-                if (primaryTarget == null || !primaryTarget.IsConscious) continue;
+                if (primaryTarget == null || !primaryTarget.IsConscious || CombatAPI.IsWastedOn(ability, primaryTarget, caster)) continue;
 
                 // ★ v3.5.98: 타일 단위로 변환
                 // ★ v3.8.33: abilityRange 대신 effectiveRange(패턴 반경) 사용
@@ -1116,7 +1117,7 @@ namespace CompanionAI_v3.GameInterface
 
             foreach (var primaryTarget in enemies)
             {
-                if (primaryTarget == null || !primaryTarget.IsConscious) continue;
+                if (primaryTarget == null || !primaryTarget.IsConscious || CombatAPI.IsWastedOn(ability, primaryTarget, caster)) continue;
 
                 // ★ v3.9.08: fromPosition에서 사거리 체크
                 float distFromPos = CombatAPI.MetersToTiles(Vector3.Distance(fromPosition, primaryTarget.Position));
@@ -1225,6 +1226,7 @@ namespace CompanionAI_v3.GameInterface
                 {
                     if (caster.CombatGroup.IsEnemy(unit))
                     {
+                        if (CombatAPI.IsWastedOn(ability, unit, caster)) continue;
                         score.EnemiesHit++;
                         totalScore += distanceBonus;
                     }
@@ -1369,6 +1371,7 @@ namespace CompanionAI_v3.GameInterface
                 {
                     if (caster.CombatGroup.IsEnemy(unit))
                     {
+                        if (CombatAPI.IsWastedOn(ability, unit, caster)) continue;
                         score.EnemiesHit++;
                         totalScore += distanceBonus;
                     }

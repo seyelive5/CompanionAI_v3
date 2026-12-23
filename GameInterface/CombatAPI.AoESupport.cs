@@ -659,8 +659,7 @@ namespace CompanionAI_v3.GameInterface
         }
 
         /// <summary>
-        /// ★ v3.9.10: 패턴 1회 계산으로 적/아군 수 동시 카운트
-        /// GetAffectedNodes 중복 호출 제거 — AttackPlanner 이중 호출 최적화
+        /// 패턴을 한 번만 계산해 쓸모 있게 맞는 적과 휩쓸리는 아군을 센다. 피해가 통하지 않는 적은 세지 않는다.
         /// </summary>
         public static void CountUnitsInPattern(
             AbilityData ability,
@@ -672,8 +671,9 @@ namespace CompanionAI_v3.GameInterface
             out int enemyCount,
             out int allyCount)
         {
+            var worthHitting = enemies?.FindAll(e => e != null && !IsWastedOn(ability, e, caster));
             TryCountUnitsInPattern(ability, targetPosition, casterPosition, caster,
-                enemies, allies, out enemyCount, out allyCount);
+                worthHitting, allies, out enemyCount, out allyCount);
         }
 
         /// <summary>
