@@ -563,7 +563,7 @@ namespace CompanionAI_v3.Planning.Planners
                 }
 
                 Log.Planning.Info($"[MovementPlanner] {unit.CharacterName}: Retreat dash {dashAbility.Name} to ({landingPosition.Value.x:F1},{landingPosition.Value.z:F1}), " +
-                    $"distance {situation.NearestEnemyDistance:F1}m → {Vector3.Distance(landingPosition.Value, situation.NearestEnemy.Position):F1}m (AP:{apCost:F1})");
+                    $"distance {Vector3.Distance(unit.Position, situation.NearestEnemy.Position):F1}m → {Vector3.Distance(landingPosition.Value, situation.NearestEnemy.Position):F1}m (AP:{apCost:F1})");
 
                 // 후퇴 대시는 적에게서 멀어지는 이동 — 착지에 적 0이 정상(오히려 적 없는 곳이 목표).
                 // requiresEnemyOccupancy:false 로 빈 자리 AoE 게이트에서 제외 (plan-time 안전 검증은 위에서 수행).
@@ -592,6 +592,7 @@ namespace CompanionAI_v3.Planning.Planners
 
             // 적으로부터 반대 방향 계산
             Vector3 retreatDirection = (unit.Position - nearestEnemy.Position).normalized;
+            float currentDistance = Vector3.Distance(unit.Position, nearestEnemy.Position);
 
             // 그리드 기반 탐색 - 대시 범위 내에서 가장 안전한 위치 찾기
             try
@@ -643,7 +644,7 @@ namespace CompanionAI_v3.Planning.Planners
                     float distFromEnemy = Vector3.Distance(nodePos, nearestEnemy.Position);
                     float distFromEnemyTiles = CombatAPI.MetersToTiles(distFromEnemy);
 
-                    if (distFromEnemyTiles > maxEnemyDistance || distFromEnemy <= situation.NearestEnemyDistance)
+                    if (distFromEnemyTiles > maxEnemyDistance || distFromEnemy <= currentDistance)
                         continue;
 
                     // 점수 계산: 적으로부터 멀수록 + 후퇴 방향일수록 좋음
