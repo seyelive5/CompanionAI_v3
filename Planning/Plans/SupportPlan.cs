@@ -772,9 +772,6 @@ namespace CompanionAI_v3.Planning.Plans
             UnityEngine.Vector3? bestPos = null;
             float bestDist = currentDist;  // 현재보다 가까워야 함
 
-            // ★ v3.18.18: DamagingAoE 회피
-            bool avoidHazardZones = !situation.NeedsAoEEvacuation;
-
             foreach (var kvp in tiles)
             {
                 var cell = kvp.Value;
@@ -785,8 +782,8 @@ namespace CompanionAI_v3.Planning.Plans
 
                 var pos = node.Vector3Position;
 
-                // ★ v3.18.18: DamagingAoE 위치 필터링
-                if (avoidHazardZones && CombatAPI.IsPositionInHazardZone(pos, unit))
+                // DamagingAoE 위치 필터링
+                if (CombatAPI.EntersHazard(pos, unit))
                     continue;
 
                 float dist = UnityEngine.Vector3.Distance(pos, targetPos);

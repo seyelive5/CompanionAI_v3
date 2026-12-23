@@ -617,7 +617,7 @@ namespace CompanionAI_v3.GameInterface
 
                     case ResultType.Interact:
                         // 게임의 AI 에는 장치를 조작하는 노드가 없으므로 플레이어가 클릭했을 때와 같은 명령을 직접 실행한다.
-                        unit.Commands.Run(CombatObjective.CreateCommand(result.Interaction));
+                        unit.Commands.Run(CombatObjective.CreateCommand(result.Interaction, result.MaySpendItems));
                         Log.Engine.Info($"[CompanionAIDecisionNode] {unit.CharacterName}: {result.Reason}");
                         return Status.Running;
 

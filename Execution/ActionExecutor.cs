@@ -130,7 +130,7 @@ namespace CompanionAI_v3.Execution
             var interaction = action.Interaction;
             var unit = situation?.Unit;
             if (unit == null || interaction == null) return ExecutionResult.Failure("Interaction is null");
-            if (!CombatObjective.IsUsable(interaction)) return ExecutionResult.Failure("Interaction unavailable");
+            if (!CombatObjective.IsUsable(interaction, action.MaySpendItems)) return ExecutionResult.Failure("Interaction unavailable");
             if (!interaction.HasEnoughActionPoints(unit)) return ExecutionResult.Failure("Interaction unavailable: not enough AP");
             if (!interaction.IsEnoughCloseForInteraction(unit)) return ExecutionResult.Failure("Interaction unreachable from current position");
 
@@ -138,7 +138,7 @@ namespace CompanionAI_v3.Execution
             CombatCache.ClearAll();
             MovementAPI.ClearEvaluationCache();
             Log.Engine.Info($"[Executor] Interact: {interaction.Owner.View?.name} — {action.Reason}");
-            return ExecutionResult.Interact(interaction);
+            return ExecutionResult.Interact(interaction, action.MaySpendItems);
         }
 
         /// <summary>

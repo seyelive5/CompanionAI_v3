@@ -163,8 +163,7 @@ namespace CompanionAI_v3.Planning.Planners
             var ability = ctx.Find(FamiliarCommand.Rush);
             if (ability == null || ctx.MasterMoves || !ctx.Situation.CanMove || ctx.RemainingMP < 1f) return;
 
-            var lookouts = MovementAPI.FindStandableNodesByDistance(
-                ctx.Master, ctx.RemainingMP, avoidHazards: !ctx.Situation.NeedsAoEEvacuation);
+            var lookouts = MovementAPI.FindStandableNodesByDistance(ctx.Master, ctx.RemainingMP);
             int checksLeft = MaxSightChecks;
             CustomGridNodeBase lastLookout = null;
             bool Commands(CustomGridNodeBase lookout, CustomGridNodeBase cell)

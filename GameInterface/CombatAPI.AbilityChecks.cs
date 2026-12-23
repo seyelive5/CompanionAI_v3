@@ -46,6 +46,12 @@ namespace CompanionAI_v3.GameInterface
                     return false;
                 }
 
+                if (IsPointlessOn(ability, target.Entity))
+                {
+                    reason = "ImmuneToDamage";
+                    return false;
+                }
+
                 // 기본 타겟 검증
                 AbilityData.UnavailabilityReasonType? unavailableReason;
                 bool canTarget = ability.CanTarget(target, out unavailableReason);
@@ -421,7 +427,13 @@ namespace CompanionAI_v3.GameInterface
                     return false;
                 }
 
-                // ★ 게임의 CanTargetFromNode 사용 - 실제 LOS/거리 검증
+                if (IsPointlessOn(ability, target))
+                {
+                    unavailableReason = "ImmuneToDamage";
+                    return false;
+                }
+
+                // 게임의 CanTargetFromNode 사용 - 실제 LOS/거리 검증
                 var targetWrapper = new TargetWrapper(target);
                 int distance;
                 LosCalculations.CoverType coverType;
@@ -509,99 +521,52 @@ namespace CompanionAI_v3.GameInterface
             if (primaryAttack == null)
                 return 0;
 
-            // ★ v3.9.92: DangerousAoE 포인트 타겟 감지
-            // CanTargetEnemies=false인 DangerousAoE는 CanTargetFromPosition이 항상 실패
-            // → 거리+LOS 기반 평가로 대체 (패턴 반경 내 + 시야 확인)
-            bool isDangerousAoEPointTarget = AbilityDatabase.IsDangerousAoE(primaryAttack)
-                && primaryAttack.Blueprint != null && !primaryAttack.Blueprint.CanTargetEnemies;
-            float dangerousAoERadius = 0f;
-            if (isDangerousAoEPointTarget)
-            {
-                var patternInfo = GetPatternInfo(primaryAttack);
-                dangerousAoERadius = (patternInfo != null && patternInfo.IsValid)
-                    ? patternInfo.Radius
-                    : (float)GetAbilityRangeInTiles(primaryAttack);
-            }
-
             int count = 0;
             foreach (var enemy in enemies)
             {
                 if (enemy == null || enemy.LifeState.IsDead) continue;
 
-                // ★ v3.9.92: DangerousAoE 포인트 타겟 — 거리+LOS 기반 평가
-                // CanTargetFromPosition은 CanTargetEnemies=false라 항상 실패
-                // 대신: 패턴 반경 내 + LOS 확보 시 hittable 판정
-                if (isDangerousAoEPointTarget)
-                {
-                    float distTiles = GetDistanceInTiles(fromNode.Vector3Position, enemy);
-                    if (distTiles > dangerousAoERadius) continue;
+                var attack = GetWorkingAttack(primaryAttack, enemy, unit);
+                if (!CanHitFrom(attack, fromNode, enemy, attack == primaryAttack ? maxRangeOverride : 0f)) continue;
 
-                    // LOS 체크
-                    try
-                    {
-                        var enemyNode = enemy.CurrentUnwalkableNode;
-                        if (enemyNode == null) continue;
-                        var los = LosCalculations.GetWarhammerLos(
-                            fromNode, unit.SizeRect, enemyNode, enemy.SizeRect);
-                        if (los.CoverType == LosCalculations.CoverType.Invisible) continue;
-                    }
-                    catch { continue; }
-
-                    // 아군 안전 체크
-                    if (allies != null)
-                    {
-                        if (!CombatHelpers.IsAttackSafeForTargetFromPosition(
-                            primaryAttack, fromNode.Vector3Position, unit, enemy, allies, logBlocked: logBlocked))
-                            continue;
-                    }
-                    hittableEnemies?.Add(enemy);
-                    count++;
-                    continue;  // 다음 적으로
-                }
-
-                string reason;
-                if (CanTargetFromPosition(primaryAttack, fromNode, enemy, out reason))
-                {
-                    // ★ v3.9.24: 대형 유닛 거리 보정 — CanTargetFromNode vs CanUseAbilityOn 불일치 방지
-                    // ★ v3.9.86: maxRangeOverride가 설정되면 능력 사거리 대신 사용
-                    //   (무기 로테이션: 볼터 24 → 화염방사기 7 전환 시 짧은 사거리로 필터링)
-                    if (!IsPointTargetAbility(primaryAttack))
-                    {
-                        float rangeTiles = maxRangeOverride > 0f
-                            ? maxRangeOverride
-                            : (float)GetAbilityRangeInTiles(primaryAttack);
-                        float distTiles = GetDistanceInTiles(fromNode.Vector3Position, enemy);
-                        if (distTiles > rangeTiles)
-                            continue;
-                    }
-
-                    // ★ v3.9.24: DangerousAoE Directional 패턴 거리 검증
-                    // CanTargetFromPosition은 무기 RangeCells만 체크하고 패턴 반경은 체크 안 함
-                    // Cone/Ray/Sector 패턴은 patternRadius까지만 유효
-                    if (AbilityDatabase.IsDangerousAoE(primaryAttack))
-                    {
-                        var patternInfo = GetPatternInfo(primaryAttack);
-                        if (patternInfo != null && patternInfo.IsValid && patternInfo.CanBeDirectional)
-                        {
-                            float distTiles = GetDistanceInTiles(fromNode.Vector3Position, enemy);
-                            if (distTiles > patternInfo.Radius)
-                                continue;
-                        }
-                    }
-
-                    // ★ v3.8.70: 후보 위치에서의 안전 체크 (scatter safety 포함)
-                    if (allies != null)
-                    {
-                        if (!CombatHelpers.IsAttackSafeForTargetFromPosition(
-                            primaryAttack, fromNode.Vector3Position, unit, enemy, allies, logBlocked: logBlocked))
-                            continue;
-                    }
-                    hittableEnemies?.Add(enemy);
-                    count++;
-                }
+                // 후보 위치에서의 안전 체크 (scatter safety 포함)
+                if (allies != null && !CombatHelpers.IsAttackSafeForTargetFromPosition(
+                        attack, fromNode.Vector3Position, unit, enemy, allies, logBlocked: logBlocked))
+                    continue;
+                hittableEnemies?.Add(enemy);
+                count++;
             }
 
             return count;
+        }
+
+        /// <param name="maxRangeOverride">0 보다 크면 능력 사거리 대신 쓴다. 무기를 바꿔 들 때 짧은 쪽 사거리로 거른다.</param>
+        private static bool CanHitFrom(AbilityData attack, CustomGridNodeBase fromNode, BaseUnitEntity enemy, float maxRangeOverride)
+        {
+            float distTiles = GetDistanceInTiles(fromNode.Vector3Position, enemy);
+            var pattern = AbilityDatabase.IsDangerousAoE(attack) ? GetPatternInfo(attack) : null;
+            bool hasPattern = pattern != null && pattern.IsValid;
+
+            // 화염방사기처럼 유닛을 직접 겨냥하지 못하는 공격은 CanTargetFromPosition 이 늘 실패하므로 거리와 시야로 본다.
+            if (AbilityDatabase.IsDangerousAoE(attack) && attack.Blueprint != null && !attack.Blueprint.CanTargetEnemies)
+            {
+                float radius = hasPattern ? pattern.Radius : GetAbilityRangeInTiles(attack);
+                return distTiles <= radius && !IsWastedOn(attack, enemy, attack.Caster as BaseUnitEntity) && SeesFrom(attack.Caster, fromNode, enemy);
+            }
+
+            if (!CanTargetFromPosition(attack, fromNode, enemy, out _)) return false;
+            // 몸집이 큰 유닛은 게임의 판정과 실제로 쓸 때의 거리가 어긋날 수 있어 한 번 더 잰다.
+            if (!IsPointTargetAbility(attack) && distTiles > (maxRangeOverride > 0f ? maxRangeOverride : GetAbilityRangeInTiles(attack)))
+                return false;
+            // 부채꼴·직선 패턴은 무기 사거리가 아니라 패턴 길이까지만 닿는다.
+            return !hasPattern || !pattern.CanBeDirectional || distTiles <= pattern.Radius;
+        }
+
+        private static bool SeesFrom(MechanicEntity viewer, CustomGridNodeBase fromNode, BaseUnitEntity enemy)
+        {
+            var enemyNode = enemy.CurrentUnwalkableNode;
+            return enemyNode != null
+                   && LosCalculations.GetWarhammerLos(fromNode, viewer.SizeRect, enemyNode, enemy.SizeRect).CoverType != LosCalculations.CoverType.Invisible;
         }
 
         /// <summary>

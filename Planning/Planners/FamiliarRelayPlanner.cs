@@ -163,7 +163,7 @@ namespace CompanionAI_v3.Planning.Planners
 
         private static bool IsHarmed(FamiliarPlanContext ctx, AbilityData ability, AbilityFacts facts, BaseUnitEntity unit)
             => facts.Has(AbilityFact.EnemyDamage)
-                ? !CombatAPI.IsTargetImmuneToDamage(unit, ctx.Master)
+                ? !CombatAPI.IsWastedOn(ability, unit, ctx.Master)
                 : !AllyStateCache.HasBuff(unit, ability);
 
         private static bool IsHelped(AbilityData ability, AbilityFacts facts, BaseUnitEntity unit)

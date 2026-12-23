@@ -154,28 +154,24 @@ namespace CompanionAI_v3.GameInterface
         public static int FindMeleeCacheHits;
         public static int FindMeleeCacheMisses;
 
-        // v3.117.56: FindRetreatPositionSync (8-arg overload) 전체 결과 plan-scope 캐시.
+        // v3.117.56: FindRetreatPositionSync 전체 결과 plan-scope 캐시.
         // 5-arg overload 는 8-arg 를 default arg 로 호출하므로 동일 캐시 적용. lastMoveOrigin 파라미터 없음 (의도된 설계).
         public struct RetreatPositionKey : System.IEquatable<RetreatPositionKey>
         {
             public int UnitId;
             public long EnemiesHash;
             public int MinSafeDistQ;
-            public int MaxSafeDistQ;
+            public long LimitsHash;
             public int PredictedMPQ;
             public int Role;
-            public int FamiliarPositionQ;
-            public int MaxFamiliarDistQ;
 
             public bool Equals(RetreatPositionKey other) =>
                 UnitId == other.UnitId
                 && EnemiesHash == other.EnemiesHash
                 && MinSafeDistQ == other.MinSafeDistQ
-                && MaxSafeDistQ == other.MaxSafeDistQ
+                && LimitsHash == other.LimitsHash
                 && PredictedMPQ == other.PredictedMPQ
-                && Role == other.Role
-                && FamiliarPositionQ == other.FamiliarPositionQ
-                && MaxFamiliarDistQ == other.MaxFamiliarDistQ;
+                && Role == other.Role;
 
             public override int GetHashCode()
             {
@@ -185,11 +181,9 @@ namespace CompanionAI_v3.GameInterface
                     h = h * 31 + (int)EnemiesHash;
                     h = h * 31 + (int)(EnemiesHash >> 32);
                     h = h * 31 + MinSafeDistQ;
-                    h = h * 31 + MaxSafeDistQ;
+                    h = h * 31 + LimitsHash.GetHashCode();
                     h = h * 31 + PredictedMPQ;
                     h = h * 31 + Role;
-                    h = h * 31 + FamiliarPositionQ;
-                    h = h * 31 + MaxFamiliarDistQ;
                     return h;
                 }
             }

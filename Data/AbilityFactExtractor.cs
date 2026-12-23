@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using CompanionAI_v3.Logging;
 using Kingmaker.Blueprints;
+using Code.Enums;
 using Code.Mechanics.Actions;
 using Kingmaker.Code.Mechanics.Actions;
 using Kingmaker.Designers.EventConditionActionSystem.Actions;
@@ -22,6 +23,7 @@ using Kingmaker.UnitLogic.FactLogic;
 using Kingmaker.UnitLogic.Mechanics.Actions;
 using Kingmaker.UnitLogic.Mechanics.Components;
 using Kingmaker.UnitLogic.Mechanics.Conditions;
+using Kingmaker.UnitLogic.Mechanics.Damage;
 using UnityEngine;
 
 namespace CompanionAI_v3.Data
@@ -58,7 +60,7 @@ namespace CompanionAI_v3.Data
             AbilityFacts facts;
             try
             {
-                facts = new AbilityFacts(Extract(blueprint));
+                facts = Extract(blueprint);
             }
             catch (Exception ex)
             {
@@ -71,11 +73,11 @@ namespace CompanionAI_v3.Data
         }
 
         /// <summary>캐시와 예외 처리 없이 바로 읽는다.</summary>
-        public static AbilityFact Extract(BlueprintAbility blueprint)
+        public static AbilityFacts Extract(BlueprintAbility blueprint)
         {
             var reader = new Reader();
             reader.ReadAbility(blueprint, PrimarySubject(blueprint), 0);
-            return reader.Facts;
+            return new AbilityFacts(reader.Facts, reader.DamageTypes, reader.Dots);
         }
 
         /// <summary>능력의 "대상"에게 실행되는 액션이 실제로 닿는 유닛.</summary>
@@ -138,6 +140,8 @@ namespace CompanionAI_v3.Data
         private sealed class Reader
         {
             public AbilityFact Facts;
+            public DamageTypeMask DamageTypes;
+            public readonly HashSet<DOT> Dots = new HashSet<DOT>();
 
             private BlueprintAbility _ability;
             private readonly HashSet<string> _visited = new HashSet<string>();
@@ -199,10 +203,11 @@ namespace CompanionAI_v3.Data
                     case AbilityDeliverAttackWithWeapon _:
                     case AbilityMeleeBurst _:
                     case AbilityCustomDirectedFirestorm _:
-                        Add(HarmTo(target, AbilityFact.EnemyDamage));
+                        AddWeaponHit(target);
                         return;
                     case AbilityCustomBladeDance dance:
-                        Add(AbilityFact.EnemyDamage | AbilityFact.SelfCentered);
+                        AddWeaponHit(Subject.Enemy);
+                        Add(AbilityFact.SelfCentered);
                         if (!dance.TargetOnlyEnemies) Add(AbilityFact.AllyDamage);
                         return;
                 }
@@ -327,7 +332,7 @@ namespace CompanionAI_v3.Data
                         return;
                 }
 
-                Add(DirectFact(action, subject));
+                if (!ReadHarm(action, subject)) Add(DirectFact(action, subject));
                 ReadNestedActions(action, subject, depth);
                 if (action is ContextActionJumpToTarget || action is ContextActionDeliverAbilityEffectsInContour
                     || action is ContextActionDeliverAbilityEffectsInLineContour)
@@ -417,22 +422,63 @@ namespace CompanionAI_v3.Data
             private static Subject Narrow(Subject current, Subject side)
                 => current == Subject.Anyone || (current == Subject.Ally && side == Subject.Caster) ? side : current;
 
+            /// <summary>
+            /// 체력을 깎는 액션이면 누가 다치는지와 피해 종류를 함께 적는다.
+            /// 상처는 체력을 바로 깎아 면역을 거치지 않고, 벨트의 수류탄과 남의 불길을 모은 폭발은 쓸 때까지 종류를 모른다.
+            /// </summary>
+            private bool ReadHarm(GameAction action, Subject subject)
+            {
+                switch (action)
+                {
+                    case ContextActionDealDamage damage:
+                        var type = damage.DamageType?.Type ?? DamageType.None;
+                        if (AddHarm(subject, AbilityFact.EnemyDamage, type == DamageType.None)) DamageTypes |= ToMask(type);
+                        return true;
+                    case ContextActionDealWounds _:
+                    case ContextActionIncinerate _:
+                    case ContextActionShootGrenadeFromBelt _:
+                        AddHarm(subject, AbilityFact.EnemyDamage, untyped: true);
+                        return true;
+                    case ContextActionAttackWithFirstWeaponAbility _:
+                    case WarhammerContextActionPerformAttack _:
+                        AddWeaponHit(subject);
+                        return true;
+                    case ContextActionDealDoTDamage burst:
+                        if (AddHarm(subject, AbilityFact.EnemyDamage, burst.AllTypes) && !burst.AllTypes) Dots.Add(burst.Type);
+                        return true;
+                    case ContextActionApplyDOT dot:
+                        if (AddHarm(subject, AbilityFact.EnemyDot, untyped: false)) Dots.Add(dot.Type);
+                        return true;
+                    case ContextActionIntensifyDOT dot:
+                        if (AddHarm(subject, AbilityFact.EnemyDot, untyped: false)) Dots.Add(dot.Type);
+                        return true;
+                    default:
+                        return false;
+                }
+            }
+
+            /// <summary>적이 다치는 경우에만 true.</summary>
+            private bool AddHarm(Subject subject, AbilityFact onEnemy, bool untyped)
+            {
+                var harm = HarmTo(subject, onEnemy);
+                Add(harm);
+                if ((harm & onEnemy) == 0) return false;
+                if (untyped) Add(AbilityFact.UntypedDamage);
+                return true;
+            }
+
+            private void AddWeaponHit(Subject subject)
+            {
+                if (AddHarm(subject, AbilityFact.EnemyDamage, untyped: false)) Add(AbilityFact.WeaponDamage);
+            }
+
+            private static DamageTypeMask ToMask(DamageType type)
+                => type == DamageType.None ? DamageTypeMask.None : (DamageTypeMask)(1 << (int)type);
+
             private AbilityFact DirectFact(GameAction action, Subject subject)
             {
                 switch (action)
                 {
-                    case ContextActionDealDamage _:
-                    case ContextActionDealWounds _:
-                    case ContextActionDealDoTDamage _:
-                    case ContextActionIncinerate _:
-                        return HarmTo(subject, AbilityFact.EnemyDamage);
-                    case ContextActionShootGrenadeFromBelt _:
-                    case ContextActionAttackWithFirstWeaponAbility _:
-                    case WarhammerContextActionPerformAttack _:
-                        return HarmTo(subject, AbilityFact.EnemyDamage);
-                    case ContextActionApplyDOT _:
-                    case ContextActionIntensifyDOT _:
-                        return HarmTo(subject, AbilityFact.EnemyDot);
                     case ContextActionMoveToCaster _:
                         return subject == Subject.Enemy || subject == Subject.Anyone
                             ? AbilityFact.EnemyDisplace | AbilityFact.EnemyPull : AbilityFact.None;

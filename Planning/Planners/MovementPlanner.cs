@@ -409,9 +409,8 @@ namespace CompanionAI_v3.Planning.Planners
                     situation.LastMoveOrigin  // ★ v3.74.2: 진동 방지
                 );
 
-                // ★ v3.18.16: 근접 위치가 DamagingAoE 안이면 거부 (현재 안전할 때만)
-                if (bestPosition != null && !situation.NeedsAoEEvacuation &&
-                    CombatAPI.IsPositionInHazardZone(bestPosition.Position, unit))
+                // 근접 위치가 DamagingAoE 안이면 거부 (현재 안전할 때만)
+                if (bestPosition != null && CombatAPI.EntersHazard(bestPosition.Position, unit))
                 {
                     Log.Planning.Info($"[{roleName}] PlanMoveToEnemy: Melee position REJECTED — in damaging AoE ({bestPosition.Position.x:F1},{bestPosition.Position.z:F1})");
                     bestPosition = null;  // 폴백으로 넘어감
@@ -429,8 +428,8 @@ namespace CompanionAI_v3.Planning.Planners
                         return PlannedAction.Move(approachPosition.Position, $"Approach {target.CharacterName}");
                     }
 
-                    // ★ v3.18.16: 최후 폴백에서도 DamagingAoE 체크
-                    if (!situation.NeedsAoEEvacuation && CombatAPI.IsPositionInHazardZone(target.Position, unit))
+                    // 최후 폴백에서도 DamagingAoE 체크
+                    if (CombatAPI.EntersHazard(target.Position, unit))
                     {
                         if (Main.IsDebugEnabled) Log.Planning.Debug($"[{roleName}] PlanMoveToEnemy: Target position in damaging AoE — staying put");
                         return null;
@@ -487,48 +486,10 @@ namespace CompanionAI_v3.Planning.Planners
                 return dashRetreatAction;
             }
 
-            // ★ v3.2.25: Role 추출
-            AIRole role = situation.CharacterSettings?.Role ?? AIRole.Auto;
-
-            // ★ v3.9.24: 중앙집중 무기 사거리 프로필 사용
-            float weaponRangeTiles = situation.WeaponRange.EffectiveRange;
-            float maxSafeDistance = situation.WeaponRange.MaxRetreatDistance;
-            // ★ v3.9.24: 단거리 무기 최소 후퇴 거리 하한선 (Scatter 제외)
-            if (maxSafeDistance < 2f && !situation.WeaponRange.IsScatter)
-                maxSafeDistance = 2f;
-            Log.Planning.Info($"[MovementPlanner] {unit.CharacterName}: Retreat range check - WeaponRange={weaponRangeTiles:F1}, MinSafe={situation.MinSafeDistance:F1}, MaxSafe={maxSafeDistance:F1}");
-
-            // ★ v3.7.04: 사역마 거리 제약 계산
-            // ★ v3.7.90: 고정 15m → 동적 사역마 스킬 사거리 기반으로 변경
-            // Servo-Skull/Raven은 버프 시전 거리 내에 있어야 함
-            UnityEngine.Vector3? familiarPos = null;
-            float maxFamiliarDist = 0f;
-            if (situation.HasFamiliar && situation.Familiar != null &&
-                (situation.FamiliarType == Kingmaker.Enums.PetType.ServoskullSwarm ||
-                 situation.FamiliarType == Kingmaker.Enums.PetType.Raven))
-            {
-                familiarPos = situation.FamiliarPosition;
-                // ★ v3.7.90: 마스터의 사역마 대상 능력 최대 사거리 동적 계산
-                maxFamiliarDist = FamiliarAPI.GetMaxFamiliarAbilityRange(unit);
-                if (Main.IsDebugEnabled) Log.Planning.Debug($"[MovementPlanner] {unit.CharacterName}: Retreat with familiar constraint (max {maxFamiliarDist:F1}m from familiar)");
-            }
-
-            // ★ v3.0.60: MovementAPI 기반 실제 도달 가능한 타일 사용
-            // ★ v3.2.00: influenceMap 전달
-            // ★ v3.2.25: role 전달 (Frontline 점수)
-            // ★ v3.4.00: predictiveMap 전달 (적 이동 예측)
-            // ★ v3.7.04: familiarPos 전달 (사역마 거리 제약)
-            // ★ v3.7.11: maxSafeDistance 전달 (무기 사거리 기반)
+            var limits = RetreatLimits.For(situation, willAttackSoon: true);
+            Log.Planning.Info($"[MovementPlanner] {unit.CharacterName}: Retreat range check - MinSafe={situation.MinSafeDistance:F1}, {limits}");
             var retreatScore = MovementAPI.FindRetreatPositionSync(
-                unit,
-                situation.Enemies,
-                situation.MinSafeDistance,
-                maxSafeDistance,
-                0f,
-                role,
-                familiarPos,
-                maxFamiliarDist
-            );
+                unit, situation.Enemies, situation.MinSafeDistance, limits, 0f, situation.CharacterSettings?.Role ?? AIRole.Auto);
 
             if (retreatScore == null)
             {
@@ -592,16 +553,6 @@ namespace CompanionAI_v3.Planning.Planners
                     continue;
                 }
 
-                // 후퇴 위치가 현재 위치보다 안전한지 확인
-                float currentDistToEnemy = situation.NearestEnemyDistance;
-                float newDistToEnemy = Vector3.Distance(landingPosition.Value, situation.NearestEnemy.Position);
-
-                if (newDistToEnemy <= currentDistToEnemy)
-                {
-                    if (Main.IsDebugEnabled) Log.Planning.Debug($"[MovementPlanner] {unit.CharacterName}: {dashAbility.Name} landing not safer (current={currentDistToEnemy:F1}, new={newDistToEnemy:F1})");
-                    continue;
-                }
-
                 // 대시 사용 가능 여부 최종 확인
                 var pointTarget = new TargetWrapper(landingPosition.Value);
                 string reason;
@@ -612,7 +563,7 @@ namespace CompanionAI_v3.Planning.Planners
                 }
 
                 Log.Planning.Info($"[MovementPlanner] {unit.CharacterName}: Retreat dash {dashAbility.Name} to ({landingPosition.Value.x:F1},{landingPosition.Value.z:F1}), " +
-                    $"distance {currentDistToEnemy:F1}m → {newDistToEnemy:F1}m (AP:{apCost:F1})");
+                    $"distance {situation.NearestEnemyDistance:F1}m → {Vector3.Distance(landingPosition.Value, situation.NearestEnemy.Position):F1}m (AP:{apCost:F1})");
 
                 // 후퇴 대시는 적에게서 멀어지는 이동 — 착지에 적 0이 정상(오히려 적 없는 곳이 목표).
                 // requiresEnemyOccupancy:false 로 빈 자리 AoE 게이트에서 제외 (plan-time 안전 검증은 위에서 수행).
@@ -623,8 +574,7 @@ namespace CompanionAI_v3.Planning.Planners
         }
 
         /// <summary>
-        /// ★ v3.8.23: 후퇴 대시의 착지 위치 찾기
-        /// 적으로부터 멀어지면서 대시 범위 내의 안전한 위치 탐색
+        /// 후퇴 대시의 착지 위치. 지금보다 가장 가까운 적에게서 멀어지는 칸만 보고, 위험 구역 밖의 칸을 먼저 고른다.
         /// </summary>
         private static Vector3? FindRetreatDashLandingPosition(Situation situation, AbilityData dashAbility)
         {
@@ -636,8 +586,9 @@ namespace CompanionAI_v3.Planning.Planners
             float dashRange = CombatAPI.GetAbilityRangeInTiles(dashAbility);
             if (Main.IsDebugEnabled) Log.Planning.Debug($"[MovementPlanner] FindRetreatDashLanding: {dashAbility.Name} range={dashRange:F1} tiles");
 
-            // ★ v3.9.24: 중앙집중 무기 사거리 프로필 사용 (후퇴 후에도 공격 가능해야 함)
-            float weaponRangeTiles = situation.WeaponRange.EffectiveRange;
+            // 후퇴한 뒤에도 공격할 수 있어야 한다. 아군을 돕는 것이 먼저인 유닛은 더 물러서도 된다.
+            var limits = RetreatLimits.For(situation, willAttackSoon: true);
+            float maxEnemyDistance = limits.FavorsAllies ? limits.MaxEnemyDistance : situation.WeaponRange.EffectiveRange;
 
             // 적으로부터 반대 방향 계산
             Vector3 retreatDirection = (unit.Position - nearestEnemy.Position).normalized;
@@ -662,9 +613,7 @@ namespace CompanionAI_v3.Planning.Planners
 
                 Vector3? bestPosition = null;
                 float bestScore = float.MinValue;
-
-                // ★ v3.18.18: DamagingAoE 회피 — 안전한 유닛이 AoE 안으로 대시하지 않도록
-                bool avoidHazardZones = !situation.NeedsAoEEvacuation;
+                bool bestIsSafe = false;
 
                 foreach (var node in nodesInRange)
                 {
@@ -681,8 +630,8 @@ namespace CompanionAI_v3.Planning.Planners
 
                     Vector3 nodePos = node.Vector3Position;
 
-                    // ★ v3.18.18: DamagingAoE 안 착지 방지
-                    if (avoidHazardZones && CombatAPI.IsPositionInHazardZone(nodePos, unit))
+                    // DamagingAoE 안 착지 방지
+                    if (CombatAPI.EntersHazard(nodePos, unit))
                         continue;
 
                     // 대시 범위 내인지 확인
@@ -694,18 +643,17 @@ namespace CompanionAI_v3.Planning.Planners
                     float distFromEnemy = Vector3.Distance(nodePos, nearestEnemy.Position);
                     float distFromEnemyTiles = CombatAPI.MetersToTiles(distFromEnemy);
 
-                    // 무기 사거리보다 멀면 공격 불가 → 스킵
-                    if (distFromEnemyTiles > weaponRangeTiles)
+                    if (distFromEnemyTiles > maxEnemyDistance || distFromEnemy <= situation.NearestEnemyDistance)
                         continue;
 
                     // 점수 계산: 적으로부터 멀수록 + 후퇴 방향일수록 좋음
                     Vector3 toNode = (nodePos - unit.Position).normalized;
                     float directionScore = Vector3.Dot(toNode, retreatDirection);  // -1 ~ 1
 
-                    // 최종 점수 = 적으로부터 거리 + 방향 보너스
-                    float score = distFromEnemy + (directionScore * 3f);
+                    // 최종 점수 = 적으로부터 거리 + 방향 보너스 - 아군·사역마에게서 멀어진 만큼
+                    float score = distFromEnemy + (directionScore * 3f) - limits.GetStrayPenalty(nodePos);
 
-                    // ★ v3.8.76: 공격 가능 적 수 보너스 (후퇴해도 공격 가능한 위치 선호)
+                    // 공격 가능 적 수 보너스 (후퇴해도 공격 가능한 위치 선호)
                     int hittable = CombatAPI.CountHittableEnemiesFromPosition(
                         unit, node, situation.Enemies);
                     if (hittable > 0)
@@ -713,10 +661,12 @@ namespace CompanionAI_v3.Planning.Planners
                     else
                         score -= 8f;  // LOS 없는 위치 패널티
 
-                    if (score > bestScore)
+                    bool isSafe = !CombatAPI.IsPositionInHazardZone(nodePos, unit);
+                    if (isSafe == bestIsSafe ? score > bestScore : isSafe)
                     {
                         bestScore = score;
                         bestPosition = nodePos;
+                        bestIsSafe = isSafe;
                     }
                 }
 
@@ -758,44 +708,9 @@ namespace CompanionAI_v3.Planning.Planners
                 return null;
             }
 
-            // ★ v3.2.25: Role 추출
-            AIRole role = situation.CharacterSettings?.Role ?? AIRole.Auto;
-
-            // ★ v3.9.24: 중앙집중 무기 사거리 프로필 사용
-            float weaponRangeTiles = situation.WeaponRange.EffectiveRange;
-            float maxSafeDistance = situation.WeaponRange.MaxRetreatDistance;
-            // ★ v3.9.24: 단거리 무기 최소 후퇴 거리 하한선 (Scatter 제외)
-            if (maxSafeDistance < 2f && !situation.WeaponRange.IsScatter)
-                maxSafeDistance = 2f;
-
-            // ★ v3.7.04: 사역마 거리 제약 계산
-            // ★ v3.7.90: 고정 15m → 동적 사역마 스킬 사거리 기반
-            UnityEngine.Vector3? familiarPos = null;
-            float maxFamiliarDist = 0f;
-            if (situation.HasFamiliar && situation.Familiar != null &&
-                (situation.FamiliarType == Kingmaker.Enums.PetType.ServoskullSwarm ||
-                 situation.FamiliarType == Kingmaker.Enums.PetType.Raven))
-            {
-                familiarPos = situation.FamiliarPosition;
-                maxFamiliarDist = FamiliarAPI.GetMaxFamiliarAbilityRange(unit);
-            }
-
-            // ★ v3.0.60: PathfindingService 기반 실제 도달 가능 위치
-            // ★ v3.2.00: influenceMap 전달
-            // ★ v3.2.25: role 전달 (Frontline 점수)
-            // ★ v3.4.00: predictiveMap 전달 (적 이동 예측)
-            // ★ v3.7.04: familiarPos 전달 (사역마 거리 제약)
-            // ★ v3.7.11: maxSafeDistance 전달 (무기 사거리 기반)
             var retreatScore = MovementAPI.FindRetreatPositionSync(
-                unit,
-                situation.Enemies,
-                situation.MinSafeDistance,
-                maxSafeDistance,
-                0f,
-                role,
-                familiarPos,
-                maxFamiliarDist
-            );
+                unit, situation.Enemies, situation.MinSafeDistance, RetreatLimits.For(situation, willAttackSoon: true),
+                0f, situation.CharacterSettings?.Role ?? AIRole.Auto);
 
             if (retreatScore == null)
             {
@@ -858,43 +773,10 @@ namespace CompanionAI_v3.Planning.Planners
             var unit = situation.Unit;
             if (situation.NearestEnemy == null) return null;
 
-            // ★ v3.9.24: 중앙집중 무기 사거리 프로필 사용
-            float weaponRange = situation.WeaponRange.EffectiveRange;
-            float maxSafeDistance = situation.WeaponRange.MaxRetreatDistance;
-            if (maxSafeDistance < 2f && !situation.WeaponRange.IsScatter)
-                maxSafeDistance = 2f;
-
-            // 이 Phase 는 정의상 "이번 턴 공격 불가"(전부 쿨다운)일 때만 실행된다.
-            //   기존 상한 MaxRetreatDistance(= 사거리 − 1)는 "다음 턴에 바로 쏘려면 사거리 안에 머물라"는
-            //   의도인데, 이번 턴에 못 쏘는 상황에서는 사거리 유지로 얻는 게 없다. 그럼에도 상한이 그대로
-            //   적용돼 적 사거리 안에 남았고, 초과 거리에는 제곱 패널티(excess²×10)까지 붙어 사실상 하드 캡이었다.
-            //   (실증: 카시아 MP=23 인데 9칸 밖으로 못 나가 적 턴에 피격, HP 100%→69%)
-            //   원칙: "다음 턴에 사거리로 복귀할 수 있는 만큼은 물러서도 된다" → 사거리 + 다음 턴 이동력.
-            //   이동력이 낮은 유닛은 상한이 자연히 작아져 과도한 후퇴도 함께 막힌다.
-            float returnableMP = CombatAPI.GetNextTurnMP(unit);
-            if (returnableMP <= 0f) returnableMP = remainingMP;
-            maxSafeDistance = Math.Max(maxSafeDistance, weaponRange + returnableMP);
-
-            AIRole role = situation.CharacterSettings?.Role ?? AIRole.Auto;
-
-            // ★ 핵심: FindRetreatPositionSync 사용 — 안전 최대화 (공격 위치가 아님!)
-            // PlanPostActionSafeRetreat의 "Already safe" 가드를 거치지 않고 직접 호출
-            // 이유: 공격 불가 상태에서는 MinSafeDistance가 아닌 maxSafeDistance까지 후퇴가 이득
-
-            // 사역마 거리 제약 계산
-            UnityEngine.Vector3? familiarPos = null;
-            float maxFamiliarDist = 0f;
-            if (situation.HasFamiliar && situation.Familiar != null &&
-                (situation.FamiliarType == Kingmaker.Enums.PetType.ServoskullSwarm ||
-                 situation.FamiliarType == Kingmaker.Enums.PetType.Raven))
-            {
-                familiarPos = situation.FamiliarPosition;
-                maxFamiliarDist = FamiliarAPI.GetMaxFamiliarAbilityRange(unit);
-            }
-
+            // 이번 턴에 공격할 수 없을 때만 불리므로 사거리 안에 머물 까닭이 없다. 다음 턴에 걸어서 돌아올 수 있는 만큼 물러선다.
+            var limits = RetreatLimits.For(situation, willAttackSoon: false);
             var bestPosition = MovementAPI.FindRetreatPositionSync(
-                unit, situation.Enemies, situation.MinSafeDistance, maxSafeDistance,
-                remainingMP, role, familiarPos, maxFamiliarDist);
+                unit, situation.Enemies, situation.MinSafeDistance, limits, remainingMP, situation.CharacterSettings?.Role ?? AIRole.Auto);
 
             if (bestPosition == null) return null;
 
@@ -907,13 +789,13 @@ namespace CompanionAI_v3.Planning.Planners
             }
 
             // 검증용: 후퇴가 실제로 "적 턴 위협"을 줄였는지 보려면 착지 거리와 위협 수를 함께 봐야 한다.
-            //   enemyTurnThreat = 다음 턴에 이 자리를 칠 수 있는 적 수(0 이면 안전), maxSafe = 이번 허용 상한.
+            //   enemyTurnThreat = 다음 턴에 이 자리를 칠 수 있는 적 수(0 이면 안전).
             float landedDist = situation.NearestEnemy != null
                 ? CombatAPI.MetersToTiles(Vector3.Distance(bestPosition.Position, situation.NearestEnemy.Position))
                 : -1f;
             Log.Planning.Info($"[MovementPlanner] TacticalReposition: ({bestPosition.Position.x:F1},{bestPosition.Position.z:F1}), " +
                 $"score={bestPosition.TotalScore:F1}, move={moveDistance:F1}m, cover={bestPosition.CoverScore:F1}, " +
-                $"nearestEnemy={landedDist:F1}t, enemyTurnThreat={bestPosition.EnemyTurnThreatSum:F0}, maxSafe={maxSafeDistance:F1}t");
+                $"nearestEnemy={landedDist:F1}t, enemyTurnThreat={bestPosition.EnemyTurnThreatSum:F0}, {limits}");
 
             // ★ v3.10.0: 이동 위치 예약 (다른 유닛 밀집 방지)
             Core.TeamBlackboard.Instance?.ReserveMovePosition(bestPosition.Position);

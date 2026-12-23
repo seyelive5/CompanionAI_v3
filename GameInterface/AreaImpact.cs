@@ -74,7 +74,7 @@ namespace CompanionAI_v3.GameInterface
             if (hit == LandingHit.Around) reaches = u => DistanceFrom(landing, caster, u) <= Adjacent;
             else reaches = u => IsOnPath(origin, landing, caster, u);
 
-            enemyHits = Count(enemies, e => reaches(e) && !CombatAPI.IsTargetImmuneToDamage(e, caster));
+            enemyHits = Count(enemies, e => reaches(e) && !CombatAPI.IsWastedOn(ability, e, caster));
             if (AbilityFacts.Of(ability).Has(AbilityFact.AllyDamage))
                 allyHits = Count(allies, a => a != caster && reaches(a));
         }

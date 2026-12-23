@@ -81,6 +81,9 @@ namespace CompanionAI_v3.Core
         /// <summary>조작할 장치 (Interact 전용).</summary>
         public InteractionPart Interaction { get; private set; }
 
+        /// <summary>장치를 조작하는 데 소모품을 써도 되는가 (Interact 전용).</summary>
+        public bool MaySpendItems { get; private set; }
+
         /// <summary>
         /// ★ v3.8.86: 액션 그룹 태그 - 논리적 단위를 연결
         /// null이면 독립 액션 (기존 동작과 동일, 하위 호환)
@@ -254,12 +257,13 @@ namespace CompanionAI_v3.Core
         }
 
         /// <summary>장치 조작.</summary>
-        public static PlannedAction Interact(InteractionPart interaction, string reason)
+        public static PlannedAction Interact(InteractionPart interaction, bool maySpendItems, string reason)
         {
             return new PlannedAction
             {
                 Type = ActionType.Interact,
                 Interaction = interaction,
+                MaySpendItems = maySpendItems,
                 Target = new TargetWrapper(interaction.Owner),
                 APCost = interaction.ActionPointsCost,
                 Reason = reason,

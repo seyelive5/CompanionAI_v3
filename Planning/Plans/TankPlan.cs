@@ -191,9 +191,8 @@ namespace CompanionAI_v3.Planning.Plans
                         // 이동이 필요하면 먼저 이동 계획
                         if (bestOption.RequiresMove)
                         {
-                            // ★ v3.19.8: 도발 위치가 위험 구역이면 이동 취소 (현재 안전할 때만)
-                            if (!situation.NeedsAoEEvacuation &&
-                                CombatAPI.IsPositionInHazardZone(bestOption.Position, situation.Unit))
+                            // 도발 위치가 위험 구역이면 이동 취소 (현재 안전할 때만)
+                            if (CombatAPI.EntersHazard(bestOption.Position, situation.Unit))
                             {
                                 Log.Planning.Info($"[Tank] SmartTaunt: Taunt position REJECTED — in hazard zone");
                             }

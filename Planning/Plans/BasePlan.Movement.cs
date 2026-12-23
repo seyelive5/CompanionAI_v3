@@ -229,6 +229,7 @@ namespace CompanionAI_v3.Planning.Plans
             var unit = situation.Unit;
             bool inDamage = situation.IsInDamagingAoE;
             bool inPsychicNull = situation.IsInPsychicNullZone;
+            bool isPsychic = CombatAPI.HasPsychicAbilities(unit);
             string reason = inDamage && inPsychicNull ? "damaging AoE + psychic null zone"
                           : inDamage ? "damaging AoE"
                           : "psychic null zone";
@@ -269,13 +270,14 @@ namespace CompanionAI_v3.Planning.Plans
 
                     var pos = node.Vector3Position;
 
-                    // 이 타일이 모든 위험 구역 밖인지 확인
-                    if (inDamage && CombatAPI.IsPositionInDamagingAoE(pos, unit)) continue;
-                    if (inPsychicNull && CombatAPI.IsPositionInPsychicNullZone(pos)) continue;
+                    // 다치는 자리로는 어떤 경우에도 가지 않는다. 능력이 막히는 자리는 다치는 것보다 나을 때만 쓴다.
+                    if (CombatAPI.IsPositionInDamagingAoE(pos, unit)) continue;
+                    bool silences = isPsychic && CombatAPI.IsPositionInPsychicNullZone(pos);
+                    if (silences && !inDamage) continue;
 
                     // 실경로 비용(MP) 기준 최단 — 직선거리는 벽/우회 경로를 왜곡
                     float pathCost = kvp.Value.Length;
-                    int rank = BlastLure.IsBaitPosition(pos, unit) ? 0 : BlastLure.WouldSpoil(pos, unit) ? 2 : 1;
+                    int rank = (silences ? 3 : 0) + (BlastLure.IsBaitPosition(pos, unit) ? 0 : BlastLure.WouldSpoil(pos, unit) ? 2 : 1);
                     if (rank < bestRank || (rank == bestRank && pathCost < bestCost))
                     {
                         bestRank = rank;

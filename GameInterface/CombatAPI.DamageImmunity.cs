@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using Code.Enums;                                       // DOT
 using Kingmaker.Blueprints;
 using Kingmaker.Designers.Mechanics.Facts;              // WarhammerModifyIncomingAttackDamage, WarhammerIncomingDamageNullifier
 using Kingmaker.Designers.Mechanics.Facts.Damage;       // WarhammerDamageModifierTarget
@@ -12,11 +13,16 @@ using Kingmaker.EntitySystem.Entities;
 using Kingmaker.EntitySystem.Properties;                // PropertyCalculator, PropertyGetter
 using Kingmaker.EntitySystem.Properties.BaseGetter;
 using Kingmaker.EntitySystem.Properties.Getters;
+using Kingmaker.Items;                                  // ItemEntityWeapon
+using Kingmaker.Mechanics.Actions;                      // ContextActionApplyDOT
 using Kingmaker.Mechanics.Damage;                       // DamageExtension.Contains
+using Kingmaker.Mechanics.Entities;                     // MechanicEntity
 using Kingmaker.RuleSystem.Rules.Damage;                // CalculateDamageParams
 using Kingmaker.UnitLogic.Abilities;
 using Kingmaker.UnitLogic.Buffs.Blueprints;
+using Kingmaker.UnitLogic.Buffs.Components;             // DOTLogic
 using Kingmaker.UnitLogic.FactLogic;                    // AddDamageTypeImmunity
+using Kingmaker.UnitLogic.Abilities.Blueprints;           // BlueprintAbility
 using Kingmaker.UnitLogic.Mechanics;                    // ContextValue
 using Kingmaker.UnitLogic.Mechanics.Actions;            // ContextActionRemove*
 using Kingmaker.UnitLogic.Mechanics.Damage;             // DamageData
@@ -40,42 +46,181 @@ namespace CompanionAI_v3.GameInterface
         // 이동 후보마다, 범위 공격의 대상마다 되풀이해 묻는 값이라 같은 프레임 안에서는 다시 계산하지 않는다.
         private static readonly Dictionary<(BaseUnitEntity, BaseUnitEntity), bool> _invulnerable =
             new Dictionary<(BaseUnitEntity, BaseUnitEntity), bool>();
-        private static int _invulnerableFrame = -1;
+        private static readonly Dictionary<(BaseUnitEntity, BaseUnitEntity), bool> _immuneToAll =
+            new Dictionary<(BaseUnitEntity, BaseUnitEntity), bool>();
+        private static readonly Dictionary<BaseUnitEntity, DamageTypeMask> _immunities =
+            new Dictionary<BaseUnitEntity, DamageTypeMask>();
+        private static readonly Dictionary<(BaseUnitEntity, BaseUnitEntity), AbilityData> _workingAttacks =
+            new Dictionary<(BaseUnitEntity, BaseUnitEntity), AbilityData>();
+        private static int _immunityFrame = -1;
+
+        private static void RefreshImmunityCache()
+        {
+            if (_immunityFrame == Time.frameCount) return;
+            _immunityFrame = Time.frameCount;
+            _invulnerable.Clear();
+            _immuneToAll.Clear();
+            _immunities.Clear();
+            _workingAttacks.Clear();
+        }
 
         /// <summary>
         /// 피해를 주는 능력인데 이 적에게는 피해가 통하지 않는가. 범위 공격이 맞힌 적의 수에서 뺀다.
-        /// 피해 종류는 그 능력이 쓰는 무기로 본다. 무기를 쓰지 않는 능력은 종류를 알 수 없으므로 완전한 면역만 따진다.
         /// </summary>
         public static bool IsWastedOn(AbilityData ability, BaseUnitEntity enemy, BaseUnitEntity caster)
-            => AbilityFacts.Of(ability).Has(AbilityFact.EnemyDamage)
-               && (IsImmuneToType(enemy, ability.Weapon?.Blueprint?.DamageType) || IsTargetInvulnerable(enemy, caster));
+        {
+            var facts = AbilityFacts.Of(ability);
+            if (enemy == null || !facts.HasAny(AbilityFact.EnemyDamage | AbilityFact.EnemyDot)) return false;
+            var immunities = GetImmunities(enemy);
+            return (immunities != DamageTypeMask.None && !CanHurt(ability, facts, caster, immunities)) || IsTargetInvulnerable(enemy, caster);
+        }
 
-        /// <summary>공격자의 주 무기 피해 종류까지 따진 면역.</summary>
+        /// <summary>
+        /// 적에게 써도 아무 일도 없는 능력인가. 피해가 통하지 않아도 기절·약화·밀치기가 함께 걸리면 쓸모가 있다.
+        /// 유닛을 대상으로 능력을 쓸 수 있는지 묻는 함수는 이것을 직접 확인한다. 적이 선 자리를 겨냥할 때는 부르는 쪽이 확인해야 한다.
+        /// </summary>
+        public static bool IsPointlessOn(AbilityData ability, MechanicEntity target)
+            => target is BaseUnitEntity enemy && ability.Caster is BaseUnitEntity caster && caster.IsEnemy(enemy)
+               && IsWastedOn(ability, enemy, caster)
+               && !AbilityFacts.Of(ability).HasAny(AbilityFact.EnemyHardCC | AbilityFact.EnemyWeaken | AbilityFact.EnemyDisplace);
+
+        /// <summary>
+        /// 공격자가 가진 어떤 공격도 이 적에게 통하지 않는가. 양손 무기, 사이킥, 지속 피해를 모두 견준다.
+        /// 이번에 쓸 수 없는 공격(재사용 대기, 다 쓴 소모품, 모자란 모멘텀)과 사역마가 대신하는 공격은 세지 않는다.
+        /// </summary>
         public static bool IsTargetImmuneToDamage(BaseUnitEntity target, BaseUnitEntity attacker)
         {
             if (target == null || attacker == null) return false;
-            return IsImmuneToType(target, attacker.Body?.PrimaryHand?.Weapon?.Blueprint?.DamageType)
-                || IsTargetInvulnerable(target, attacker);
+
+            RefreshImmunityCache();
+            if (!_immuneToAll.TryGetValue((target, attacker), out bool immune))
+                _immuneToAll[(target, attacker)] = immune = IsTargetInvulnerable(target, attacker) || IsImmuneToEveryAttack(target, attacker);
+            return immune;
         }
 
-        private static bool IsImmuneToType(BaseUnitEntity target, DamageTypeDescription damageType)
+        /// <summary>
+        /// 자리나 피해를 견줄 때 이 적에게 쓸 공격. 기준 공격이 통하면 그대로 쓰고, 통하지 않으면 통하는 것 가운데 가장 멀리 닿는 것을 고른다.
+        /// 마땅한 것이 없으면 기준 공격을 돌려준다.
+        /// </summary>
+        public static AbilityData GetWorkingAttack(AbilityData preferred, BaseUnitEntity enemy, BaseUnitEntity attacker)
         {
-            if (target == null || damageType == null) return false;
+            if (preferred == null || !IsWastedOn(preferred, enemy, attacker) || IsTargetInvulnerable(enemy, attacker)) return preferred;
 
+            if (!_workingAttacks.TryGetValue((enemy, attacker), out var attack))
+                _workingAttacks[(enemy, attacker)] = attack = FindWorkingAttack(enemy, attacker);
+            return attack ?? preferred;
+        }
+
+        private static AbilityData FindWorkingAttack(BaseUnitEntity enemy, BaseUnitEntity attacker)
+        {
+            bool avoidsMelee = GetRangePreference(attacker) == Settings.RangePreference.PreferRanged;
+            float hpPercent = CombatCache.GetHPPercent(attacker);
+            AbilityData best = null;
+            foreach (var fact in attacker.Abilities.RawFacts)
+            {
+                var ability = fact?.Data;
+                if (!IsDamageOption(ability, hpPercent, avoidsMelee) || !ability.Blueprint.CanTargetEnemies) continue;
+                if (!HasAttackTiming(ability) || CombatHelpers.IsGrenadeOrExplosive(ability)) continue;
+                if (IsWastedOn(ability, enemy, attacker) || !IsUsableThisTurn(ability)) continue;
+                if (best == null || GetAbilityRangeInTiles(ability) > GetAbilityRangeInTiles(best)) best = ability;
+            }
+            return best;
+        }
+
+        private static bool IsDamageOption(AbilityData ability, float hpPercent, bool avoidsMelee)
+            => AbilityFacts.Of(ability).HasAny(AbilityFact.EnemyDamage | AbilityFact.EnemyDot)
+               && !(avoidsMelee && ability.IsMelee) && IsAllowedForAI(ability, hpPercent);
+
+        private static bool IsImmuneToEveryAttack(BaseUnitEntity target, BaseUnitEntity attacker)
+        {
+            var immunities = GetImmunities(target);
+            if (immunities == DamageTypeMask.None) return false;
+
+            try
+            {
+                bool hasAttack = false;
+                bool avoidsMelee = GetRangePreference(attacker) == Settings.RangePreference.PreferRanged;
+                float hpPercent = CombatCache.GetHPPercent(attacker);
+                foreach (var fact in attacker.Abilities.RawFacts)
+                {
+                    var ability = fact?.Data;
+                    if (!IsDamageOption(ability, hpPercent, avoidsMelee) || AbilityFacts.Of(ability).Has(AbilityFact.PetCommand)) continue;
+                    if (!IsUsableThisTurn(ability)) continue;
+                    if (CanHurt(ability, AbilityFacts.Of(ability), attacker, immunities)) return false;
+                    hasAttack = true;
+                }
+                return hasAttack || IsImmuneToWeapon(immunities, attacker.Body?.PrimaryHand?.Weapon);
+            }
+            catch (Exception ex)
+            {
+                Log.Engine.Error(ex, $"[CombatAPI] IsImmuneToEveryAttack({target.CharacterName})");
+                return false;
+            }
+        }
+
+        /// <summary>재장전하거나 자리를 옮기면 풀리는 사유. 이 때문에 막힌 공격은 아직 쓸 수 있는 공격으로 친다.</summary>
+        private static readonly HashSet<string> SolvableReasons = new HashSet<string>
+        {
+            nameof(AbilityData.UnavailabilityReasonType.NotEnoughAmmo),
+            nameof(AbilityData.UnavailabilityReasonType.CasterRestrictionNotPassedBecauseOfPosition),
+            nameof(AbilityData.UnavailabilityReasonType.CannotUseInConcussionArea),
+            nameof(AbilityData.UnavailabilityReasonType.CannotUseInCantAttackArea),
+            nameof(AbilityData.UnavailabilityReasonType.CannotUseInInertWarpArea)
+        };
+
+        private static bool IsUsableThisTurn(AbilityData ability)
+        {
+            if (!IsAbilityAvailable(ability, out var reasons)) return reasons.TrueForAll(SolvableReasons.Contains);
+            // 사유 목록에는 끼어든 차례의 제한이 빠져 있어 IsRestricted 로 본다. 다만 적과 붙어 있어서 못 쏘는 것도 제한으로 나오는데, 물러나면 풀린다.
+            return !ability.IsRestricted
+                   || ability.UsingInThreateningArea == BlueprintAbility.UsingInThreateningAreaType.CannotUse;
+        }
+
+        /// <summary>능력이 주는 피해 가운데 면역에 막히지 않는 것이 하나라도 있는가. 종류를 모르면 통한다고 본다.</summary>
+        private static bool CanHurt(AbilityData ability, AbilityFacts facts, BaseUnitEntity caster, DamageTypeMask immunities)
+        {
+            if (facts.Has(AbilityFact.UntypedDamage) || (facts.DamageTypes & ~immunities) != 0) return true;
+            foreach (var dot in facts.Dots)
+                if (!IsImmuneToDot(immunities, dot)) return true;
+            if (!facts.Has(AbilityFact.WeaponDamage)) return false;
+
+            // 사역마에게 시키는 공격은 사역마의 무기로 때린다. 주인의 무기로 판단하면 안 된다.
+            if (facts.Has(AbilityFact.PetCommand)) return true;
+            var weapons = GetStrikingWeapons(ability, caster);
+            return weapons.Count == 0 || weapons.Exists(weapon => !IsImmuneToWeapon(immunities, weapon));
+        }
+
+        private static bool IsImmuneToWeapon(DamageTypeMask immunities, ItemEntityWeapon weapon)
+        {
+            var type = weapon?.Blueprint?.DamageType;
+            return type != null && immunities.Contains(type.Type);
+        }
+
+        private static bool IsImmuneToDot(DamageTypeMask immunities, DOT dot)
+        {
+            var logic = ContextActionApplyDOT.SelectBuff(dot)?.GetComponent<DOTLogic>();
+            return logic != null && immunities.Contains(logic.DamageType);
+        }
+
+        private static DamageTypeMask GetImmunities(BaseUnitEntity target)
+        {
+            RefreshImmunityCache();
+            if (_immunities.TryGetValue(target, out var types)) return types;
+
+            types = DamageTypeMask.None;
             try
             {
                 foreach (var fact in target.Facts.List)
                 {
                     if (fact == null) continue;
-                    foreach (var immunity in fact.SelectComponents<AddDamageTypeImmunity>())
-                        if (immunity.Types.Contains(damageType.Type)) return true;
+                    foreach (var immunity in fact.SelectComponents<AddDamageTypeImmunity>()) types |= immunity.Types;
                 }
             }
             catch (Exception ex)
             {
-                Log.Engine.Error(ex, $"[CombatAPI] IsImmuneToType({target.CharacterName})");
+                Log.Engine.Error(ex, $"[CombatAPI] GetImmunities({target.CharacterName})");
             }
-            return false;
+            return _immunities[target] = types;
         }
 
         /// <summary>
@@ -86,11 +231,7 @@ namespace CompanionAI_v3.GameInterface
         {
             if (target == null || attacker == null) return false;
 
-            if (_invulnerableFrame != Time.frameCount)
-            {
-                _invulnerableFrame = Time.frameCount;
-                _invulnerable.Clear();
-            }
+            RefreshImmunityCache();
             if (!_invulnerable.TryGetValue((target, attacker), out bool result))
                 _invulnerable[(target, attacker)] = result = CalculateInvulnerable(target, attacker);
             return result;

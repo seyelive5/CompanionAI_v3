@@ -56,16 +56,20 @@ namespace CompanionAI_v3.GameInterface
         // 칸마다 되풀이해 묻는 값이라 같은 프레임의 같은 유닛이면 다시 구하지 않는다.
         private static int _hazardFrame = -1;
         private static BaseUnitEntity _hazardUnit;
+        private static Vector3 _hazardUnitPosition;
         private static bool _hazardUnitIsPsychic;
-        private static readonly List<AreaEffectEntity> _stayingHazards = new List<AreaEffectEntity>();
+        private static bool _hazardUnitIsHurt;
+        private static bool _hazardUnitIsSilenced;
         private static readonly List<AreaEffectEntity> _enteringHazards = new List<AreaEffectEntity>();
+        /// <summary>들어서면 다치는 구역 가운데 유닛이 이미 안에 있어 다치고 있는 것을 뺀 나머지.</summary>
+        private static readonly List<AreaEffectEntity> _newHazards = new List<AreaEffectEntity>();
 
         /// <summary>유닛이 지금 자리에 그대로 있으면 다음 차례 전에 바닥 구역 때문에 다치는가.</summary>
         public static bool IsUnitInDamagingAoE(BaseUnitEntity unit)
         {
             if (unit == null) return false;
             RefreshHazards(unit);
-            return _stayingHazards.Exists(zone => zone.Contains(unit));
+            return _hazardUnitIsHurt;
         }
 
         /// <summary>유닛이 그 자리로 가면 바닥 구역 때문에 다치는가.</summary>
@@ -89,7 +93,21 @@ namespace CompanionAI_v3.GameInterface
 
         /// <summary>유닛이 다치거나 사이커 능력이 막히는 구역 안에 있는가.</summary>
         public static bool IsUnitInHazardZone(BaseUnitEntity unit)
-            => IsUnitInDamagingAoE(unit) || (HasPsychicAbilities(unit) && IsUnitInPsychicNullZone(unit));
+            => IsUnitInDamagingAoE(unit) || (unit != null && _hazardUnitIsSilenced);
+
+        /// <summary>
+        /// 그 자리로 가면 지금은 피하고 있는 위험에 새로 걸리는가. 이동 계획이 후보를 거를 때 쓴다.
+        /// 이미 어떤 구역 안에 있으면 그 구역만 따지지 않는다. 멀리 못 가는 유닛이 옴짝달싹 못 하게 되기 때문이다.
+        /// 다치고 있는 유닛은 벗어나는 것이 먼저이므로 적의 폭발을 끌어들이는 자리 배치는 따지지 않는다.
+        /// </summary>
+        public static bool EntersHazard(Vector3 position, BaseUnitEntity unit)
+        {
+            if (unit == null) return false;
+            RefreshHazards(unit);
+            if (_hazardUnitIsPsychic && !_hazardUnitIsSilenced && IsPositionInPsychicNullZone(position)) return true;
+            return _newHazards.Exists(zone => zone.WouldContain(unit, position))
+                   || (!_hazardUnitIsHurt && BlastLure.WouldSpoil(position, unit));
+        }
 
         private static void ClearHazardCache()
         {
@@ -99,12 +117,15 @@ namespace CompanionAI_v3.GameInterface
 
         private static void RefreshHazards(BaseUnitEntity unit)
         {
-            if (_hazardFrame == Time.frameCount && _hazardUnit == unit) return;
+            if (_hazardFrame == Time.frameCount && _hazardUnit == unit && _hazardUnitPosition == unit.Position) return;
             _hazardFrame = Time.frameCount;
             _hazardUnit = unit;
+            _hazardUnitPosition = unit.Position;
+            _hazardUnitIsHurt = false;
             _hazardUnitIsPsychic = HasPsychicAbilities(unit);
-            _stayingHazards.Clear();
+            _hazardUnitIsSilenced = _hazardUnitIsPsychic && IsUnitInPsychicNullZone(unit);
             _enteringHazards.Clear();
+            _newHazards.Clear();
 
             foreach (var zone in Game.Instance.State.AreaEffects)
             {
@@ -130,8 +151,10 @@ namespace CompanionAI_v3.GameInterface
             using (zone.Context.GetDataScope(unit.ToITargetWrapper()))
             {
                 bool staying = harms.Exists(h => h.Timing != HarmTiming.Passing && IsDue(h, zone) && WillHurt(h));
-                if (staying) _stayingHazards.Add(zone);
-                if (staying || harms.Exists(h => h.Timing == HarmTiming.Passing && WillHurt(h))) _enteringHazards.Add(zone);
+                if (!staying && !harms.Exists(h => h.Timing == HarmTiming.Passing && WillHurt(h))) return;
+                _enteringHazards.Add(zone);
+                if (staying && zone.Contains(unit)) _hazardUnitIsHurt = true;
+                else _newHazards.Add(zone);
             }
         }
 

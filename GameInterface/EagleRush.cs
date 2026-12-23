@@ -17,11 +17,14 @@ namespace CompanionAI_v3.GameInterface
     /// 게임 규칙
     ///   시작 칸: 주인이 볼 수 있어야 한다. 사거리는 보통 때 독수리 자리에서 재고, 활공 중에는 제한이 없다.
     ///   끝 칸  : 시작 칸에서 독수리의 이동력 안, 독수리가 설 수 있는 빈 칸. 시야는 필요 없다.
-    /// 돌아가지 않아도 되는 경로(OpenCharge)로 모든 시작·끝 칸을 견주고, 쓸 수 있는지와 맞는 적은 게임의 돌진 계산으로 확정한다.
+    /// 판에 옮겨 적은 지형(RushBoard)으로 모든 시작·끝 칸을 견주고, 쓸 수 있는지와 맞는 적은 게임의 돌진 계산으로 확정한다.
     /// </summary>
     public static class EagleRush
     {
-        /// <summary>활공 중에는 어디서든 시작할 수 있다. 첫 적에게서 더 물러나도 맞는 적은 늘지 않으므로 이만큼만 본다.</summary>
+        /// <summary>
+        /// 활공 중에는 어디서든 시작할 수 있다. 트인 곳에서는 첫 적에게서 더 물러나도 맞는 적이 늘지 않으므로 이만큼만 보고,
+        /// 지형에 막힌 길이 있을 때만 돌진 거리까지 물러나 다시 찾는다.
+        /// </summary>
         private const int SoaringStartTiles = 3;
         /// <summary>
         /// 맞을 적 수가 같은 후보 가운데 게임의 길찾기로 확인할 수. 지형이 막지 않으면 처음 몇 개에서 정해지고,
@@ -51,8 +54,17 @@ namespace CompanionAI_v3.GameInterface
                 var strike = CombatAPI.GetSecondTargetAbility(command);
                 if (strike == null || eagle == null || enemies.Count == 0) return null;
 
-                var lines = new Board(command, strike.RangeCells, eagle, enemies).CollectLines();
-                return PickBest(lines, new Trial(command, strike, eagle, enemies, canOrder));
+                int reach = strike.RangeCells;
+                var trial = new Trial(command, strike, eagle, enemies, canOrder);
+                // 사거리를 사역마에게서 재는 명령만 기준 칸을 준다. 활공 판은 주지 않는다.
+                if (command.TryGetCasterNodeForDistanceCalculation(out var eagleCell))
+                    return PickBest(Terrain.Around(eagleCell, command.RangeCells, reach, eagle, enemies), 0, trial, out _);
+
+                var close = Terrain.AroundEnemies(SoaringStartTiles, reach, eagle, enemies);
+                var best = PickBest(close, 0, trial, out bool blocked);
+                if (!blocked) return best;
+                var far = Terrain.AroundEnemies(reach, reach, eagle, enemies, except: close);
+                return PickBest(far, best?.Hits ?? 0, trial, out _) ?? best;
             }
             catch (Exception ex)
             {
@@ -91,86 +103,47 @@ namespace CompanionAI_v3.GameInterface
 
         #region 후보 찾기
 
-        /// <summary>시작 칸에서 끝 칸까지 가는 길. 칸은 시작 칸에서 떨어진 배열 번호, 걸음은 앞 칸에서 본 이웃 번호.</summary>
-        private struct Ride
+        /// <summary>시작·끝 칸이 될 수 있는 구역의 지형. RushBoard 가 읽을 배열로 옮긴다.</summary>
+        private sealed class Terrain
         {
-            public int[] Cells;
-            public int[] Steps;
-            public int End => Cells[Cells.Length - 1];
-        }
-
-        /// <summary>시작·끝 칸이 될 수 있는 구역을 옮겨 적은 판. 수십만 번 읽으므로 배열에 담는다.</summary>
-        private sealed class Board
-        {
-            private const int Free = -1;
-            /// <summary>유닛이 있어 내려앉지 못하지만 지나갈 수는 있는 칸.</summary>
-            private const int Taken = -2;
-            private const int Blocked = -3;
-
             private readonly int _reach;
             /// <summary>끊긴 이웃 칸도 넘어 다니는 유닛인가. 게임의 길찾기와 같은 판정이다.</summary>
             private readonly bool _crossesCuts;
+            private readonly BaseUnitEntity _eagle;
             private readonly List<BaseUnitEntity> _enemies;
             private readonly HashSet<CustomGridNodeBase> _starts = new HashSet<CustomGridNodeBase>();
             private readonly CustomGridGraph _graph;
-            private readonly Vector2Int _min;
-            private readonly int _depth;
-            /// <summary>칸마다 적의 번호(0 이상) 또는 Free/Taken/Blocked.</summary>
-            private readonly int[] _cells;
-            /// <summary>칸마다 이어진 이웃 번호의 비트. 얇은 벽·난간·단차로 끊긴 이웃은 빠진다.</summary>
-            private readonly byte[] _links;
-            /// <summary>칸마다 맞닿은 적 칸의 수.</summary>
-            private readonly int[] _crowd;
-            private readonly int[] _lastLine;
-            private int _line;
+            private Vector2Int _min;
+            private int _depth;
 
-            public Board(AbilityData command, int reach, BaseUnitEntity eagle, List<BaseUnitEntity> enemies)
+            private Terrain(int reach, BaseUnitEntity eagle, List<BaseUnitEntity> enemies)
             {
                 _reach = reach;
+                _eagle = eagle;
                 _enemies = enemies;
-                _lastLine = new int[enemies.Count];
                 _graph = (CustomGridGraph)eagle.CurrentUnwalkableNode.Graph;
                 _crossesCuts = eagle.CanPassCovers();
-                CollectStarts(command);
-
-                _min = new Vector2Int(int.MaxValue, int.MaxValue);
-                var max = new Vector2Int(int.MinValue, int.MinValue);
-                foreach (var start in _starts)
-                {
-                    _min = Vector2Int.Min(_min, start.CoordinatesInGrid);
-                    max = Vector2Int.Max(max, start.CoordinatesInGrid);
-                }
-                if (_starts.Count == 0) return;
-
-                _min -= new Vector2Int(reach, reach);
-                max += new Vector2Int(reach, reach);
-                _depth = max.y - _min.y + 1;
-                _cells = new int[(max.x - _min.x + 1) * _depth];
-                _crowd = new int[_cells.Length];
-                _links = new byte[_cells.Length];
-                for (int i = 0; i < _cells.Length; i++)
-                {
-                    var node = NodeAt(i);
-                    _cells[i] = Read(node, eagle);
-                    if (_cells[i] != Blocked) _links[i] = ReadLinks(node);
-                }
-                for (int i = 0; i < enemies.Count; i++) PlaceEnemy(i, max);
             }
 
-            private void CollectStarts(AbilityData command)
+            public static Terrain Around(CustomGridNodeBase eagleCell, int range, int reach, BaseUnitEntity eagle, List<BaseUnitEntity> enemies)
             {
-                // 사거리를 사역마에게서 재는 명령만 기준 칸을 준다. 활공 판은 주지 않는다.
-                if (command.TryGetCasterNodeForDistanceCalculation(out var eagleCell))
+                var terrain = new Terrain(reach, eagle, enemies);
+                terrain.AddStartsAround(eagleCell, range);
+                // 독수리가 있는 곳과 지형으로 끊긴 구역에는 날아갈 수 없다.
+                if (!terrain._crossesCuts) terrain._starts.RemoveWhere(cell => cell.Area != eagleCell.Area);
+                return terrain;
+            }
+
+            public static Terrain AroundEnemies(
+                int range, int reach, BaseUnitEntity eagle, List<BaseUnitEntity> enemies, Terrain except = null)
+            {
+                var terrain = new Terrain(reach, eagle, enemies);
+                foreach (var enemy in enemies)
                 {
-                    AddStartsAround(eagleCell, command.RangeCells);
-                    // 독수리가 있는 곳과 지형으로 끊긴 구역에는 날아갈 수 없다.
-                    if (!_crossesCuts) _starts.RemoveWhere(cell => cell.Area != eagleCell.Area);
-                    return;
+                    foreach (var cell in enemy.GetOccupiedNodes()) terrain.AddStartsAround(cell, range);
                 }
-                foreach (var enemy in _enemies)
-                {
-                    foreach (var cell in enemy.GetOccupiedNodes()) AddStartsAround(cell, SoaringStartTiles);
-                }
+                if (except != null) terrain._starts.ExceptWith(except._starts);
+                return terrain;
             }
 
             private void AddStartsAround(CustomGridNodeBase center, int tiles)
@@ -187,10 +160,42 @@ namespace CompanionAI_v3.GameInterface
                 }
             }
 
-            private static int Read(CustomGridNodeBase node, BaseUnitEntity eagle)
+            /// <summary>floor 명보다 많은 적을 지나는 길을 찾을 판. 시작할 칸이 없으면 null.</summary>
+            public RushBoard ToBoard(int floor)
             {
-                if (node == null || !node.Walkable) return Blocked;
-                return node.TryGetUnit(out var unit) && unit != eagle ? Taken : Free;
+                if (_starts.Count == 0) return null;
+
+                _min = new Vector2Int(int.MaxValue, int.MaxValue);
+                var max = new Vector2Int(int.MinValue, int.MinValue);
+                foreach (var start in _starts)
+                {
+                    _min = Vector2Int.Min(_min, start.CoordinatesInGrid);
+                    max = Vector2Int.Max(max, start.CoordinatesInGrid);
+                }
+                _min -= new Vector2Int(_reach, _reach);
+                max += new Vector2Int(_reach, _reach);
+                _depth = max.y - _min.y + 1;
+
+                var cells = new int[(max.x - _min.x + 1) * _depth];
+                var links = new byte[cells.Length];
+                var crowd = new int[cells.Length];
+                for (int i = 0; i < cells.Length; i++)
+                {
+                    var node = NodeAt(i);
+                    cells[i] = Read(node);
+                    if (cells[i] != RushBoard.Blocked) links[i] = ReadLinks(node);
+                }
+                for (int i = 0; i < _enemies.Count; i++) PlaceEnemy(i, max, cells, crowd);
+
+                var board = new RushBoard(cells, links, crowd, _depth, _reach, _enemies.Count, floor);
+                foreach (var start in _starts) board.AddStart(IndexOf(start.XCoordinateInGrid, start.ZCoordinateInGrid));
+                return board;
+            }
+
+            private int Read(CustomGridNodeBase node)
+            {
+                if (node == null || !node.Walkable) return RushBoard.Blocked;
+                return node.TryGetUnit(out var unit) && unit != _eagle ? RushBoard.Taken : RushBoard.Free;
             }
 
             private byte ReadLinks(CustomGridNodeBase node)
@@ -204,108 +209,23 @@ namespace CompanionAI_v3.GameInterface
                 return (byte)links;
             }
 
-            private void PlaceEnemy(int enemy, Vector2Int max)
+            private void PlaceEnemy(int enemy, Vector2Int max, int[] cells, int[] crowd)
             {
                 foreach (var node in _enemies[enemy].GetOccupiedNodes())
                 {
                     var cell = node.CoordinatesInGrid;
                     for (int x = Math.Max(cell.x - 1, _min.x); x <= Math.Min(cell.x + 1, max.x); x++)
                     {
-                        for (int z = Math.Max(cell.y - 1, _min.y); z <= Math.Min(cell.y + 1, max.y); z++) _crowd[IndexOf(x, z)]++;
+                        for (int z = Math.Max(cell.y - 1, _min.y); z <= Math.Min(cell.y + 1, max.y); z++) crowd[IndexOf(x, z)]++;
                     }
-                    if (cell.x >= _min.x && cell.y >= _min.y && cell.x <= max.x && cell.y <= max.y) _cells[IndexOf(cell.x, cell.y)] = enemy;
+                    if (cell.x >= _min.x && cell.y >= _min.y && cell.x <= max.x && cell.y <= max.y) cells[IndexOf(cell.x, cell.y)] = enemy;
                 }
             }
 
             private int IndexOf(int x, int z) => (x - _min.x) * _depth + z - _min.y;
 
-            private CustomGridNodeBase NodeAt(int index) => _graph.GetNode(_min.x + index / _depth, _min.y + index % _depth);
+            public CustomGridNodeBase NodeAt(int index) => _graph.GetNode(_min.x + index / _depth, _min.y + index % _depth);
 
-            /// <summary>맞을 적 수마다 모은 경로. lines[n] 은 n 명을 지난다. 시작 칸마다 적 수가 같으면 가장 한산한 끝 칸만 남긴다.</summary>
-            public List<List<Line>> CollectLines()
-            {
-                var lines = new List<List<Line>> { new List<Line>() };
-                foreach (var _ in _enemies) lines.Add(new List<Line>());
-
-                var rides = RidesWithinReach();
-                var bestEnd = new int[lines.Count];
-                foreach (var start in _starts)
-                {
-                    int from = IndexOf(start.XCoordinateInGrid, start.ZCoordinateInGrid);
-                    if (_cells[from] != Free || !HasEnemyInReach(start)) continue;
-
-                    for (int hits = 0; hits < bestEnd.Length; hits++) bestEnd[hits] = -1;
-                    foreach (var ride in rides)
-                    {
-                        int end = from + ride.End;
-                        if (_cells[end] != Free) continue;
-                        int hits = CountOn(ride, from);
-                        if (hits > 0 && (bestEnd[hits] < 0 || _crowd[end] < _crowd[bestEnd[hits]])) bestEnd[hits] = end;
-                    }
-                    for (int hits = 1; hits < bestEnd.Length; hits++)
-                    {
-                        if (bestEnd[hits] >= 0) lines[hits].Add(new Line { Start = start, End = NodeAt(bestEnd[hits]) });
-                    }
-                }
-                return lines;
-            }
-
-            /// <summary>돌진 거리 안의 모든 끝 칸까지 가는 길.</summary>
-            private List<Ride> RidesWithinReach()
-            {
-                var rides = new List<Ride>();
-                for (int x = -_reach; x <= _reach; x++)
-                {
-                    for (int z = -_reach; z <= _reach; z++)
-                    {
-                        var target = new Vector2Int(x, z);
-                        int length = CustomGraphHelper.GetWarhammerLength(target);
-                        if (length < 2 || length > _reach) continue;
-                        rides.Add(ToRide(OpenCharge.CellsTo(target)));
-                    }
-                }
-                return rides;
-            }
-
-            private Ride ToRide(Vector2Int[] path)
-            {
-                var ride = new Ride { Cells = new int[path.Length], Steps = new int[path.Length] };
-                var previous = Vector2Int.zero;
-                for (int i = 0; i < path.Length; i++)
-                {
-                    ride.Cells[i] = path[i].x * _depth + path[i].y;
-                    ride.Steps[i] = OpenCharge.DirectionOf(path[i] - previous);
-                    previous = path[i];
-                }
-                return ride;
-            }
-
-            private bool HasEnemyInReach(CustomGridNodeBase start)
-            {
-                foreach (var enemy in _enemies)
-                {
-                    if (WarhammerGeometryUtils.DistanceToInCells(start.Vector3Position, default, enemy.Position, enemy.SizeRect) < _reach) return true;
-                }
-                return false;
-            }
-
-            private int CountOn(Ride ride, int from)
-            {
-                int hits = 0;
-                int at = from;
-                _line++;
-                for (int i = 0; i < ride.Cells.Length; i++)
-                {
-                    if ((_links[at] >> ride.Steps[i] & 1) == 0) return 0;
-                    at = from + ride.Cells[i];
-                    int cell = _cells[at];
-                    if (cell == Blocked) return 0;
-                    if (cell < 0 || _lastLine[cell] == _line) continue;
-                    _lastLine[cell] = _line;
-                    hits++;
-                }
-                return hits;
-            }
         }
 
         private static CustomGridNodeBase NodeAt(Vector3 position) => position.GetNearestNodeXZ() as CustomGridNodeBase;
@@ -314,24 +234,30 @@ namespace CompanionAI_v3.GameInterface
 
         #region 확정
 
-        private static Route? PickBest(List<List<Line>> lines, Trial trial)
+        /// <param name="floor">이보다 많은 적을 지나는 길만 찾는다.</param>
+        /// <param name="blocked">고른 길보다 많은 적을 지날 길이 지형에 막혀 있었는가.</param>
+        private static Route? PickBest(Terrain terrain, int floor, Trial trial, out bool blocked)
         {
+            blocked = false;
+            var board = terrain.ToBoard(floor);
+            if (board == null) return null;
+
             Route? best = null;
-            for (int hits = lines.Count - 1; hits > 0; hits--)
+            for (int hits = board.MostHits; hits > (best?.Hits ?? floor); hits--)
             {
-                if (best.HasValue && best.Value.Hits >= hits) break;
                 int trials = 0;
-                foreach (var line in trial.Order(lines[hits]))
+                foreach (var line in trial.Order(board.LinesThrough(hits).ConvertAll(l => new Line { Start = terrain.NodeAt(l.Start), End = terrain.NodeAt(l.End) })))
                 {
                     if (!trial.CanStart(line.Start)) continue;
                     if (++trials > TrialsPerLevel) break;
 
                     int actual = trial.CountHits(line);
-                    if (actual <= (best?.Hits ?? 0) || !trial.CanReachStart(line.Start)) continue;
+                    if (actual <= (best?.Hits ?? floor) || !trial.CanReachStart(line.Start)) continue;
                     best = new Route { From = line.Start.Vector3Position, To = line.End.Vector3Position, Hits = actual };
                     if (actual >= hits) break;
                 }
             }
+            blocked = board.WasBlockedAbove(best?.Hits ?? floor);
             return best;
         }
 

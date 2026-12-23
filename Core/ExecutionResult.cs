@@ -28,6 +28,9 @@ namespace CompanionAI_v3.Core
         /// <summary>조작할 장치 (Interact 전용)</summary>
         public InteractionPart Interaction { get; private set; }
 
+        /// <summary>장치를 조작하는 데 소모품을 써도 되는가 (Interact 전용)</summary>
+        public bool MaySpendItems { get; private set; }
+
         private ExecutionResult() { }
 
         #region Factory Methods
@@ -64,12 +67,13 @@ namespace CompanionAI_v3.Core
         /// <summary>
         /// 장치 조작 명령
         /// </summary>
-        public static ExecutionResult Interact(InteractionPart interaction)
+        public static ExecutionResult Interact(InteractionPart interaction, bool maySpendItems)
         {
             return new ExecutionResult
             {
                 Type = ResultType.Interact,
                 Interaction = interaction,
+                MaySpendItems = maySpendItems,
                 Reason = $"Interact with {interaction.Owner.View?.name}"
             };
         }

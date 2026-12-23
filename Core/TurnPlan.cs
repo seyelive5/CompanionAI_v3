@@ -203,7 +203,7 @@ namespace CompanionAI_v3.Core
                 return true;
             }
 
-            if (nextAction.Interaction != null && !CombatObjective.IsUsable(nextAction.Interaction))
+            if (nextAction.Interaction != null && !CombatObjective.IsUsable(nextAction.Interaction, nextAction.MaySpendItems))
             {
                 Log.Engine.Info("[TurnPlan] Replan needed: device can no longer be operated");
                 return true;

@@ -80,9 +80,6 @@ namespace CompanionAI_v3.GameInterface
             var targetPos = target.Position;
             var unitPos = unit.Position;
 
-            // ★ v3.18.18: DamagingAoE 회피 — 안전한 유닛이 AoE 안으로 이동하지 않도록
-            bool avoidHazardZones = !CombatAPI.IsUnitInHazardZone(unit);
-
             var candidates = new List<PositionScore>();
 
             foreach (var kvp in tiles)
@@ -97,8 +94,8 @@ namespace CompanionAI_v3.GameInterface
 
                 var pos = node.Vector3Position;
 
-                // ★ v3.18.18: DamagingAoE 위치 필터링
-                if (avoidHazardZones && CombatAPI.IsPositionInHazardZone(pos, unit))
+                // DamagingAoE 위치 필터링
+                if (CombatAPI.EntersHazard(pos, unit))
                     continue;
 
                 // ★ v3.9.24: 게임과 동일한 거리 계산 (Chebyshev 기반 edge-to-edge + SizeRect)
@@ -226,63 +223,29 @@ namespace CompanionAI_v3.GameInterface
         }
 
         /// <summary>
-        /// ★ v3.0.60: 후퇴 위치 찾기 (실제 도달 가능한 타일 기반)
-        /// ★ v3.0.62: AoE/위협 점수 통합
-        /// ★ v3.1.01: predictedMP 파라미터 추가
-        /// ★ v3.2.00: influenceMap 파라미터 추가
-        /// ★ v3.2.25: role 파라미터 추가 - Role별 전선 위치 점수
-        /// ★ v3.4.00: predictiveMap 파라미터 추가 - 적 이동 예측 기반 위협 점수
-        ///
-        /// PathfindingService 기반 (위협/경로 품질 반영)
-        /// </summary>
-        public static PositionScore FindRetreatPositionSync(
-            BaseUnitEntity unit,
-            List<BaseUnitEntity> enemies,
-            float minSafeDistance = 8f,
-            float predictedMP = 0f,
-            AIRole role = AIRole.Auto)
-        {
-            // 기본 호출 - maxSafeDistance는 무제한 (0)
-            return FindRetreatPositionSync(unit, enemies, minSafeDistance, 0f, predictedMP,
-                role, null, 0f);
-        }
-
-        /// <summary>
-        /// ★ v3.7.04: 사역마 거리 제약을 고려한 후퇴 위치 찾기
-        /// ★ v3.7.11: maxSafeDistance 파라미터 추가 - 무기 사거리 기반 최대 후퇴 거리
-        /// familiarPosition이 지정되면 해당 위치에서 maxFamiliarDistance 이내로 제한
-        /// maxSafeDistance > 0이면 해당 거리 초과 시 큰 패널티 적용
+        /// 후퇴 위치 찾기. 실제로 갈 수 있는 칸 가운데 limits 를 넘지 않으면서 적에게서 가장 안전한 자리를 고른다.
         /// </summary>
         public static PositionScore FindRetreatPositionSync(
             BaseUnitEntity unit,
             List<BaseUnitEntity> enemies,
             float minSafeDistance,
-            float maxSafeDistance,
+            RetreatLimits limits,
             float predictedMP,
-            AIRole role,
-            Vector3? familiarPosition,
-            float maxFamiliarDistanceMeters)
+            AIRole role)
         {
             if (unit == null || enemies == null || enemies.Count == 0)
                 return null;
 
             FindRetreatCalls++;
 
-            // v3.117.56: plan-scope cache lookup. FindRanged/Melee 패턴과 동일.
-            // 5-arg overload 도 같은 cache 사용 (default arg `null, 0f` → FamiliarPositionQ=0, MaxFamiliarDistQ=0).
-            int familiarPosQ = familiarPosition.HasValue
-                ? ((int)(familiarPosition.Value.x * 100)) ^ (((int)(familiarPosition.Value.z * 100)) << 16)
-                : 0;
             var _retreatCacheKey = new RetreatPositionKey
             {
                 UnitId = unit.GetHashCode(),
                 EnemiesHash = ComputeEnemiesContentHash(enemies),
                 MinSafeDistQ = (int)(minSafeDistance * 100),
-                MaxSafeDistQ = (int)(maxSafeDistance * 100),
+                LimitsHash = limits.GetContentHash(),
                 PredictedMPQ = (int)(predictedMP * 100),
-                Role = (int)role,
-                FamiliarPositionQ = familiarPosQ,
-                MaxFamiliarDistQ = (int)(maxFamiliarDistanceMeters * 100)
+                Role = (int)role
             };
             if (FindRetreatCache.TryGetValue(_retreatCacheKey, out var _retreatCachedEntry))
             {
@@ -292,6 +255,7 @@ namespace CompanionAI_v3.GameInterface
             }
             FindRetreatCacheMisses++;
 
+            float maxSafeDistance = limits.MaxEnemyDistance;
             PositionScore _retreatResultBest = null;
             try {
             // ★ v3.8.13: AI용 패스파인딩 사용 - 경로 위협 데이터 포함
@@ -322,9 +286,6 @@ namespace CompanionAI_v3.GameInterface
             // ★ v3.8.70: 현재 위치 제외 — "Already at destination" 루프 방지
             var currentNode = unit.Position.GetNearestNodeXZ();
 
-            // ★ v3.18.18: DamagingAoE 회피 — 안전한 유닛이 AoE 안으로 후퇴하지 않도록
-            bool avoidHazardZones = !CombatAPI.IsUnitInHazardZone(unit);
-
             var candidates = new List<PositionScore>();
 
             foreach (var kvp in tiles)
@@ -340,8 +301,8 @@ namespace CompanionAI_v3.GameInterface
 
                 var pos = node.Vector3Position;
 
-                // ★ v3.18.18: DamagingAoE 위치 필터링
-                if (avoidHazardZones && CombatAPI.IsPositionInHazardZone(pos, unit))
+                // DamagingAoE 위치 필터링
+                if (CombatAPI.EntersHazard(pos, unit))
                     continue;
 
                 // ★ v3.6.1: 모든 적과의 최소 거리 계산 (타일 단위)
@@ -371,18 +332,7 @@ namespace CompanionAI_v3.GameInterface
                 // 안전 거리 미달이면 스킵 (minSafeDistance는 타일 단위)
                 if (nearestEnemyDist < minSafeDistance) continue;
 
-                // ★ v3.7.04: 사역마 거리 제약 체크
-                float familiarDistPenalty = 0f;
-                if (familiarPosition.HasValue && maxFamiliarDistanceMeters > 0)
-                {
-                    float distToFamiliar = Vector3.Distance(pos, familiarPosition.Value);
-                    if (distToFamiliar > maxFamiliarDistanceMeters)
-                    {
-                        // 사역마와 너무 멀면 큰 패널티 (하지만 완전히 제외하진 않음)
-                        familiarDistPenalty = (distToFamiliar - maxFamiliarDistanceMeters) * 5f;
-                        if (Main.IsDebugEnabled) Log.Engine.Debug($"[MovementAPI] Retreat pos ({pos.x:F1},{pos.z:F1}) too far from familiar: {distToFamiliar:F1}m > {maxFamiliarDistanceMeters:F1}m, penalty={familiarDistPenalty:F1}");
-                    }
-                }
+                float strayPenalty = limits.GetStrayPenalty(pos);
 
                 // ★ v3.7.11: 무기 사거리 초과 패널티 (너무 멀리 후퇴하면 공격 불가)
                 float weaponRangePenalty = 0f;
@@ -435,9 +385,7 @@ namespace CompanionAI_v3.GameInterface
                     Node = node,
                     CanStand = true,
                     APCost = aiCell.Length,
-                    // ★ v3.7.04: 사역마 거리 패널티 적용
-                    // ★ v3.7.11: 무기 사거리 초과 패널티 적용
-                    DistanceScore = distScore + directionBonus - moveDistPenalty - familiarDistPenalty - weaponRangePenalty,
+                    DistanceScore = distScore + directionBonus - moveDistPenalty - strayPenalty - weaponRangePenalty,
                     // ★ v3.8.13: 경로 위협도 반영
                     ThreatScore = destThreatScore + pathThreatScore,
                     // ★ v3.9.02: 아군 분산 유도
@@ -521,8 +469,8 @@ namespace CompanionAI_v3.GameInterface
 
                     var pos = node.Vector3Position;
 
-                    // ★ v3.18.18: 폴백에서도 DamagingAoE 회피
-                    if (avoidHazardZones && CombatAPI.IsPositionInHazardZone(pos, unit))
+                    // 폴백에서도 DamagingAoE 회피
+                    if (CombatAPI.EntersHazard(pos, unit))
                         continue;
 
                     // 적들로부터의 최소 거리
@@ -559,9 +507,8 @@ namespace CompanionAI_v3.GameInterface
                 return null;
             }
 
-            // ★ v3.8.76: 공격 가능 위치 우선 선택 (hittable > 0)
-            // 1차: 공격 가능한 위치 중 최고 점수
-            var best = CollectionHelper.MaxByWhere(candidates,
+            // 1차: 공격 가능한 위치 중 최고 점수. 아군을 돕는 것이 먼저인 유닛은 점수로만 견준다.
+            var best = limits.FavorsAllies ? null : CollectionHelper.MaxByWhere(candidates,
                 c => c.HittableEnemyCount > 0,
                 c => c.TotalScore);
 
@@ -607,10 +554,6 @@ namespace CompanionAI_v3.GameInterface
 
             var targetPos = target.Position;
 
-            // ★ v3.18.16: 현재 안전한데 DamagingAoE 안으로 접근하는 것 방지
-            // 게임 PathAiCell.StepsInsideDamagingAoE가 감지 못하는 AoE도 CombatAPI로 체크
-            bool avoidHazardZones = !CombatAPI.IsUnitInHazardZone(unit);
-
             // ★ v3.110.13: 타겟 공격 가능성 체크용 — 단일 타겟 리스트 재사용 (GC 절감)
             var singleTargetList = new List<BaseUnitEntity>(1) { target };
 
@@ -620,8 +563,8 @@ namespace CompanionAI_v3.GameInterface
             var pathResult = FindApproachAlongPath(unit, targetPos, tiles);
             if (pathResult != null)
             {
-                // ★ v3.18.16: A* 접근 목적지가 DamagingAoE 안이면 거부
-                if (avoidHazardZones && CombatAPI.IsPositionInHazardZone(pathResult.Position, unit))
+                // A* 접근 목적지가 DamagingAoE 안이면 거부
+                if (CombatAPI.EntersHazard(pathResult.Position, unit))
                 {
                     Log.Engine.Info($"[MovementAPI] {unit.CharacterName}: A* approach REJECTED — destination in damaging AoE ({pathResult.Position.x:F1},{pathResult.Position.z:F1})");
                 }
@@ -668,8 +611,8 @@ namespace CompanionAI_v3.GameInterface
 
                 var pos = node.Vector3Position;
 
-                // ★ v3.18.16: DamagingAoE 타일 필터링 (현재 안전한 경우만)
-                if (avoidHazardZones && CombatAPI.IsPositionInHazardZone(pos, unit)) continue;
+                // DamagingAoE 타일 필터링 (현재 안전한 경우만)
+                if (CombatAPI.EntersHazard(pos, unit)) continue;
 
                 float distToTarget = Vector3.Distance(pos, targetPos);
 

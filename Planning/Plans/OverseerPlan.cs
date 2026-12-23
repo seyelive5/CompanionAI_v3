@@ -638,9 +638,6 @@ namespace CompanionAI_v3.Planning.Plans
             // ★ v3.8.13: 현재 위치에서 가장 가까운 적과의 거리 (후퇴 효과 검증용)
             float currentNearestEnemyDist = situation.NearestEnemyDistance;
 
-            // ★ v3.18.18: DamagingAoE 회피
-            bool avoidHazardZones = !situation.NeedsAoEEvacuation;
-
             // ★ v3.7.98: 사역마 쪽으로 이동하는 폴백 위치도 추적
             Vector3? closestToFamiliarPos = null;
             float closestToFamiliarDist = float.MaxValue;
@@ -654,6 +651,7 @@ namespace CompanionAI_v3.Planning.Plans
                 if (node == null) continue;
 
                 var pos = node.Vector3Position;
+                if (CombatAPI.EntersHazard(pos, situation.Unit)) continue;
 
                 // 사역마와의 거리 체크
                 float distToFamiliar = Vector3.Distance(pos, situation.FamiliarPosition);
@@ -670,10 +668,6 @@ namespace CompanionAI_v3.Planning.Plans
                 {
                     continue;
                 }
-
-                // ★ v3.18.18: DamagingAoE 위치 필터링
-                if (avoidHazardZones && CombatAPI.IsPositionInHazardZone(pos, situation.Unit))
-                    continue;
 
                 // ★ v3.7.99: 스코어 계산 (엄폐/안전 포함)
                 float score = 0f;
@@ -798,9 +792,6 @@ namespace CompanionAI_v3.Planning.Plans
             // ★ v3.8.13: 현재 위치 점수 계산 (진동 방지용)
             float currentPosScore = CalculatePositionScore(currentPos, situation, maxFamiliarRange, needsAttackPosition);
 
-            // ★ v3.18.18: DamagingAoE 회피
-            bool avoidHazardZonesMove = !situation.NeedsAoEEvacuation;
-
             // ★ v3.7.98: 사역마 쪽으로 이동하는 폴백 위치도 추적
             Vector3? closestToFamiliarPos = null;
             float closestToFamiliarDist = float.MaxValue;
@@ -814,6 +805,7 @@ namespace CompanionAI_v3.Planning.Plans
                 if (node == null) continue;
 
                 var pos = node.Vector3Position;
+                if (CombatAPI.EntersHazard(pos, situation.Unit)) continue;
 
                 // 사역마와의 거리 체크
                 float distToFamiliar = Vector3.Distance(pos, situation.FamiliarPosition);
@@ -830,10 +822,6 @@ namespace CompanionAI_v3.Planning.Plans
                 {
                     continue;
                 }
-
-                // ★ v3.18.18: DamagingAoE 위치 필터링
-                if (avoidHazardZonesMove && CombatAPI.IsPositionInHazardZone(pos, situation.Unit))
-                    continue;
 
                 // ★ v3.7.99: 스코어 계산 (엄폐/안전 포함)
                 float score = 0f;

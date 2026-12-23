@@ -385,8 +385,8 @@ namespace CompanionAI_v3.Analysis
 
                 foreach (var attack in attacks)
                 {
-                    if (attack == null) continue;
-                    // ★ v3.8.70: 공통 필터 (AttackPlanner와 동기화 — CombatHelpers 중앙집중)
+                    if (attack == null || CombatAPI.IsPointlessOn(attack, enemy)) continue;
+                    // 공통 필터 (AttackPlanner와 동기화 — CombatHelpers 중앙집중)
                     if (CombatHelpers.ShouldExcludeFromAttack(attack, isInThreatArea)) continue;
                     // Analyzer 전용 필터 (Hittable 계산 특화)
                     if (AbilityDatabase.IsGapCloser(attack)) continue;

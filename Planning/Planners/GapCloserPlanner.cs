@@ -262,7 +262,7 @@ namespace CompanionAI_v3.Planning.Planners
         {
             if (!node.Walkable || !BattlefieldGrid.Instance.ValidateNode(situation.Unit, node)) return false;
             if (node.TryGetUnit(out var occupant) && occupant != null && occupant.IsConscious && occupant != situation.Unit) return false;
-            return situation.NeedsAoEEvacuation || !CombatAPI.IsPositionInHazardZone(node.Vector3Position, situation.Unit);
+            return !CombatAPI.EntersHazard(node.Vector3Position, situation.Unit);
         }
 
         private static bool CanAttackFrom(Situation situation, Vector3 position, List<BaseUnitEntity> targets, float remainingAP)

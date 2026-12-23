@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Generic;
+using Code.Enums;                               // DOT
 using Kingmaker.UnitLogic.Abilities;
 using Kingmaker.UnitLogic.Abilities.Blueprints;
+using Kingmaker.UnitLogic.Mechanics.Damage;     // DamageTypeMask
 
 namespace CompanionAI_v3.Data
 {
@@ -77,6 +80,12 @@ namespace CompanionAI_v3.Data
         /// <summary>맞은 대상 둘레로 퍼지는 울림. 아군도 다친다.</summary>
         EchoAround = 1L << 38,
 
+        // 적에게 주는 피해의 종류를 무엇으로 정하는가
+        /// <summary>손에 든 무기의 피해로 때린다.</summary>
+        WeaponDamage = 1L << 39,
+        /// <summary>종류를 알 수 없거나, 피해 종류 면역을 거치지 않는 피해를 준다.</summary>
+        UntypedDamage = 1L << 40,
+
         AnyEnemyHarm = EnemyDamage | EnemyDot | EnemyHardCC | EnemyWeaken | EnemyDisplace,
         AnyAllyHelp = AllyBuff | AllyHeal | AllyTurn | AllyResource,
         AnySelfHelp = SelfBuff | SelfHeal | SelfAP | SelfMP | SelfBonusUse | SelfTurn | NextAttackBuff,
@@ -88,8 +97,17 @@ namespace CompanionAI_v3.Data
         public static readonly AbilityFacts Empty = new AbilityFacts(AbilityFact.None);
 
         public readonly AbilityFact All;
+        /// <summary>능력이 스스로 정해 둔 피해 종류. 무기로 주는 피해는 들어 있지 않다.</summary>
+        public readonly DamageTypeMask DamageTypes;
+        /// <summary>적에게 거는 지속 피해.</summary>
+        public readonly IReadOnlyCollection<DOT> Dots;
 
-        public AbilityFacts(AbilityFact all) { All = all; }
+        public AbilityFacts(AbilityFact all, DamageTypeMask damageTypes = DamageTypeMask.None, IReadOnlyCollection<DOT> dots = null)
+        {
+            All = all;
+            DamageTypes = damageTypes;
+            Dots = dots ?? Array.Empty<DOT>();
+        }
 
         public bool Has(AbilityFact fact) => (All & fact) == fact;
         public bool HasAny(AbilityFact facts) => (All & facts) != 0;

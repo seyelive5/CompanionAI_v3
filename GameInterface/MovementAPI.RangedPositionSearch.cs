@@ -239,15 +239,13 @@ namespace CompanionAI_v3.GameInterface
                     return false;
                 }
 
-                // 안전한 곳에 있는 유닛이 피해 구역 안으로 들어가지 않게 한다.
-                bool avoidHazardZones = !CombatAPI.IsUnitInHazardZone(unit);
                 var candidates = new Dictionary<GraphNode, WarhammerPathAiCell>();
                 foreach (var tile in tiles)
                 {
                     var node = tile.Value.Node as CustomGridNodeBase;
                     if (node == null || !tile.Value.IsCanStand) continue;
                     if (!BattlefieldGrid.Instance.ValidateNode(unit, node)) continue;
-                    if (avoidHazardZones && CombatAPI.IsPositionInHazardZone(node.Vector3Position, unit)) continue;
+                    if (CombatAPI.EntersHazard(node.Vector3Position, unit)) continue;
                     candidates[tile.Key] = tile.Value;
                 }
 
@@ -347,7 +345,7 @@ namespace CompanionAI_v3.GameInterface
 
                     float killIfHit = GetKillChanceIfHit(enemy);
                     if (killIfHit <= 0f) continue;
-                    var hit = CombatAPI.GetHitChanceFromPosition(primaryAttack, unit, score.Position, enemy);
+                    var hit = CombatAPI.GetHitChanceFromPosition(CombatAPI.GetWorkingAttack(primaryAttack, enemy, unit), unit, score.Position, enemy);
                     if (hit != null && hit.HitChance > 0)
                         killProbabilities.Add(Math.Min(1f, hit.HitChance / 100f) * killIfHit);
                 }
@@ -366,7 +364,7 @@ namespace CompanionAI_v3.GameInterface
             {
                 if (killChanceIfHit.TryGetValue(enemy, out float chance)) return chance;
 
-                var (minDamage, maxDamage, _) = CombatAPI.GetDamagePrediction(primaryAttack, enemy);
+                var (minDamage, maxDamage, _) = CombatAPI.GetDamagePrediction(CombatAPI.GetWorkingAttack(primaryAttack, enemy, unit), enemy);
                 int hp = enemy.Health?.HitPointsLeft ?? 100;
                 if (maxDamage <= 0 || hp <= 0 || maxDamage < hp) chance = 0f;
                 else if (minDamage >= hp) chance = 1f;

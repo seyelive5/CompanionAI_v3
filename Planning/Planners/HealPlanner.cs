@@ -253,8 +253,6 @@ namespace CompanionAI_v3.Planning.Planners
             float bestHealCost = 0f;
             float bestTileScore = float.MinValue;
 
-            bool avoidHazardZonesHeal = !situation.NeedsAoEEvacuation;
-
             foreach (var kvp in tiles)
             {
                 var cell = kvp.Value;
@@ -266,7 +264,7 @@ namespace CompanionAI_v3.Planning.Planners
                 var pos = node.Vector3Position;
 
                 // HazardZone 회피
-                if (avoidHazardZonesHeal && CombatAPI.IsPositionInHazardZone(pos, unit))
+                if (CombatAPI.EntersHazard(pos, unit))
                     continue;
 
                 // 게임 API 그리드 거리 (Chebyshev + SizeRect)

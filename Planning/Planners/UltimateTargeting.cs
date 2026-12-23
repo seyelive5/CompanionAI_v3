@@ -35,8 +35,7 @@ namespace CompanionAI_v3.Planning.Planners
             if (ultimates.Count == 0) return null;
 
             var targets = CollectTargets(situation);
-            foreach (var node in MovementAPI.FindStandableNodesByDistance(
-                situation.Unit, situation.CurrentMP, avoidHazards: !situation.NeedsAoEEvacuation))
+            foreach (var node in MovementAPI.FindStandableNodesByDistance(situation.Unit, situation.CurrentMP))
             {
                 foreach (var ability in ultimates)
                 {

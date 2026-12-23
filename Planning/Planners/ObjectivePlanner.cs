@@ -94,7 +94,7 @@ namespace CompanionAI_v3.Planning.Planners
             bool alreadyMoved = TurnOrchestrator.Instance?.GetCurrentTurnState()
                 ?.HasExecuted(a => a.IsObjective && a.Type == ActionType.Move) == true;
             return situation.CanMove && situation.CurrentMP > 0f && !alreadyMoved
-                ? MovementAPI.FindStandableNodesByDistance(situation.Unit, situation.CurrentMP, avoidHazards: !situation.NeedsAoEEvacuation)
+                ? MovementAPI.FindStandableNodesByDistance(situation.Unit, situation.CurrentMP)
                 : new List<CustomGridNodeBase>();
         }
 
@@ -148,7 +148,11 @@ namespace CompanionAI_v3.Planning.Planners
             if (target.ActionPointsCost > remainingAP || WasTriedThisTurn(target) || !IsBestOperator(objective, situation)) return null;
 
             if (target.IsEnoughCloseForInteraction(unit))
-                return PlannedAction.Interact(target, $"Operate ({objective.GetSuccessChance(unit)}% chance)");
+            {
+                string item = objective.SpentItem;
+                return PlannedAction.Interact(target, objective.MaySpendItems,
+                    $"Operate ({objective.GetSuccessChance(unit)}% chance{(item != null ? $", spends {item}" : "")})");
+            }
 
             var node = nodes.Find(n => target.IsEnoughCloseForInteraction(n.Vector3Position));
             return node == null ? null : PlannedAction.MoveToObjective(node.Vector3Position, "Move to operate");
