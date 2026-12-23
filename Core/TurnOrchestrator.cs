@@ -77,29 +77,7 @@ namespace CompanionAI_v3.Core
         /// </summary>
         private static float _originalAiTimeout = -1f;
 
-        // ★ Phase 3: LLM-as-Judge 상태
-        private static List<CandidatePlan> _pendingCandidates;
-        private static int _judgeResult = -1;
-        private static bool _judgeStarted;
-
-        // ★ Fuzzy Confidence Blending 상태
-        private static LLMJudge.JudgeConfidence _judgeConfidence;
-
-        // ★ LLM-as-Scorer 상태 (Phase 4 Advisor 대체)
-        private static bool _scorerStarted;
-        private static ScorerWeights _pendingWeights;
-
-        // ★ v3.82.0: Scorer 캐시 해시 (LLM 응답 후 캐시 저장용)
-        private static long _lastScorerCacheHash;
-
-        // ★ Team Commander 상태
-        private static bool _commanderStarted;
-        private static CommanderDirective _commanderResult;
-
-        // ★ Cross-Combat Tactical Memory: 전투 중 사용된 가중치 추적
-        private static ScorerWeights _combatDominantWeights;
-        // ★ v3.110.4: best-turn 선정용 — 최고 turn score (ExpectedKills + Damage 기반)
-        private static float _combatBestTurnScore;
+        private readonly LLMTurnFlow _llmFlow = new LLMTurnFlow();
 
         #endregion
 
@@ -332,42 +310,42 @@ namespace CompanionAI_v3.Core
             turnState.CurrentComputePhase = ComputePhase.Ready;
             turnState.PendingSituation = null;
 
-            // ★ Phase 3: LLM-as-Judge — 활성화된 유닛은 후보 플랜 생성 + LLM 판정
-            if (IsLLMJudgeEnabled(unit))
-            {
-                return HandleLLMJudge(unit, unitId, unitName, turnState, situation);
-            }
-
-            // Plan 생성/업데이트
             _profilerStopwatch.Restart();
 
             if (turnState.Plan == null || turnState.Plan.IsComplete)
             {
-                float currentGameAP = CombatAPI.GetCurrentAP(unit);
-                if (turnState.IsStuckAtPlanStart(currentGameAP))
+                bool usesLLM = LLMTurnFlow.IsEnabledFor(unit);
+
+                // LLM 의 답을 기다리는 동안 매번 다시 불리므로, 정체 판정은 계획을 새로 세우기 시작할 때 한 번만 한다
+                if (!(usesLLM && _llmFlow.InProgress))
                 {
-                    Log.Engine.Warn($"[Orchestrator] {unitName}: Ending turn — {turnState.StagnantPlanCount} " +
-                        $"stagnant plans (AP={currentGameAP:F1}, actions={turnState.ActionCount})");
-                    return ExecutionResult.EndTurn("Stagnant AP - no progress");
+                    float currentGameAP = CombatAPI.GetCurrentAP(unit);
+                    if (turnState.IsStuckAtPlanStart(currentGameAP))
+                    {
+                        Log.Engine.Warn($"[Orchestrator] {unitName}: Ending turn — {turnState.StagnantPlanCount} " +
+                            $"stagnant plans (AP={currentGameAP:F1}, actions={turnState.ActionCount})");
+                        return ExecutionResult.EndTurn("Stagnant AP - no progress");
+                    }
+                    if (turnState.StagnantPlanCount > 0)
+                        Log.Engine.Warn($"[Orchestrator] {unitName}: Stagnant plan #{turnState.StagnantPlanCount} (AP={currentGameAP:F1} unchanged, nothing new done)");
+
+                    Log.Engine.Info($"[Orchestrator] {unitName}: Creating new turn plan (continuation={turnState.Plan?.IsComplete ?? false})");
                 }
-                if (turnState.StagnantPlanCount > 0)
-                    Log.Engine.Warn($"[Orchestrator] {unitName}: Stagnant plan #{turnState.StagnantPlanCount} (AP={currentGameAP:F1} unchanged, nothing new done)");
 
-                Log.Engine.Info($"[Orchestrator] {unitName}: Creating new turn plan (continuation={turnState.Plan?.IsComplete ?? false})");
-                turnState.Plan = _planner.CreatePlan(situation, turnState);
-                Data.CompanionDialogue.AnnouncePlan(unit, turnState.Plan);  // ★ v3.9.32: AI Speech
-                TeamBlackboard.Instance.RegisterUnitPlan(unitId, turnState.Plan);
-                // ★ v3.20.0: [CombatReport] 시점2 — 최초 계획 기록
-                CombatReportCollector.Instance.RecordPlan(turnState.Plan);
+                CandidatePlan chosen = null;
+                if (usesLLM && !_llmFlow.TryChoosePlan(turnState, situation, _planner, out chosen))
+                {
+                    // 이 유닛의 차례라 전장은 그대로다. 분석 결과를 들고 기다린다
+                    turnState.PendingSituation = situation;
+                    turnState.CurrentComputePhase = ComputePhase.WaitingForPlan;
+                    return ExecutionResult.Waiting("LLM thinking");
+                }
+                if (chosen == null) turnState.Plan = _planner.CreatePlan(situation, turnState);
 
-                // ★ v3.109.0: 시각 오버레이 갱신 (non-LLM 경로) — priority=-1 이면 마커 없이 랭킹+액션만
-                UI.LLMVisualOverlay.SetContext(unit, turnState.Plan, situation, -1);
-                // ★ v3.48.0: Tactical Narrator — 초기 plan만 (replan 제외)
-                var narratorStrategy = turnState.GetContext<TurnStrategy>(
-                    StrategicContextKeys.TurnStrategyKey, default(TurnStrategy));
-                Diagnostics.TacticalNarrator.Narrate(unit, turnState.Plan, situation, narratorStrategy);
+                AnnounceNewPlan(unit, unitId, turnState, situation);
+                Diagnostics.TacticalNarrator.Narrate(unit, turnState.Plan, situation,
+                    turnState.GetContext<TurnStrategy>(StrategicContextKeys.TurnStrategyKey));
 
-                // ★ v3.52.0: Machine Spirit — feed plan summary
                 if (CompanionAI_v3.MachineSpirit.MachineSpirit.IsActive)
                 {
                     string summary = $"Plan: {turnState.Plan.Priority}, Actions: {turnState.Plan.RemainingActionCount}";
@@ -382,15 +360,13 @@ namespace CompanionAI_v3.Core
                 // stale 예약이 남아 다른 유닛의 치유/도발 계획을 차단함
                 turnState.Plan.Cancel("Replan - situation change");
                 Log.Engine.Info($"[Orchestrator] {unitName}: Replanning due to situation change");
-                turnState.Plan = _planner.CreatePlan(situation, turnState);
-                Data.CompanionDialogue.AnnouncePlan(unit, turnState.Plan);  // ★ v3.9.32: AI Speech (replan)
-                TeamBlackboard.Instance.RegisterUnitPlan(unitId, turnState.Plan);
-                // ★ v3.20.0: [CombatReport] Replan 시 최신 계획으로 업데이트
-                CombatReportCollector.Instance.RecordPlan(turnState.Plan);
-
-                // ★ v3.110.1: Replan 경로 Visual Overlay 갱신 누락 버그 수정 —
-                // UI가 초기 Plan의 stale 타겟을 계속 표시하던 문제 해결
-                UI.LLMVisualOverlay.SetContext(unit, turnState.Plan, situation, -1);
+                // 이번 턴에 고른 LLM 답이 있으면 다시 세울 때도 따른다
+                if (LLMTurnFlow.IsEnabledFor(unit))
+                    using (new LLMPlanningScope(situation, turnState))
+                        turnState.Plan = _planner.CreatePlan(situation, turnState);
+                else
+                    turnState.Plan = _planner.CreatePlan(situation, turnState);
+                AnnounceNewPlan(unit, unitId, turnState, situation);
             }
 
             _profilerStopwatch.Stop();
@@ -404,526 +380,25 @@ namespace CompanionAI_v3.Core
 
         #region Helper Methods
 
+        /// <summary>새로 세운 계획을 대사·팀 정보·전투 기록·화면 표시에 알린다. 새 계획과 다시 세운 계획이 함께 쓴다.</summary>
+        private static void AnnounceNewPlan(BaseUnitEntity unit, string unitId, TurnState turnState, Situation situation)
+        {
+            Data.CompanionDialogue.AnnouncePlan(unit, turnState.Plan);
+            TeamBlackboard.Instance.RegisterUnitPlan(unitId, turnState.Plan);
+            CombatReportCollector.Instance.RecordPlan(turnState.Plan);
+
+            var weights = turnState.GetContext<ScorerWeights>(StrategicContextKeys.LLM_ScorerWeights);
+            UI.LLMVisualOverlay.SetContext(unit, turnState.Plan, situation, situation.FindLivingEnemy(weights?.FocusTargetId));
+        }
+
         /// <summary>
-        /// ★ v3.5.23: 회복 가능한 실패인지 확인
-        /// ★ v3.5.36: ExecutionErrorType Enum으로 리팩토링
+        /// 회복 가능한 실패인지 확인
         /// 이 에러들은 해당 액션만 스킵하고 다음 액션으로 계속 진행
         /// </summary>
         private bool IsRecoverableFailure(string reason)
         {
             var errorType = ExecutionErrorTypeExtensions.ParseFromReason(reason);
             return errorType.IsRecoverable();
-        }
-
-        #endregion
-
-        #region LLM-as-Judge (Phase 3)
-
-        /// <summary>
-        /// ★ Phase 3: LLM Judge 활성화 여부 확인 (전역 + 캐릭터별 설정 모두 체크)
-        /// </summary>
-        private bool IsLLMJudgeEnabled(BaseUnitEntity unit)
-        {
-            if (unit == null) return false;
-            // 전역 마스터 토글 확인
-            if (!(Main.Settings?.EnableLLMCombatAI ?? false)) return false;
-            // 캐릭터별 토글 확인
-            var settings = Main.Settings?.GetOrCreateSettings(unit.UniqueId, unit.CharacterName);
-            return settings?.EnableLLMJudge ?? false;
-        }
-
-        /// <summary>
-        /// ★ LLM-as-Scorer + Judge 흐름 처리.
-        /// Phase 1: LLMScorer 코루틴 시작 → Waiting
-        /// Phase 2: Scorer 응답 대기 → Waiting
-        /// Phase 3: ScorerWeights로 후보 생성 → Judge → 실행
-        /// 실패 시 일반 플래너로 폴백.
-        /// </summary>
-        private ExecutionResult HandleLLMJudge(
-            BaseUnitEntity unit, string unitId, string unitName,
-            TurnState turnState, Situation situation)
-        {
-            // 이미 플랜이 있고 아직 완료되지 않았으면 — 기존 플랜 실행 (replan 경로)
-            if (turnState.Plan != null && !turnState.Plan.IsComplete)
-            {
-                // NeedsReplan 체크
-                if (turnState.Plan.NeedsReplan(situation))
-                {
-                    CaptureStrategicContextOnReplan(turnState);
-                    // 교체 전 미실행 액션의 heal/taunt 예약 해제 (일반 경로와 동일)
-                    turnState.Plan.Cancel("Replan - situation change (LLM Judge)");
-                    Log.Engine.Info($"[LLM Judge] {unitName}: Replanning due to situation change");
-                    turnState.Plan = _planner.CreatePlan(situation, turnState);
-                    Data.CompanionDialogue.AnnouncePlan(unit, turnState.Plan);
-                    TeamBlackboard.Instance.RegisterUnitPlan(unitId, turnState.Plan);
-                    CombatReportCollector.Instance.RecordPlan(turnState.Plan);
-
-                    // ★ v3.110.1: Replan 경로 Visual Overlay 갱신 누락 버그 수정 —
-                    // LLM Judge 경로에서도 replan 시 오버레이 stale 문제 발생. _pendingWeights는 이번 턴 Scorer 결과 그대로 유지.
-                    UI.LLMVisualOverlay.SetContext(unit, turnState.Plan, situation, _pendingWeights?.PriorityTarget ?? -1);
-                }
-                return ExecuteNextAction(unit, unitName, turnState, situation);
-            }
-
-            // ══════════════════════════════════════════════════
-            // Phase 0: Team Commander (라운드당 1회)
-            // ══════════════════════════════════════════════════
-            if (!_commanderStarted && !_scorerStarted && !_judgeStarted
-                && !LLMCommander.IsCommanding
-                && (Main.Settings?.EnableLLMCombatAI ?? false)
-                && (Main.Settings?.EnableLLMCommander ?? true))
-            {
-                int currentRound = Kingmaker.Game.Instance?.TurnController?.CombatRound ?? 1;
-                if (TeamBlackboard.Instance.NeedsCommanderUpdate(currentRound, situation))
-                {
-                    // 아군 Situations 수집
-                    var allySituations = new System.Collections.Generic.List<Situation>(6);
-                    allySituations.Add(situation); // 현재 유닛
-                    var party = Kingmaker.Game.Instance?.Player?.PartyAndPets;
-                    if (party != null)
-                    {
-                        foreach (var ally in party)
-                        {
-                            if (ally == null || ally == unit) continue;
-                            if (!ally.IsInCombat || ally.LifeState?.IsConscious != true) continue;
-                            // TeamBlackboard에 이미 등록된 Situation이 있으면 사용
-                            var registeredSit = TeamBlackboard.Instance.GetUnitSituation(ally.UniqueId);
-                            if (registeredSit != null)
-                                allySituations.Add(registeredSit);
-                        }
-                    }
-
-                    int enemyCount = situation.Enemies?.Count ?? 0;
-                    if (enemyCount > 0 && allySituations.Count > 0)
-                    {
-                        _commanderStarted = true;
-                        _commanderResult = null;
-                        MachineSpirit.CoroutineRunner.Start(LLMCommander.Command(
-                            allySituations, TeamBlackboard.Instance, enemyCount,
-                            result => _commanderResult = result));
-
-                        Log.Engine.Info($"[LLM Commander] {unitName}: Started team commander (round={currentRound}, allies={allySituations.Count})");
-                        return ExecutionResult.Waiting("LLM Commander analyzing");
-                    }
-                    else
-                    {
-                        // 적 없음 — Commander 스킵
-                        TeamBlackboard.Instance.SetCommanderDirective(new CommanderDirective(), currentRound, situation);
-                    }
-                }
-            }
-
-            // Commander 응답 대기
-            if (_commanderStarted && LLMCommander.IsCommanding)
-            {
-                return ExecutionResult.Waiting("LLM Commander processing");
-            }
-
-            // Commander 완료 → 결과 저장
-            if (_commanderStarted && !LLMCommander.IsCommanding)
-            {
-                _commanderStarted = false;
-                int currentRound = Kingmaker.Game.Instance?.TurnController?.CombatRound ?? 1;
-                var directive = _commanderResult ?? new CommanderDirective();
-                TeamBlackboard.Instance.SetCommanderDirective(directive, currentRound, situation);
-                Log.Engine.Info($"[LLM Commander] {unitName}: {directive} ({LLMCommander.LastCommanderTimeMs}ms)");
-            }
-
-            // ══════════════════════════════════════════════════
-            // Phase 1: LLM Scorer 시작 — 전투 상태 → 가중치 JSON
-            // ★ v3.82.0: 캐시 → Pre-compute → LLM 호출 순서
-            // ══════════════════════════════════════════════════
-            if (!_scorerStarted && !_judgeStarted && !LLMJudge.IsJudging && !LLMScorer.IsScoring)
-            {
-                var scorerRole = Analysis.RoleDetector.GetEffectiveRole(unit);
-                int enemyCount = situation.Enemies?.Count ?? 0;
-
-                // ★ v3.82.0: Pre-computed 결과 확인 (적 턴 동안 미리 계산)
-                if (LLMPreCompute.TryGetPreComputed(unit.UniqueId, out var preWeights))
-                {
-                    _scorerStarted = true;
-                    _pendingWeights = preWeights;
-                    Log.Engine.Info($"[LLM Scorer] {unitName}: Pre-computed hit ({preWeights})");
-                    // Phase 2 스킵 → Phase 3으로 바로 진행 (다음 프레임)
-                }
-                // ★ v3.82.0: Semantic cache 확인
-                else
-                {
-                    var cacheHash = LLMScorerCache.ComputeHash(situation, scorerRole);
-                    if (LLMScorerCache.TryGet(cacheHash, out var cachedWeights))
-                    {
-                        _scorerStarted = true;
-                        _pendingWeights = cachedWeights;
-                        Log.Engine.Info($"[LLM Scorer] {unitName}: Cache hit (hash={cacheHash}, {cachedWeights})");
-                    }
-                    else
-                    {
-                        // Cache miss → 일반 LLM 호출
-                        _scorerStarted = true;
-                        _pendingWeights = null;
-                        _lastScorerCacheHash = cacheHash; // ★ 응답 후 캐시 저장용
-
-                        MachineSpirit.CoroutineRunner.Start(LLMScorer.Score(
-                            situation, scorerRole.ToString(), enemyCount,
-                            weights =>
-                            {
-                                _pendingWeights = weights;
-                                // ★ v3.82.0: 결과를 캐시에 저장
-                                if (weights != null)
-                                    LLMScorerCache.Store(_lastScorerCacheHash, weights);
-                            }));
-
-                        Log.Engine.Info($"[LLM Scorer] {unitName}: Started scoring (enemies={enemyCount})");
-                        UI.LLMCombatPanel.ShowAnalyzing(unitName, scorerRole.ToString());
-
-                        return ExecutionResult.Waiting("LLM Scorer analyzing");
-                    }
-                }
-            }
-
-            // ══════════════════════════════════════════════════
-            // Phase 2: Scorer 응답 대기
-            // ══════════════════════════════════════════════════
-            if (LLMScorer.IsScoring)
-            {
-                return ExecutionResult.Waiting("LLM Scorer processing");
-            }
-
-            // Scorer 완료 — 결과 소비 (콜백 누락 안전장치)
-            if (_pendingWeights == null && _scorerStarted && !LLMScorer.IsScoring)
-            {
-                _pendingWeights = LLMScorer.ConsumeResult();
-            }
-
-            // ══════════════════════════════════════════════════
-            // Phase 3: 후보 생성 + Judge + 실행
-            // ══════════════════════════════════════════════════
-            if (!_judgeStarted && !LLMJudge.IsJudging)
-            {
-                if (turnState.IsStuckAtPlanStart(CombatAPI.GetCurrentAP(unit)))
-                {
-                    Log.Engine.Warn($"[LLM Judge] {unitName}: Ending turn — {turnState.StagnantPlanCount} stagnant plans");
-                    return ExecutionResult.EndTurn("Stagnant AP - no progress");
-                }
-
-                // 후보 플랜 생성 (동기) — ScorerWeights 전달
-                var role = Analysis.RoleDetector.GetEffectiveRole(unit);
-                var weights = _pendingWeights ?? new ScorerWeights();
-                Log.Engine.Info($"[LLM Scorer] {unitName}: Weights={weights} ({LLMScorer.LastScorerTimeMs}ms)");
-
-                _pendingCandidates = CandidatePlanGenerator.Generate(
-                    situation, turnState, _planner, role, weights);
-
-                if (_pendingCandidates == null || _pendingCandidates.Count <= 1)
-                {
-                    // 후보 1개 이하 — Judge 불필요
-                    if (_pendingCandidates != null && _pendingCandidates.Count == 1)
-                    {
-                        var single = _pendingCandidates[0];
-                        turnState.Plan = single.Plan;
-                        string singleStratLabel = single.Strategy != null
-                            ? single.Strategy.Sequence.ToString()
-                            : single.Plan?.Priority.ToString() ?? "Unknown";
-                        Log.Engine.Info($"[LLM Judge] {unitName}: Single candidate — using directly ({singleStratLabel})");
-
-                        // 패널에 결과 표시 — single candidate라 Judge 호출 없음.
-                        // narration: Scorer.Reasoning 우선 사용 (LLM의 진짜 의도)
-                        // 없으면 템플릿 폴백
-                        string weightsTag = weights.IsDefault ? "Script" : "AI";
-                        string singleNarration = !string.IsNullOrEmpty(weights?.Reasoning)
-                            ? weights.Reasoning
-                            : $"Only one viable strategy — direct execution of {singleStratLabel}.";
-                        Log.Engine.Info($"[LLM Scorer] {unitName}: Narration: {singleNarration}");
-                        UI.LLMCombatPanel.ShowResult(unitName, role.ToString(),
-                            weightsTag, "Plan A",
-                            single.Summary ?? singleStratLabel,
-                            (float)LLMScorer.LastScorerTimeMs / 1000f,
-                            singleNarration);
-
-                        TeamBlackboard.Instance.RegisterUnitPlan(unitId, turnState.Plan);
-                        CombatReportCollector.Instance.RecordPlan(turnState.Plan);
-                        Data.CompanionDialogue.AnnouncePlan(unit, turnState.Plan);
-
-                        // ★ v3.109.0: 시각 오버레이 갱신 (단일 후보 경로)
-                        UI.LLMVisualOverlay.SetContext(unit, turnState.Plan, situation, weights?.PriorityTarget ?? -1);
-
-                        // ★ v3.82.0: Training data context 저장 (v3.84.0: opt-in via Debug tab)
-                        if (Main.Settings.EnableTrainingDataCollection)
-                            StoreTrainingContext(turnState, unit, situation, role.ToString(), weights, single.Summary ?? singleStratLabel);
-
-                        // ★ v3.110.4: best-turn weights 선정 — 단일 후보 경로도 기록 (이전 누락).
-                        TryUpdateBestCombatWeights(weights, single.Strategy);
-
-                        _pendingCandidates = null;
-                        return ExecuteNextAction(unit, unitName, turnState, situation);
-                    }
-
-                    // 0개 — 일반 플래너 폴백
-                    Log.Engine.Info($"[LLM Judge] {unitName}: No candidates — falling back to normal planner");
-                    _pendingCandidates = null;
-                    return FallbackToNormalPlan(unit, unitId, unitName, turnState, situation);
-                }
-
-                // Judge 코루틴 시작 (Confidence 버전)
-                _judgeResult = -1;
-                _judgeConfidence = default;
-                _judgeStarted = true;
-                MachineSpirit.CoroutineRunner.Start(LLMJudge.JudgeWithConfidence(
-                    _pendingCandidates, situation,
-                    role.ToString(),
-                    conf =>
-                    {
-                        _judgeConfidence = conf;
-                        _judgeResult = conf.PreferredIndex;
-                    }));
-
-                Log.Engine.Info($"[LLM Judge] {unitName}: Started judging {_pendingCandidates.Count} candidates (confidence mode)");
-                UI.LLMCombatPanel.ShowEvaluating(unitName, _pendingCandidates.Count);
-
-                return ExecutionResult.Waiting("LLM Judge deciding");
-            }
-
-            // Phase 4: Judge 응답 대기
-            if (LLMJudge.IsJudging)
-            {
-                return ExecutionResult.Waiting("LLM Judge processing");
-            }
-
-            // Phase 5: Judge 응답 수신 — 신뢰도 블렌딩 또는 단일 선택
-            _judgeStarted = false;
-            int selected = _judgeResult >= 0 ? _judgeResult : 0;
-
-            if (_pendingCandidates != null && selected < _pendingCandidates.Count)
-            {
-                // ★ Fuzzy Confidence Blending — sweet spot 0.70~0.95:
-                // - 0.95+: 거의 확정 → 우세 플랜 단독 사용 (블렌딩 의미 없음)
-                // - 0.70~0.95: 적정 블렌딩 — LLM 의도 살리되 기본값으로 살짝 보정
-                // - 0.70 미만: LLM이 확신 없음 → 우세 플랜 단독 사용
-                //   (이전: 0.60에서도 블렌딩 → 가중치 희석 → EndTurn 양산 문제)
-                float dominantRatio = (_judgeConfidence.IsValid && _judgeConfidence.Ratios != null
-                    && _judgeConfidence.Ratios.Length > _judgeConfidence.PreferredIndex)
-                    ? _judgeConfidence.Ratios[_judgeConfidence.PreferredIndex]
-                    : 1f;
-
-                bool shouldBlend = _judgeConfidence.IsValid
-                    && _judgeConfidence.Ratios != null
-                    && _judgeConfidence.Ratios.Length >= 2
-                    && _pendingCandidates.Count >= 2
-                    && dominantRatio >= 0.70f
-                    && dominantRatio < 0.95f
-                    && _pendingWeights != null && !_pendingWeights.IsDefault;
-
-                TurnPlan finalPlan;
-                TurnStrategy finalStrategy;
-                string finalSummary;
-                string blendLabel;
-
-                if (shouldBlend)
-                {
-                    float ratioA = _judgeConfidence.Ratios.Length > 0 ? _judgeConfidence.Ratios[0] : 0.5f;
-                    float ratioB = _judgeConfidence.Ratios.Length > 1 ? _judgeConfidence.Ratios[1] : 0.5f;
-
-                    // Plan A = LLM weights, Plan B = baseline (default weights)
-                    var blendedWeights = ScorerWeights.Blend(_pendingWeights, new ScorerWeights(), ratioA, ratioB);
-
-                    Log.Engine.Info($"[LLM Judge] {unitName}: Blending weights A:{ratioA:F2} B:{ratioB:F2} → {blendedWeights}");
-
-                    // 블렌딩된 가중치로 최종 플랜 생성
-                    var blendedCandidates = CandidatePlanGenerator.Generate(
-                        situation, turnState, _planner,
-                        Analysis.RoleDetector.GetEffectiveRole(unit), blendedWeights, 1);
-
-                    if (blendedCandidates != null && blendedCandidates.Count > 0)
-                    {
-                        var blended = blendedCandidates[0];
-                        finalPlan = blended.Plan;
-                        finalStrategy = blended.Strategy;
-                        finalSummary = blended.Summary;
-                        blendLabel = $"Blended A:{ratioA:F2},B:{ratioB:F2}";
-                    }
-                    else
-                    {
-                        // 블렌딩 플랜 생성 실패 → 원래 선택으로 폴백
-                        var chosen = _pendingCandidates[selected];
-                        finalPlan = chosen.Plan;
-                        finalStrategy = chosen.Strategy;
-                        finalSummary = chosen.Summary;
-                        blendLabel = $"Plan {(char)('A' + selected)} (blend failed)";
-                    }
-                }
-                else
-                {
-                    // 블렌딩 불필요 — 단일 선택 (기존 동작)
-                    var chosen = _pendingCandidates[selected];
-                    finalPlan = chosen.Plan;
-                    finalStrategy = chosen.Strategy;
-                    finalSummary = chosen.Summary;
-                    blendLabel = $"Plan {(char)('A' + selected)}";
-                }
-
-                turnState.Plan = finalPlan;
-
-                string strategyLabel = finalStrategy != null
-                    ? finalStrategy.Sequence.ToString()
-                    : finalPlan?.Priority.ToString() ?? "Unknown";
-                Log.Engine.Info($"[LLM Judge] {unitName}: {blendLabel} " +
-                    $"({strategyLabel}, scorer={LLMScorer.LastScorerTimeMs}ms, judge={LLMJudge.LastJudgeTimeMs}ms)");
-                Log.Engine.Info($"[LLM Judge] {unitName}: {finalSummary}");
-
-                // LLMCombatPanel: 결과 표시
-                {
-                    var panelRole = Analysis.RoleDetector.GetEffectiveRole(unit);
-                    string archetypeTag = shouldBlend ? "AI Blended" : "AI";
-                    float totalTimeSec = (LLMScorer.LastScorerTimeMs + LLMJudge.LastJudgeTimeMs) / 1000f;
-                    UI.LLMCombatPanel.ShowResult(unitName, panelRole.ToString(),
-                        archetypeTag, blendLabel, finalSummary, totalTimeSec,
-                        _judgeConfidence.Narration);
-                }
-
-                _pendingCandidates = null;
-
-                // 플랜 등록
-                TeamBlackboard.Instance.RegisterUnitPlan(unitId, turnState.Plan);
-                CombatReportCollector.Instance.RecordPlan(turnState.Plan);
-                Data.CompanionDialogue.AnnouncePlan(unit, turnState.Plan);
-
-                // ★ v3.109.0: 시각 오버레이 갱신 (Judge 경로)
-                UI.LLMVisualOverlay.SetContext(unit, turnState.Plan, situation, _pendingWeights?.PriorityTarget ?? -1);
-
-                // Tactical Narrator
-                Diagnostics.TacticalNarrator.Narrate(unit, turnState.Plan, situation, finalStrategy);
-
-                // Machine Spirit feed
-                if (CompanionAI_v3.MachineSpirit.MachineSpirit.IsActive)
-                {
-                    string summary = $"Plan (LLM Scorer+Judge): {turnState.Plan.Priority}, Actions: {turnState.Plan.RemainingActionCount}";
-                    CompanionAI_v3.MachineSpirit.GameEventCollector.AddTurnPlanSummary(unitName, summary);
-                }
-
-                // ★ v3.82.0: Training data context 저장 (v3.84.0: opt-in via Debug tab)
-                if (Main.Settings.EnableTrainingDataCollection)
-                {
-                    var trainRole = Analysis.RoleDetector.GetEffectiveRole(unit);
-                    StoreTrainingContext(turnState, unit, situation, trainRole.ToString(), _pendingWeights, finalSummary);
-                }
-
-                // ★ v3.110.4: Tactical Memory — best-turn weights 선정으로 변경.
-                // 이전에는 마지막 non-default weights를 유지했으나, 후반 cleanup 턴이 덮어써서 학습 신호 왜곡.
-                TryUpdateBestCombatWeights(_pendingWeights, finalStrategy);
-
-                return ExecuteNextAction(unit, unitName, turnState, situation);
-            }
-
-            // Judge 결과 유효하지 않음 — 일반 플래너 폴백
-            Log.Engine.Warn($"[LLM Judge] {unitName}: Invalid judge result ({_judgeResult}) — falling back to normal planner");
-            _pendingCandidates = null;
-            return FallbackToNormalPlan(unit, unitId, unitName, turnState, situation);
-        }
-
-        /// <summary>
-        /// ★ Phase 3: LLM Judge 실패 시 일반 TurnPlanner 경로로 폴백
-        /// </summary>
-        private ExecutionResult FallbackToNormalPlan(
-            BaseUnitEntity unit, string unitId, string unitName,
-            TurnState turnState, Situation situation)
-        {
-            _profilerStopwatch.Restart();
-
-            turnState.Plan = _planner.CreatePlan(situation, turnState);
-            Data.CompanionDialogue.AnnouncePlan(unit, turnState.Plan);
-            TeamBlackboard.Instance.RegisterUnitPlan(unitId, turnState.Plan);
-            CombatReportCollector.Instance.RecordPlan(turnState.Plan);
-
-            var narratorStrategy = turnState.GetContext<TurnStrategy>(
-                StrategicContextKeys.TurnStrategyKey, default(TurnStrategy));
-            Diagnostics.TacticalNarrator.Narrate(unit, turnState.Plan, situation, narratorStrategy);
-
-            if (CompanionAI_v3.MachineSpirit.MachineSpirit.IsActive)
-            {
-                string summary = $"Plan: {turnState.Plan.Priority}, Actions: {turnState.Plan.RemainingActionCount}";
-                CompanionAI_v3.MachineSpirit.GameEventCollector.AddTurnPlanSummary(unitName, summary);
-            }
-
-            _profilerStopwatch.Stop();
-            _totalPlanMs += _profilerStopwatch.ElapsedMilliseconds;
-
-            return ExecuteNextAction(unit, unitName, turnState, situation);
-        }
-
-        /// <summary>
-        /// ★ LLM Scorer + Judge 상태 초기화
-        /// </summary>
-        private static void ResetLLMJudgeState()
-        {
-            _judgeStarted = false;
-            _judgeResult = -1;
-            _judgeConfidence = default;
-            _pendingCandidates = null;
-            LLMJudge.Reset();
-
-            // ★ LLM Scorer 상태 초기화
-            _scorerStarted = false;
-            _pendingWeights = null;
-            _lastScorerCacheHash = 0;
-            LLMScorer.Reset();
-            TargetScorer.ClearActiveTurnState();
-
-            // ★ Commander 상태 초기화
-            _commanderStarted = false;
-            _commanderResult = null;
-            LLMCommander.Reset();
-        }
-
-        /// <summary>
-        /// ★ v3.110.4: 전투 턴별 best-turn score로 dominant weights 선정.
-        /// 이전 (~v3.110.3): 마지막 non-default turn weights → 후반 cleanup 턴 편향 문제.
-        /// 현재: ExpectedKills + ExpectedTotalDamage 기반 turn score, 최고 점수 턴의 weights를 dominant로.
-        /// 공식은 CandidatePlanGenerator의 utility 공식과 동일 (일관성).
-        /// TacticalMemory에 기록되는 "이 적 구성에 효과적이었던 weights" 학습 신호를 의미 있게 만듦.
-        /// </summary>
-        private static void TryUpdateBestCombatWeights(ScorerWeights weights, TurnStrategy strategy)
-        {
-            if (weights == null || weights.IsDefault) return;
-
-            float turnScore = 100f;
-            if (strategy != null)
-            {
-                if (strategy.ExpectedKills > 0) turnScore += strategy.ExpectedKills * 40f;
-                turnScore += strategy.ExpectedTotalDamage * 0.1f;
-            }
-
-            if (turnScore > _combatBestTurnScore)
-            {
-                _combatBestTurnScore = turnScore;
-                _combatDominantWeights = weights;
-                Log.Engine.Debug($"[TacticalMemory] Best-turn weights updated: score={turnScore:F0} {weights}");
-            }
-        }
-
-        /// <summary>
-        /// ★ v3.82.0: Training data context를 TurnState에 저장.
-        /// OnTurnEnd에서 TrainingDataCollector.RecordTurn() 호출 시 사용.
-        /// </summary>
-        private static void StoreTrainingContext(
-            TurnState turnState, Kingmaker.EntitySystem.Entities.BaseUnitEntity unit,
-            Situation situation, string roleName, ScorerWeights weights, string planSummary)
-        {
-            if (turnState == null) return;
-
-            try
-            {
-                string compactState = CompactBattlefieldEncoder.Encode(unit, situation, roleName);
-                turnState.SetContext(StrategicContextKeys.TrainingCompactState, compactState);
-                turnState.SetContext(StrategicContextKeys.TrainingRole, roleName);
-                turnState.SetContext(StrategicContextKeys.TrainingPlanSummary, planSummary ?? "");
-                // ScorerWeights를 전용 훈련 키로도 저장 (replan에서 LLM_ScorerWeights가 덮어써질 수 있으므로)
-                if (weights != null)
-                    turnState.SetContext("TrainingWeights", weights);
-            }
-            catch (System.Exception ex)
-            {
-                Log.Engine.Error(ex, $"[TrainingData] StoreTrainingContext failed");
-            }
         }
 
         #endregion
@@ -1043,34 +518,7 @@ namespace CompanionAI_v3.Core
                 {
                     Log.Engine.Info($"[Orchestrator] Round changed: {_lastProcessedRound} → {currentRound}");
 
-                    // ★ v3.20.0: [CombatReport] 전투 최초 시작 감지
-                    if (_lastProcessedRound == -1)
-                    {
-                        CombatReportCollector.Instance.OnCombatStart();
-
-                        // ★ Tactical Memory: 전투 시작 시 유사 적 구성 기억 회상
-                        if (Main.Settings?.EnableTacticalMemory ?? true)
-                        {
-                            try
-                            {
-                                var enemies = GetCombatEnemiesForMemory();
-                                if (enemies != null && enemies.Count > 0)
-                                {
-                                    var memories = TacticalMemory.Recall(enemies, 2);
-                                    if (memories.Count > 0)
-                                    {
-                                        string memoryContext = TacticalMemory.FormatForPrompt(memories);
-                                        TeamBlackboard.Instance.TacticalMemoryContext = memoryContext;
-                                        Log.Engine.Info($"[TacticalMemory] Recalled {memories.Count} memories for this combat");
-                                    }
-                                }
-                            }
-                            catch (Exception ex)
-                            {
-                                Log.Engine.Error(ex, $"[TacticalMemory] Recall failed");
-                            }
-                        }
-                    }
+                    if (_lastProcessedRound == -1) CombatReportCollector.Instance.OnCombatStart();
 
                     TeamBlackboard.Instance.OnRoundStart(currentRound);
                     _lastProcessedRound = currentRound;
@@ -1593,11 +1041,11 @@ namespace CompanionAI_v3.Core
             // 중단됐던 턴은 시작 이벤트 없이 이어진다. 그 사이 위치와 전황이 바뀌었으므로 캐시와 남은 계획을 버린다.
             ClearTurnCaches();
             foreach (var resumed in _turnStates.Values) DiscardStalePlan(resumed);
+            _llmFlow.ResetTurn();   // 중단 전 상황에 대해 묻던 답과 세워 둔 후보도 버린다
 
-            // 우리가 조종하지 않는 유닛의 추가 턴은 LLM 상태와 제한 시간을 건드린 적이 없다.
+            // 우리가 조종하지 않는 유닛의 추가 턴은 제한 시간을 건드린 적이 없다.
             if (!ShouldControl(unit)) return;
 
-            ResetLLMJudgeState();
             // 중단된 우리 유닛의 턴이 남아 있으면 연장한 제한 시간을 유지한다.
             if (_turnStates.Count == 0) RestoreAiTimeout();
         }
@@ -1623,8 +1071,7 @@ namespace CompanionAI_v3.Core
             AbilityUsageTracker.ClearForUnit(unitId);
             Data.CompanionDialogue.ClearForUnit(unitId);  // ★ v3.9.32: AI Speech 대사 기록 초기화
 
-            // ★ Phase 3: LLM Judge 상태 초기화
-            ResetLLMJudgeState();
+            _llmFlow.ResetTurn();
 
             // ★ v3.5.00: 킬 스냅샷 초기화
             _executor.ClearSnapshots();
@@ -1699,6 +1146,7 @@ namespace CompanionAI_v3.Core
                 _turnStates.Remove(unitId);
             }
             _suspendedTurnStates.Remove(unitId);
+            _llmFlow.ResetTurn();
 
             // ★ v3.9.02: 게임 AI 타임아웃 복원
             RestoreAiTimeout();
@@ -1723,7 +1171,8 @@ namespace CompanionAI_v3.Core
                 unit.CharacterName,
                 state.GetContext<string>(StrategicContextKeys.TrainingRole, "Unknown"),
                 trainingCompact,
-                state.GetContext<ScorerWeights>("TrainingWeights"),
+                state.GetContext<ScorerWeights>(StrategicContextKeys.TrainingWeights),
+                state.GetContext<int>(StrategicContextKeys.TrainingPriorityIndex, -1),
                 state.GetContext<string>(StrategicContextKeys.TrainingPlanSummary, ""),
                 state);
         }
@@ -1735,29 +1184,12 @@ namespace CompanionAI_v3.Core
         {
             Log.Engine.Info($"[Orchestrator] Combat ended ({outcome}) - clearing all turn states");
 
-            // Tactical Memory: 전투 결과 기록 — Clear() 이전에 수행해야 데이터가 살아있음
-            try
+            // TeamBlackboard.Clear() 보다 먼저 해야 이번 전투의 적 명단이 남아 있다
+            if (outcome != CombatOutcome.Aborted && Main.Settings.EnableTacticalMemory)
             {
-                if (outcome != CombatOutcome.Aborted
-                    && (Main.Settings?.EnableTacticalMemory ?? true)
-                    && _combatDominantWeights != null && !_combatDominantWeights.IsDefault)
-                {
-                    var enemies = GetCombatEnemiesForMemory();
-                    if (enemies != null && enemies.Count > 0)
-                    {
-                        float finalTeamHP = TeamBlackboard.Instance.AverageAllyHP;
-                        int rounds = _lastProcessedRound > 0 ? _lastProcessedRound : 1;
-                        TacticalMemory.RecordCombatEnd(enemies, _combatDominantWeights,
-                            outcome == CombatOutcome.Victory, rounds, finalTeamHP);
-                    }
-                }
+                TacticalMemory.RecordCombatEnd(TeamBlackboard.Instance.EnemiesSeen, _llmFlow.BestCombatWeights,
+                    outcome == CombatOutcome.Victory, Math.Max(1, _lastProcessedRound), TeamBlackboard.Instance.AverageAllyHP);
             }
-            catch (Exception ex)
-            {
-                Log.Engine.Error(ex, $"[TacticalMemory] Record failed");
-            }
-            _combatDominantWeights = null;
-            _combatBestTurnScore = 0f;
 
             CombatReportCollector.Instance.OnCombatEnd(outcome.ToString());
             // 전투를 끝낸 턴에는 턴 종료 신호가 오지 않는다
@@ -1780,12 +1212,7 @@ namespace CompanionAI_v3.Core
             // ★ v3.9.32: AI Speech 상태 정리
             Data.CompanionDialogue.ClearAll();
 
-            // ★ Phase 3: LLM Judge 상태 정리
-            ResetLLMJudgeState();
-
-            // ★ v3.82.0: LLM Scorer 캐시 + Pre-compute 정리
-            LLMScorerCache.Clear();
-            LLMPreCompute.Clear();
+            _llmFlow.ResetCombat();
 
             // ★ v3.8.48: 리플렉션 캐시 정리
             GameInterface.CustomBehaviourTreePatch.ClearTreeCache();
@@ -1804,23 +1231,6 @@ namespace CompanionAI_v3.Core
         }
 
         #endregion
-
-        /// <summary>★ Tactical Memory용: 전투 중 적 리스트 수집 (TeamBlackboard Situations에서)</summary>
-        private static System.Collections.Generic.List<BaseUnitEntity> GetCombatEnemiesForMemory()
-        {
-            // 등록된 Situation 중 하나에서 적 리스트를 가져옴
-            var party = Game.Instance?.Player?.PartyAndPets;
-            if (party == null) return null;
-
-            foreach (var unit in party)
-            {
-                if (unit == null) continue;
-                var sit = TeamBlackboard.Instance.GetUnitSituation(unit.UniqueId);
-                if (sit?.Enemies != null && sit.Enemies.Count > 0)
-                    return sit.Enemies;
-            }
-            return null;
-        }
 
         #region Utility
 

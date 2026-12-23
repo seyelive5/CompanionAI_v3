@@ -379,9 +379,9 @@ namespace CompanionAI_v3.Planning.Planners
 
             // ★ 상황 판단: Cautious vs Confident
             bool wantCautious;
-            if (situation.IsHPLow)
+            if (situation.IsHPLow || situation.PlansDefensively)
             {
-                // HP 50% 미만 → 방어 우선
+                // HP 50% 미만이거나 LLM 이 방어를 우선하라고 함
                 wantCautious = true;
             }
             else if (situation.NearestEnemyDistance > 0f && situation.NearestEnemyDistance <= 2f && !preferOffensive)
@@ -778,8 +778,10 @@ namespace CompanionAI_v3.Planning.Planners
                 float cost = CombatAPI.GetEffectiveAPCost(heroic);
                 if (cost > remainingAP) continue;
 
+                // 사용 기록은 실행에 성공했을 때 남는다(TurnOrchestrator). 계획 단계에서 남기면, 버린 계획 때문에
+                // 이번 턴 내내 쓰지 못하게 된다.
                 if (AbilityDatabase.IsSingleUse(heroic) &&
-                    AbilityUsageTracker.WasUsedRecently(unitId, heroic, 6000))
+                    (AbilityUsageTracker.WasUsedRecently(unitId, heroic, 6000) || AbilityUsageTracker.HasFailedRecently(unitId, heroic)))
                 {
                     continue;
                 }
@@ -791,7 +793,6 @@ namespace CompanionAI_v3.Planning.Planners
                 var action = BuildUltimateAction(heroic, situation, cost, roleName, "Heroic Act");
                 if (action != null)
                 {
-                    AbilityUsageTracker.MarkUsed(unitId, heroic);
                     remainingAP -= cost;
                     plannedBuffGuids?.Add(heroicGuid);  // dedup 등록
                     return action;
@@ -1528,8 +1529,8 @@ namespace CompanionAI_v3.Planning.Planners
         {
             if (ability == null) return false;
 
-            // ★ v3.8.61: String 매칭 제거 → AbilityDatabase API 전용
-            // "heal" → IsHealing(), "endure" → IsDefensiveStance (Endure에 플래그 추가됨)
+            if (situation.PlansDefensively && AbilityDatabase.IsDefensiveStance(ability)) return true;
+
             if (situation.IsHPCritical)
             {
                 if (AbilityDatabase.IsHealing(ability) ||
@@ -1549,12 +1550,15 @@ namespace CompanionAI_v3.Planning.Planners
 
         public static bool CanAffordBuffWithReservation(float buffCost, float remainingAP, float reservedAP, bool isEssential)
         {
-            // ★ v3.8.38: 0 코스트 능력은 항상 허용 (WarhammerFreeUltimateBuff 궁극기 등)
+            // 0 코스트 능력은 항상 허용 (WarhammerFreeUltimateBuff 궁극기 등)
             if (buffCost <= 0f)
                 return true;
 
             if (isEssential)
                 return buffCost <= remainingAP;
+
+            if (TargetScorer.GetActiveScorerWeights()?.DiscouragesBuffs == true)
+                return false;
 
             return buffCost <= (remainingAP - reservedAP);
         }

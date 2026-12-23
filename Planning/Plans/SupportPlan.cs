@@ -87,7 +87,7 @@ namespace CompanionAI_v3.Planning.Plans
             int userHealSetting = situation.CharacterSettings?.HealAtHPPercent ?? 50;
             // 사용자 설정값 기반 + Curve 연속 보정 (~-21 ~ +15)
             float confidenceModifier = (defenseNeed - 1.0f) * 30f;
-            float healThreshold = Math.Max(20f, Math.Min(80f, userHealSetting + confidenceModifier));
+            float healThreshold = HealPlanner.ApplyLLMHealPriority(Math.Max(20f, Math.Min(80f, userHealSetting + confidenceModifier)));
 
             var woundedAlly = TeamBlackboard.Instance.GetMostWoundedAlly();
             if (woundedAlly == null || CombatCache.GetHPPercent(woundedAlly) >= healThreshold)

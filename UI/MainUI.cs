@@ -679,7 +679,7 @@ namespace CompanionAI_v3.UI
             GUILayout.Label($"<color={UIStyles.Gold}>{L("LLMCombatAIStats")}</color>", UIStyles.SubHeader);
             UIStyles.Space(UIStyles.SpaceXS);
 
-            long lastTime = Planning.LLM.LLMJudge.LastJudgeTimeMs;
+            long lastTime = Planning.LLM.LLMDiagnostics.CombatLastResponseMs;
             if (lastTime > 0)
             {
                 GUILayout.Label($"<color={UIStyles.TextLight}>{L("LLMCombatAILastTime")}: <color={UIStyles.Gold}>{lastTime}ms</color></color>", UIStyles.Label);

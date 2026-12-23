@@ -51,10 +51,13 @@ namespace CompanionAI_v3.Planning.Plans
         protected bool IsAbilityExcluded(AbilityData ability, HashSet<string> excludeAbilityGuids)
             => AttackPlanner.IsAbilityExcluded(ability, excludeAbilityGuids);
 
-        // ★ v3.1.16: AOE 공격 계획 (모든 Role에서 사용 가능)
-        // ★ v3.117.19: effectiveCasterPosition 추가 — 이동 후 cast 가 plan 됐을 때 destination 기준 검사
+        // 아래 광역 공격은 LLM 이 광역을 아끼라고 했고 단일 공격이 있으면 건너뛴다 (ShouldHoldAoE).
+        // 제자리 광역(PlanSelfTargetedAoE)은 칼춤처럼 근접 클래스의 주 공격이라 빼 두었다.
+
+        /// <param name="effectiveCasterPosition">이동한 뒤에 쏠 계획이면 그 자리. 이 위치 기준으로 검사한다.</param>
         protected PlannedAction PlanAoEAttack(Situation situation, ref float remainingAP, UnityEngine.Vector3? effectiveCasterPosition = null)
-            => AttackPlanner.PlanAoEAttack(situation, ref remainingAP, RoleName, effectiveCasterPosition);
+            => TargetScorer.ShouldHoldAoE(situation, effectiveCasterPosition) ? null
+                : AttackPlanner.PlanAoEAttack(situation, ref remainingAP, RoleName, effectiveCasterPosition);
 
         /// <summary>제자리 광역 공격. 앞서 계획한 이동이 있으면 옮겨 간 자리에서 맞는 적을 센다.</summary>
         protected PlannedAction PlanSelfTargetedAoE(List<PlannedAction> actions, Situation situation, ref float remainingAP)
@@ -63,17 +66,20 @@ namespace CompanionAI_v3.Planning.Plans
         /// <summary>★ v3.8.96: 유닛 타겟 AoE 공격 계획 (Burst/Scatter/기타 모든 유닛 타겟 AoE)
         /// Phase 4.3(Self), 4.3b(Melee), 4.4(Point)에서 처리하지 않는 나머지 모든 AoE</summary>
         protected PlannedAction PlanUnitTargetedAoE(Situation situation, ref float remainingAP, UnityEngine.Vector3? effectiveCasterPosition = null)
-            => AttackPlanner.PlanUnitTargetedAoEAttack(situation, ref remainingAP, RoleName, effectiveCasterPosition);
+            => TargetScorer.ShouldHoldAoE(situation, effectiveCasterPosition) ? null
+                : AttackPlanner.PlanUnitTargetedAoEAttack(situation, ref remainingAP, RoleName, effectiveCasterPosition);
 
         /// <summary>★ v3.9.08: AoE 재배치 — 아군 피격으로 AoE 차단 시 이동 후 AoE 시전</summary>
         protected (PlannedAction move, PlannedAction aoE) PlanAoEWithReposition(
             Situation situation, ref float remainingAP, ref float remainingMP)
-            => AttackPlanner.PlanAoEWithReposition(situation, ref remainingAP, ref remainingMP, RoleName);
+            => TargetScorer.ShouldHoldAoE(situation) ? (null, null)
+                : AttackPlanner.PlanAoEWithReposition(situation, ref remainingAP, ref remainingMP, RoleName);
 
         /// ★ v3.8.50: 근접 AOE 계획 (유닛 타겟 근접 스플래시)
         protected PlannedAction PlanMeleeAoE(Situation situation, ref float remainingAP)
         {
-            // ★ v3.8.78: LINQ → CollectionHelper (0 할당)
+            if (TargetScorer.ShouldHoldAoE(situation)) return null;
+
             // AvailableAttacks에서 근접 AOE 검색
             CollectionHelper.FillWhere(situation.AvailableAttacks, _tempAbilities,
                 a => CombatAPI.IsMeleeAoEAbility(a));

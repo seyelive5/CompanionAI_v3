@@ -31,6 +31,7 @@ namespace CompanionAI_v3.Diagnostics
             string unitName, string role,
             string compactState,
             ScorerWeights weights,
+            int priorityIndex,   // compactState 의 E 라인 번호. 모델이 배울 답의 형식과 같다
             string planSummary,
             TurnState turnState)
         {
@@ -50,7 +51,7 @@ namespace CompanionAI_v3.Diagnostics
                     {
                         aoe_weight = weights.AoEWeight,
                         focus_fire = weights.FocusFire,
-                        priority_target = weights.PriorityTarget,
+                        priority_target = priorityIndex,
                         heal_priority = weights.HealPriority,
                         buff_priority = weights.BuffPriority,
                         defensive_stance = weights.DefensiveStance

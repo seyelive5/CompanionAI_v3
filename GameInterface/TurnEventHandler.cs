@@ -73,10 +73,6 @@ namespace CompanionAI_v3.GameInterface
             // 우리가 제어하는 유닛인지 확인
             if (!TurnOrchestrator.Instance.ShouldControl(unit))
             {
-                // ★ v3.82.0: 적/비제어 유닛 턴 → LLM Scorer pre-compute 시도
-                // 다음 아군 턴을 위해 LLM 스코어링(가중치)을 미리 계산
-                try { Planning.LLM.LLMPreCompute.TryStartPreCompute(); }
-                catch (System.Exception ex) { Log.Engine.Error(ex, $"[TurnEventHandler] PreCompute failed"); }
                 return;
             }
 
@@ -209,7 +205,6 @@ namespace CompanionAI_v3.GameInterface
             CombatAPI.ClearPatternCache();
             BattlefieldGrid.Instance.Clear();
             MovementAPI.ClearApproachPathCache();
-            Planning.LLM.LLMScorer.Reset();   // 점수를 매기던 중에 끝난 경우의 잠금 해제
         }
 
         private static void AnnounceVictory()
@@ -248,10 +243,6 @@ namespace CompanionAI_v3.GameInterface
             //   (게임 crash, save/load, 비정상 종료 등)에서 stale cache 방지.
             //   정상 흐름에서는 OnCombatEnd → ClearPool에서 이미 Clear됨.
             EnemyMoveCache.Clear();
-
-            // ★ v3.82.0: LLM Scorer Cache + Pre-compute 초기화
-            Planning.LLM.LLMScorerCache.Clear();
-            Planning.LLM.LLMPreCompute.Clear();
 
             // ★ v3.2.10: TeamBlackboard 초기화
             TeamBlackboard.Instance.InitializeCombat();

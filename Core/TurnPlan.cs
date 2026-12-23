@@ -61,6 +61,9 @@ namespace CompanionAI_v3.Core
         /// <summary>★ v3.1.05: 계획에 이동이 포함되어 있는지</summary>
         public bool HasMoveActions { get; private set; }
 
+        /// <summary>계획을 세우다 오류가 나서 대신 만든 "턴 종료" 계획인지. 다른 계획과 비교할 때는 후보로 치지 않는다.</summary>
+        public bool IsErrorFallback { get; set; }
+
         /// <summary>★ v3.8.86: 실패한 그룹 태그 (lazy init, 보통 null)</summary>
         private HashSet<string> _failedGroups;
 

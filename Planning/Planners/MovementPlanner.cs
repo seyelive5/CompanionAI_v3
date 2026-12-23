@@ -39,7 +39,6 @@ namespace CompanionAI_v3.Planning.Planners
             // ★ v3.0.89: forceMove=true면 HasHittableEnemies 체크 스킵
             // 사용 사례: 원거리 fallback으로 Hittable=True인데 PreferMelee라서 공격 못함 → 이동 필요
             // ★ v3.1.29: 원거리 캐릭터가 위험 거리 내에 있으면 후퇴 이동 허용
-            // ★ v3.96.0: LLM PriorityTarget이 비-Hittable이면 우회 이동 허용
             MoveDecisionTracker.Reset();
 
             if (!forceMove && situation.HasHittableEnemies)
@@ -47,7 +46,7 @@ namespace CompanionAI_v3.Planning.Planners
                 // 원거리가 위험하면 이동 허용 (공격 가능해도 후퇴 필요)
                 bool isRangedInDanger = situation.PrefersRanged && situation.IsInDanger;
                 bool llmBypass = ShouldBypassHittableGate(situation);
-                // ★ v3.112.2: 비-LLM 경로에서도 고가치 비-Hittable 적 존재 시 우회 허용.
+                // 비-LLM 경로에서도 고가치 비-Hittable 적 존재 시 우회 허용.
                 // 2026-04-15 audit 이동 취약점 3: LLM 없이도 "약적 편향" 방지.
                 bool heuristicBypass = !llmBypass && ShouldBypassForHighValueNonHittable(situation, roleName);
                 if (!isRangedInDanger && !llmBypass && !heuristicBypass)
@@ -56,7 +55,7 @@ namespace CompanionAI_v3.Planning.Planners
                     return null;
                 }
                 if (llmBypass)
-                    Log.Planning.Info($"[{roleName}] LLM PriorityTarget is non-hittable — bypassing hittable gate for approach");
+                    Log.Planning.Info($"[{roleName}] LLM focus target is non-hittable — bypassing hittable gate for approach");
                 else if (heuristicBypass)
                     Log.Planning.Info($"[{roleName}] Heuristic: high-value non-hittable enemy exists — bypassing hittable gate");
                 else if (Main.IsDebugEnabled)
@@ -112,24 +111,13 @@ namespace CompanionAI_v3.Planning.Planners
         }
 
         /// <summary>
-        /// ★ v3.96.0: LLM PriorityTarget이 비-Hittable 적을 지정했을 때 우회 이동 허용 여부.
-        /// LLM이 명시적으로 벽 뒤/먼 적을 우선하라고 지시했는데
-        /// 가까운 약체 Hittable 적 때문에 접근이 막히는 경우를 해결.
+        /// LLM 이 집중하라고 한 적을 지금 자리에서 때릴 수 없으면 true.
+        /// 가까운 약한 적을 때릴 수 있다는 이유로 접근이 막히지 않게 한다.
         /// </summary>
         private static bool ShouldBypassHittableGate(Situation situation)
         {
-            if (situation?.Enemies == null) return false;
-            var weights = TargetScorer.GetActiveScorerWeights();
-            if (weights == null) return false;
-            if (weights.PriorityTarget < 0 || weights.PriorityTarget >= situation.Enemies.Count) return false;
-
-            var priorityEnemy = situation.Enemies[weights.PriorityTarget];
-            if (priorityEnemy == null) return false;
-
-            // PriorityTarget이 이미 Hittable이면 게이트 통과할 필요 없음 (기존 공격 경로)
-            bool isPriorityHittable = situation.HittableEnemies != null
-                && situation.HittableEnemies.Contains(priorityEnemy);
-            return !isPriorityHittable;
+            var focus = TargetScorer.GetLLMFocusTarget(situation);
+            return focus != null && !situation.HittableEnemies.Contains(focus);
         }
 
         /// <summary>
@@ -163,6 +151,13 @@ namespace CompanionAI_v3.Planning.Planners
         /// </summary>
         private static BaseUnitEntity GetTacticalMoveTarget(Situation situation)
         {
+            var llmFocus = TargetScorer.GetLLMFocusTarget(situation);
+            if (llmFocus != null)
+            {
+                Log.Planning.Info($"[MovementPlanner] Using LLM focus target: {llmFocus.CharacterName}");
+                return llmFocus;
+            }
+
             // 1. Blackboard의 SharedTarget 확인
             // ★ v3.40.8: 면역 타겟 필터 — 데미지 면역 적에게 이동 방지
             var sharedTarget = TeamBlackboard.Instance?.SharedTarget;

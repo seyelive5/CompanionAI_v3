@@ -26,6 +26,13 @@ namespace CompanionAI_v3.Planning.Planners
         private static readonly List<PlannedAction> _tempHealActions = new List<PlannedAction>();
         private static readonly List<BaseUnitEntity> _tempHealTargets = new List<BaseUnitEntity>();
 
+        /// <summary>LLM 이 치유를 강조하거나 아끼라고 했으면 치유를 시작할 HP% 기준을 그만큼 옮긴다.</summary>
+        public static float ApplyLLMHealPriority(float threshold)
+        {
+            float priority = TargetScorer.GetActiveScorerWeights()?.HealPriority ?? 0f;
+            return priority == 0f ? threshold : Mathf.Clamp(threshold + priority * SC.LLMHealThresholdRange, 10f, 90f);
+        }
+
         /// <summary>
         /// 긴급 자기 힐
         /// </summary>
@@ -33,7 +40,7 @@ namespace CompanionAI_v3.Planning.Planners
             float healThresholdOverride = -1f)
         {
             if (situation.AvailableHeals.Count == 0) return null;
-            float threshold = healThresholdOverride > 0 ? healThresholdOverride : Settings.SC.EmergencyHealHP;
+            float threshold = ApplyLLMHealPriority(healThresholdOverride > 0 ? healThresholdOverride : SC.EmergencyHealHP);
             if (situation.HPPercent >= threshold) return null;
             if (situation.HasHealedThisTurn) return null;
 
@@ -354,7 +361,7 @@ namespace CompanionAI_v3.Planning.Planners
             if (remainingAP < minHealCost) return null;
 
             // 사용자 설정 기반 임계값
-            float healThreshold = situation.CharacterSettings?.HealAtHPPercent ?? SC.HealPriorityMid;
+            float healThreshold = ApplyLLMHealPriority(situation.CharacterSettings?.HealAtHPPercent ?? SC.HealPriorityMid);
 
             // 부상 아군 탐색
             var woundedAlly = FindWoundedAlly(situation, healThreshold);

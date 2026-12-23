@@ -287,7 +287,7 @@ namespace CompanionAI_v3.Analysis
             }
 
             // ★ 방어 시너지: 위험 상황에서 방어적 버프면 보너스
-            if (situation.IsInDanger && IsDefensiveBuff(buff))
+            if ((situation.IsInDanger || situation.PlansDefensively) && IsDefensiveBuff(buff))
                 score += DEFENSIVE_DANGER_BONUS;
 
             // ★ 중복 패널티: 이미 활성화된 버프
@@ -310,16 +310,6 @@ namespace CompanionAI_v3.Analysis
                 case CombatPhase.Desperate:
                     if (!IsDefensiveBuff(buff)) score *= SC.DesperateNonDefMult;
                     break;
-            }
-
-            // ★ LLM-as-Scorer: 버프 우선순위 배율 적용
-            if (TargetScorer.GetActiveScorerWeights() is ScorerWeights buffWeights
-                && Math.Abs(buffWeights.BuffPriority - 1f) > 0.01f)
-            {
-                float prevScore = score;
-                score *= buffWeights.BuffPriority;
-                if (Main.IsDebugEnabled)
-                    Log.Analysis.Debug($"[UtilityScorer] {buff.Name}: {prevScore:F0} -> {score:F0} LLM buff priority (x{buffWeights.BuffPriority:F1})");
             }
 
             return score;
@@ -925,15 +915,13 @@ namespace CompanionAI_v3.Analysis
                 }
             }
 
-            // ★ LLM-as-Scorer: AoE 공격 가중치 적용
-            if (TargetScorer.GetActiveScorerWeights() is ScorerWeights atkWeights
-                && atkWeights.AoEWeight > 1.01f
-                && CombatHelpers.IsAoEAbility(attack))
+            float aoeWeight = TargetScorer.GetActiveScorerWeights()?.AoEWeight ?? 1f;
+            if (aoeWeight != 1f && CombatHelpers.IsAoEAbility(attack))
             {
-                float aoeBoost = score * (atkWeights.AoEWeight - 1f);
-                score += aoeBoost;
+                float before = score;
+                score = ScorerWeights.Scale(score, aoeWeight);
                 if (Main.IsDebugEnabled)
-                    Log.Analysis.Debug($"[UtilityScorer] {attack.Name}: +{aoeBoost:F0} LLM AoE weight (x{atkWeights.AoEWeight:F1})");
+                    Log.Analysis.Debug($"[UtilityScorer] {attack.Name}: {before:F0} -> {score:F0} LLM AoE weight (x{aoeWeight:F1})");
             }
 
             return score;
@@ -1130,16 +1118,6 @@ namespace CompanionAI_v3.Analysis
             float expectedHeal = EstimateHealAmount(heal, target);
             float efficiency = Math.Min(expectedHeal / Math.Max(missingHP, 1f), 1f);
             score += efficiency * HEAL_EFFICIENCY_MULTIPLIER;
-
-            // ★ LLM-as-Scorer: 힐 우선순위 오프셋 적용
-            if (TargetScorer.GetActiveScorerWeights() is ScorerWeights healWeights
-                && Math.Abs(healWeights.HealPriority) > 0.01f)
-            {
-                float healOffset = score * healWeights.HealPriority;
-                score += healOffset;
-                if (Main.IsDebugEnabled)
-                    Log.Analysis.Debug($"[UtilityScorer] {heal.Name}: {healOffset:+0;-0} LLM heal priority ({healWeights.HealPriority:+0.0;-0.0})");
-            }
 
             return score;
         }

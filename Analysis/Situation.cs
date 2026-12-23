@@ -63,6 +63,9 @@ namespace CompanionAI_v3.Analysis
         /// <summary>안전 거리</summary>
         public float MinSafeDistance { get; set; }
 
+        /// <summary>LLM 이 이번 턴에 방어를 우선하라고 답했는지. 그 답으로 계획을 세우는 동안에만 true (LLMPlanningScope).</summary>
+        public bool PlansDefensively { get; set; }
+
         #endregion
 
         #region Weapon & Ammo
@@ -429,6 +432,10 @@ namespace CompanionAI_v3.Analysis
 
         #endregion
 
+        /// <summary>UniqueId 로 살아 있는 적을 찾는다. 죽었거나 없으면 null.</summary>
+        public BaseUnitEntity FindLivingEnemy(string uniqueId)
+            => uniqueId == null ? null : Enemies.Find(e => e != null && e.UniqueId == uniqueId && !e.LifeState.IsDead);
+
         /// <summary>
         /// ★ v3.8.48: 객체 풀링용 Reset — 모든 필드를 기본값으로, List는 Clear()
         /// new Situation() 대신 기존 인스턴스를 재사용하여 GC 압박 제거
@@ -542,6 +549,7 @@ namespace CompanionAI_v3.Analysis
             Familiar = null;
             FamiliarType = null;
             FamiliarPosition = default;
+            PlansDefensively = false;
             OptimalFamiliarPosition = null;
             FamiliarAbilities.Clear();
             NeedsFamiliarRelocate = false;

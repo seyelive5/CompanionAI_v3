@@ -100,6 +100,31 @@ namespace CompanionAI_v3.Core
         /// <summary>이번 라운드에 유닛들이 예약한 이동 목적지 (밀집 방지)</summary>
         private readonly List<UnityEngine.Vector3> _reservedMovePositions = new List<UnityEngine.Vector3>(6);
 
+        /// <summary>어느 시점의 예약 상태. 여러 계획을 세워 하나만 쓸 때, 버린 계획의 예약이 남지 않게 한다.</summary>
+        public sealed class Reservations
+        {
+            internal string[] Taunts;
+            internal string[] Heals;
+            internal UnityEngine.Vector3[] MovePositions;
+        }
+
+        public Reservations CaptureReservations() => new Reservations
+        {
+            Taunts = _reservedTauntTargets.ToArray(),
+            Heals = _reservedHealTargets.ToArray(),
+            MovePositions = _reservedMovePositions.ToArray()
+        };
+
+        public void RestoreReservations(Reservations reservations)
+        {
+            _reservedTauntTargets.Clear();
+            _reservedTauntTargets.UnionWith(reservations.Taunts);
+            _reservedHealTargets.Clear();
+            _reservedHealTargets.UnionWith(reservations.Heals);
+            _reservedMovePositions.Clear();
+            _reservedMovePositions.AddRange(reservations.MovePositions);
+        }
+
         #endregion
 
         #region ★ v3.7.87: Round Action Tracking (보너스 턴 대응)
@@ -152,76 +177,35 @@ namespace CompanionAI_v3.Core
         /// <summary>전투 활성화 여부</summary>
         public bool IsCombatActive { get; private set; }
 
-        /// <summary>★ Commander LLM 지시</summary>
-        public Planning.LLM.CommanderDirective CommanderDirective { get; set; }
+        /// <summary>팀 전체에 대한 LLM 지시. 받지 못했으면 null</summary>
+        public Planning.LLM.CommanderDirective CommanderDirective { get; private set; }
 
-        /// <summary>★ Commander가 마지막으로 실행된 라운드</summary>
         private int _lastCommanderRound = -1;
-
-        /// <summary>★ Commander 호출 시점의 전장 스냅샷 (변화 감지용)</summary>
-        private int _cmdSnapshotEnemyCount;
-        private int _cmdSnapshotFocusTargetAlive; // 1=alive, 0=dead/none
         private bool _cmdSnapshotAllyCritical;
 
-        /// <summary>★ 전투 간 전술 기억 프롬프트 (PAST: 라인)</summary>
+        /// <summary>전투 간 전술 기억 프롬프트 (PAST: 라인)</summary>
         public string TacticalMemoryContext { get; set; }
 
-        /// <summary>★ Commander 업데이트 필요 여부 — 라운드 변경 또는 주요 전장 변화만 감지</summary>
+        /// <summary>이번 전투에서 본 모든 적 (죽은 적 포함)</summary>
+        public Planning.LLM.EnemyRoster EnemiesSeen { get; } = new Planning.LLM.EnemyRoster();
+
+        /// <summary>팀 지시를 새로 물어야 하는지 — 라운드가 바뀌었거나 전황이 지시를 무효로 만들었을 때</summary>
         public bool NeedsCommanderUpdate(int currentRound, Analysis.Situation situation)
         {
-            // 라운드가 바뀌면 무조건 재호출
             if (_lastCommanderRound < currentRound) return true;
 
-            // Commander가 아직 호출된 적 없으면
-            if (CommanderDirective == null) return true;
+            string focus = CommanderDirective?.FocusTargetId;
+            if (focus != null && situation.FindLivingEnemy(focus) == null) return true;
 
-            if (situation == null) return false;
-
-            // focus_target이 사망 — 핵심 전략이 무효화됨
-            if (CommanderDirective.FocusTarget >= 0 && _cmdSnapshotFocusTargetAlive == 1)
-            {
-                if (situation.Enemies != null
-                    && CommanderDirective.FocusTarget < situation.Enemies.Count)
-                {
-                    var focusEnemy = situation.Enemies[CommanderDirective.FocusTarget];
-                    if (focusEnemy == null || focusEnemy.LifeState.IsDead)
-                        return true;
-                }
-            }
-
-            // 아군 critical HP 발생 (이전에는 없었는데 새로 발생) — 긴급 전략 전환
-            if (!_cmdSnapshotAllyCritical && CriticalHPAlliesCount > 0) return true;
-
-            return false;
+            return !_cmdSnapshotAllyCritical && CriticalHPAlliesCount > 0;
         }
 
-        /// <summary>★ Commander 지시 저장 + 스냅샷 갱신</summary>
-        public void SetCommanderDirective(Planning.LLM.CommanderDirective directive, int round, Analysis.Situation situation)
+        /// <param name="directive">받지 못했으면 null. 그래도 이 라운드에는 다시 묻지 않는다.</param>
+        public void SetCommanderDirective(Planning.LLM.CommanderDirective directive, int round)
         {
             CommanderDirective = directive;
             _lastCommanderRound = round;
-
-            // 스냅샷 저장
             _cmdSnapshotAllyCritical = CriticalHPAlliesCount > 0;
-            _cmdSnapshotEnemyCount = 0;
-            _cmdSnapshotFocusTargetAlive = 0;
-
-            if (situation?.Enemies != null)
-            {
-                for (int i = 0; i < situation.Enemies.Count; i++)
-                {
-                    if (situation.Enemies[i] != null && !situation.Enemies[i].LifeState.IsDead)
-                        _cmdSnapshotEnemyCount++;
-                }
-
-                if (directive != null && directive.FocusTarget >= 0
-                    && directive.FocusTarget < situation.Enemies.Count)
-                {
-                    var ft = situation.Enemies[directive.FocusTarget];
-                    if (ft != null && !ft.LifeState.IsDead)
-                        _cmdSnapshotFocusTargetAlive = 1;
-                }
-            }
         }
 
         #endregion
@@ -280,10 +264,9 @@ namespace CompanionAI_v3.Core
             // ★ Commander + Tactical Memory 초기화
             CommanderDirective = null;
             _lastCommanderRound = -1;
-            _cmdSnapshotEnemyCount = 0;
-            _cmdSnapshotFocusTargetAlive = 0;
             _cmdSnapshotAllyCritical = false;
             TacticalMemoryContext = null;
+            EnemiesSeen.Clear();
 
             Log.Engine.Debug("[TeamBlackboard] Cleared");
         }
@@ -381,6 +364,8 @@ namespace CompanionAI_v3.Core
             if (string.IsNullOrEmpty(unitId) || situation == null) return;
 
             _unitSituations[unitId] = situation;
+            foreach (var enemy in situation.Enemies)
+                EnemiesSeen.Observe(enemy.UniqueId, enemy.Blueprint?.AssetGuid?.ToString(), enemy.CharacterName);
             Log.Engine.Debug($"[TeamBlackboard] Registered situation for {situation.Unit?.CharacterName}");
         }
 

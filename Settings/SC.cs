@@ -22,6 +22,8 @@ namespace CompanionAI_v3.Settings
         public const float SkipBuffBelowHP        = 40f;   // 이 HP 이하면 버프 스킵
         public const float SafeDistance           = 7f;    // 원거리 캐릭터 안전 거리 (미터)
         public const float DangerDistance         = 5f;    // 위험 적 거리 (미터)
+        public const float DefensiveStanceDistanceMult = 1.5f; // LLM 이 방어를 우선하라고 한 턴에 안전 거리를 늘리는 배율
+        public const float LLMHealThresholdRange  = 20f;   // LLM 치유 강조 1.0 마다 치유 HP% 기준을 옮기는 폭
         public const float OneHitKillRatio        = 0.95f; // 1타킬 데미지/HP 비율
         public const float TwoHitKillRatio        = 0.5f;  // 2타킬 데미지/HP 비율
         public const float DesperatePhaseHP       = 35f;   // 절박 상황: 팀 평균 HP%

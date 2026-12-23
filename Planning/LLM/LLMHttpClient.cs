@@ -1,21 +1,3 @@
-// Planning/LLM/LLMHttpClient.cs
-// ★ v3.114.0 (Phase F.2): LLM HTTP 통합 클라이언트.
-// LLMCommander/Scorer/Judge/Warmup 4 파일의 UnityWebRequest 중복(약 70%)을 제거.
-// 본 파일은 skeleton — caller 마이그레이션은 후속 commit 에서 진행.
-//
-// 비공유 (caller-owned, 의도적):
-//   - Latch (_isCommanding/_isScoring/_isJudging/_isWarming): caller 별로 의미가 다름
-//   - Watchdog (LLMScorer C3 fix): Scorer 전용 안전망
-//   - Response 파싱: 도메인별 (CommanderDirective/ScorerWeights/JudgeConfidence/없음)
-//
-// 공유 (이 파일에서 통합):
-//   - Request body 빌딩 (BuildChatRequest)
-//   - UnityWebRequest 라이프사이클 (PostChatAsync)
-//   - HttpWebRequest sync POST (PostGenerateSync — Warmup unload 전용)
-//   - URL 정규화 (NormalizeBaseUrl)
-//   - 모델 결정 체인 (ResolveModel: LLMJudgeModel → "gemma4:e4b")
-//   - message.content 추출 (ExtractContent)
-
 using System;
 using System.Collections;
 using System.Net;
@@ -28,21 +10,8 @@ using CompanionAI_v3.Logging;
 namespace CompanionAI_v3.Planning.LLM
 {
     /// <summary>
-    /// ★ v3.114.0 (Phase F.2): Ollama HTTP 통합 클라이언트.
-    ///
-    /// 목적: 4 caller (LLMCommander/Scorer/Judge/Warmup) 의 HTTP 중복 제거.
-    /// 호출자는 latch/watchdog/응답 파싱만 책임짐 — 그 외 HTTP 플러밍은 모두 이 클래스 위임.
-    ///
-    /// 사용 패턴 (코루틴):
-    /// <code>
-    /// var body = LLMHttpClient.BuildChatRequest(model, systemMsg, userMsg, numPredict: 50);
-    /// LLMHttpClient.Response result = default;
-    /// yield return LLMHttpClient.PostChatAsync(baseUrl, body, 30, r =&gt; result = r);
-    /// if (result.Success) {
-    ///     string content = LLMHttpClient.ExtractContent(result.RawJson);
-    ///     // 도메인별 파싱…
-    /// }
-    /// </code>
+    /// 전투 LLM 의 Ollama 통신 (주소·모델 결정, 요청 본문, 전송, 답 꺼내기).
+    /// 물음 하나를 보내고 기록하는 과정은 <see cref="LLMCombatCall"/> 이 맡는다.
     /// </summary>
     public static class LLMHttpClient
     {
@@ -160,7 +129,7 @@ namespace CompanionAI_v3.Planning.LLM
 
         /// <summary>
         /// Ollama 응답 본문에서 message.content 추출.
-        /// 파싱 실패 시 원문 반환 (legacy fallback — 4 caller 동일 동작).
+        /// 감싼 JSON 을 읽을 수 없으면 원문을 돌려준다.
         /// </summary>
         public static string ExtractContent(string rawResponse)
         {
@@ -192,11 +161,13 @@ namespace CompanionAI_v3.Planning.LLM
         /// <param name="requestBody">BuildChatRequest 로 만든 JObject.</param>
         /// <param name="timeoutSeconds">UnityWebRequest.timeout (초).</param>
         /// <param name="onComplete">완료 시 호출되는 콜백 (Response 1개 인자). null 이면 결과 무시.</param>
+        /// <param name="isCancelled">true 가 되면 전송을 끊는다. 끊지 않으면 Ollama 가 버려진 답을 끝까지 만드느라 다음 물음이 밀린다.</param>
         public static IEnumerator PostChatAsync(
             string baseUrl,
             JObject requestBody,
             int timeoutSeconds,
-            Action<Response> onComplete)
+            Action<Response> onComplete,
+            Func<bool> isCancelled = null)
         {
             string url = NormalizeBaseUrl(baseUrl) + "/api/chat";
 
@@ -237,14 +208,22 @@ namespace CompanionAI_v3.Planning.LLM
                 yield break;
             }
 
-            // ★ v3.114.0 (Phase F.2 review): try/finally guarantees Dispose + callback exactly once
-            // even if SendWebRequest throws. Caller latch invariant (_isXing) depends on this.
+            // 전송이 예외를 던져도 정리와 콜백은 정확히 한 번 일어난다.
             float startTime = Time.realtimeSinceStartup;
             Response response = default(Response);
             bool callbackFired = false;
             try
             {
-                yield return req.SendWebRequest();
+                var sending = req.SendWebRequest();
+                while (!sending.isDone)
+                {
+                    if (isCancelled?.Invoke() == true)
+                    {
+                        req.Abort();
+                        break;
+                    }
+                    yield return null;
+                }
                 float elapsed = Time.realtimeSinceStartup - startTime;
 
                 if (req.result == UnityWebRequest.Result.Success)
@@ -279,13 +258,12 @@ namespace CompanionAI_v3.Planning.LLM
             }
             finally
             {
-                // Always dispose, always invoke callback exactly once (caller latch invariant)
                 if (req != null) req.Dispose();
                 if (!callbackFired)
                 {
                     callbackFired = true;
                     try { onComplete?.Invoke(response); }
-                    catch (Exception cbEx) { Log.Planning.Debug($"[LLMHttpClient] onComplete threw: {cbEx.Message}"); }
+                    catch (Exception cbEx) { Log.Planning.Error(cbEx, "[LLMHttpClient] onComplete threw"); }
                 }
             }
         }

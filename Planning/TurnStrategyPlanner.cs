@@ -142,7 +142,8 @@ namespace CompanionAI_v3.Planning
             // 최적 프로필 (DPA 비교) — 시드 0-3용
             float singleDPA = singleProfile.IsValid ? singleProfile.DmgPerUseTotal / singleProfile.Cost : 0f;
             float aoeDPA = aoeProfile.IsValid ? aoeProfile.DmgPerUseTotal / aoeProfile.Cost : 0f;
-            bool aoeWinsOverall = aoeProfile.IsValid && aoeDPA > singleDPA && aoeProfile.TargetsHit >= 2;
+            float aoeWeight = TargetScorer.GetActiveScorerWeights()?.AoEWeight ?? 1f;
+            bool aoeWinsOverall = aoeProfile.IsValid && aoeDPA * aoeWeight > singleDPA && aoeProfile.TargetsHit >= 2;
             var profile = aoeWinsOverall ? aoeProfile : singleProfile;
 
             if (!profile.IsValid) return null;
@@ -447,14 +448,13 @@ namespace CompanionAI_v3.Planning
 
             bool isPrimaryDPS = role == Settings.AIRole.DPS || role == Settings.AIRole.Auto;
 
-            // ★ v3.110.0: Commander EncounterType 바이어스 (B안 — Encounter Classifier)
-            string encounterType = Core.TeamBlackboard.Instance?.CommanderDirective?.EncounterType ?? "normal";
+            string encounterType = Core.TeamBlackboard.Instance?.CommanderDirective?.EncounterType ?? LLM.CommanderDirective.NormalEncounter;
 
             CandidateScore best = _candidates[0];
-            float bestScore = GetWeightedScore(_candidates[0], isPrimaryDPS) * GetEncounterBias(_candidates[0].Type, encounterType);
+            float bestScore = GetSelectionScore(_candidates[0], isPrimaryDPS, encounterType);
             for (int i = 1; i < _candidates.Count; i++)
             {
-                float score = GetWeightedScore(_candidates[i], isPrimaryDPS) * GetEncounterBias(_candidates[i].Type, encounterType);
+                float score = GetSelectionScore(_candidates[i], isPrimaryDPS, encounterType);
                 if (score > bestScore)
                 {
                     best = _candidates[i];
@@ -470,7 +470,7 @@ namespace CompanionAI_v3.Planning
                 for (int i = 0; i < _candidates.Count; i++)
                 {
                     var c = _candidates[i];
-                    float ws = GetWeightedScore(c, isPrimaryDPS);
+                    float ws = GetSelectionScore(c, isPrimaryDPS, encounterType);
                     Log.Planning.Debug($"[Strategy]   #{i} {c.Type}: dmg={c.TotalDamage:F0} + kill={c.KillBonus:F1} + util={c.UtilityBonus:F1} = {c.Score:F0}{(isPrimaryDPS ? "" : $" (w={ws:F0})")} \u2014 {c.Description}");
                 }
             }
@@ -631,6 +631,17 @@ namespace CompanionAI_v3.Planning
             if (targetHP <= 0) return 0f;
             float killProgress = Math.Min(1f, dmgOnPrimary / targetHP);
             return killProgress * MAX_KILL_BONUS;
+        }
+
+        /// <summary>후보를 고를 때 쓰는 점수. 역할·전투 유형·LLM 답(광역, 강화)을 모두 반영한다.</summary>
+        private static float GetSelectionScore(CandidateScore c, bool isPrimaryDPS, string encounterType)
+        {
+            float score = GetWeightedScore(c, isPrimaryDPS) * GetEncounterBias(c.Type, encounterType);
+            var weights = TargetScorer.GetActiveScorerWeights();
+            if (weights == null) return score;
+            if (c.UsesAoE) score *= weights.AoEWeight;
+            if (c.Buff != null) score *= weights.BuffPriority;
+            return score;
         }
 
         /// <summary>

@@ -446,7 +446,7 @@ namespace CompanionAI_v3.Planning.Plans
                     // 기존: confidence > 0.75f 이진 임계값 → 버프 스킵
                     // 개선: aggression > 1.2f (confidence ~0.7+에서 부드럽게 전환)
                     float aggression = GetConfidenceAggression();  // 0.3 ~ 1.5
-                    if (aggression <= 1.2f)
+                    if (aggression <= 1.2f || TargetScorer.GetActiveScorerWeights()?.EncouragesBuffs == true)
                     {
                         var buffAction = PlanAttackBuffWithReservation(situation, ref remainingAP, budget.EffectiveReserved);
                         if (buffAction != null)

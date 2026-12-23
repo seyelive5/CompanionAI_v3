@@ -144,35 +144,43 @@ namespace CompanionAI_v3.Analysis
 
         #endregion
 
-        #region LLM Advisor Context (★ Phase 4)
+        #region LLM 가중치
 
         /// <summary>
-        /// ★ Phase 4: 현재 스코어링 중인 유닛의 TurnState.
-        /// ScoreEnemy()가 LLM Advisor 가중치를 읽기 위해 사용.
-        /// Plan 생성 전 SetActiveTurnState()로 설정, 완료 후 ClearActiveTurnState()로 해제.
-        /// 동기 호출 경로에서만 사용 (동시성 문제 없음).
+        /// 지금 계획을 세우고 있는 턴. LLM 답을 읽을 때 쓰며, 계획을 세우는 동안에만 값이 있다 (LLMPlanningScope).
         /// </summary>
         private static TurnState _activeTurnState;
 
-        /// <summary>★ Phase 4: 스코어링 시작 전 TurnState 설정</summary>
-        public static void SetActiveTurnState(TurnState turnState)
-        {
-            _activeTurnState = turnState;
-        }
+        public static void SetActiveTurnState(TurnState turnState) => _activeTurnState = turnState;
 
-        /// <summary>★ Phase 4: 스코어링 완료 후 TurnState 해제</summary>
-        public static void ClearActiveTurnState()
+        public static void ClearActiveTurnState() => _activeTurnState = null;
+
+        /// <summary>지금 세우는 계획에 반영할 LLM 답. LLM 없이 세우는 계획이면 null.</summary>
+        public static ScorerWeights GetActiveScorerWeights()
+            => _activeTurnState?.GetContext<ScorerWeights>(StrategicContextKeys.LLM_ScorerWeights);
+
+        /// <summary>LLM 이 집중하라고 한 적. 죽었거나 피해를 줄 수 없는 적이면 null.</summary>
+        public static BaseUnitEntity GetLLMFocusTarget(Situation situation)
         {
-            _activeTurnState = null;
+            var enemy = situation.FindLivingEnemy(GetActiveScorerWeights()?.FocusTargetId);
+            return enemy != null && !CombatAPI.IsTargetImmuneToDamage(enemy, situation.Unit) ? enemy : null;
         }
 
         /// <summary>
-        /// ★ LLM-as-Scorer: 현재 활성 TurnState에서 ScorerWeights 조회.
-        /// UtilityScorer 등 외부에서 LLM 가중치를 읽기 위한 헬퍼.
+        /// LLM 이 광역 공격을 아끼라고 했고, 전략도 광역을 고르지 않았고, 대신 적에게 닿는 단일 공격이 있는지.
+        /// 닿는 것이 광역뿐이면 아끼는 것이 곧 아무것도 안 하는 것이므로 막지 않는다.
         /// </summary>
-        public static ScorerWeights GetActiveScorerWeights()
+        /// <param name="casterPosition">공격할 자리. null 이면 지금 자리</param>
+        public static bool ShouldHoldAoE(Situation situation, Vector3? casterPosition = null)
         {
-            return _activeTurnState?.GetContext<ScorerWeights>(StrategicContextKeys.LLM_ScorerWeights, null);
+            if (GetActiveScorerWeights()?.DiscouragesAoE != true) return false;
+            var strategy = _activeTurnState.GetContext<TurnStrategy>(StrategicContextKeys.TurnStrategyKey);
+            if (strategy?.ShouldPrioritizeAoE == true) return false;
+
+            return situation.AvailableAttacks.Exists(attack =>
+                !CombatHelpers.IsAoEAbility(attack) && !AbilityDatabase.IsGapCloser(attack)
+                && situation.HittableEnemies.Exists(enemy => Planning.Planners.AttackReachability.Check(
+                    situation, attack, enemy, casterPosition, out _) == Planning.Planners.AttackBlockReason.None));
         }
 
         #endregion
@@ -630,37 +638,15 @@ namespace CompanionAI_v3.Analysis
                         Log.Analysis.Debug($"[TargetScorer] {target.CharacterName}: {urgencyScore:+0;-0} turn urgency");
                 }
 
-                // ★ LLM-as-Scorer: ScorerWeights 기반 가중치 적용
-                if (_activeTurnState != null)
+                var llmWeights = GetActiveScorerWeights();
+                if (llmWeights != null)
                 {
-                    var scorerWeights = _activeTurnState.GetContext<ScorerWeights>(StrategicContextKeys.LLM_ScorerWeights, null);
-                    if (scorerWeights != null)
-                    {
-                        // 집중 공격 대상 배율 (PriorityTarget 인덱스 → UniqueId 매칭)
-                        if (scorerWeights.PriorityTarget >= 0)
-                        {
-                            var enemies = situation.Enemies;
-                            if (enemies != null && scorerWeights.PriorityTarget < enemies.Count)
-                            {
-                                var priorityEnemy = enemies[scorerWeights.PriorityTarget];
-                                if (priorityEnemy != null && priorityEnemy.UniqueId == target.UniqueId)
-                                {
-                                    score *= scorerWeights.FocusFire;
-                                    if (Main.IsDebugEnabled)
-                                        Log.Analysis.Debug($"[TargetScorer] {target.CharacterName}: x{scorerWeights.FocusFire:F1} LLM focus fire");
-                                }
-                            }
-                        }
-
-                        // AoE 가중치 — AoE 클러스터 보너스 증폭
-                        if (scorerWeights.AoEWeight > 1.01f && aoeClusterBonus > 0f)
-                        {
-                            float aoeAmplify = aoeClusterBonus * (scorerWeights.AoEWeight - 1f);
-                            score += aoeAmplify;
-                            if (Main.IsDebugEnabled)
-                                Log.Analysis.Debug($"[TargetScorer] {target.CharacterName}: +{aoeAmplify:F0} LLM AoE weight amplify");
-                        }
-                    }
+                    float before = score;
+                    score += aoeClusterBonus * (llmWeights.AoEWeight - 1f);
+                    if (llmWeights.FocusTargetId == target.UniqueId)
+                        score = ScorerWeights.Scale(score, llmWeights.FocusFire);
+                    if (Main.IsDebugEnabled && Math.Abs(score - before) > 0.01f)
+                        Log.Analysis.Debug($"[TargetScorer] {target.CharacterName}: {before:F0} -> {score:F0} (LLM focus/AoE)");
                 }
             }
             catch (Exception ex)

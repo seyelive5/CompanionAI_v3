@@ -125,7 +125,7 @@ namespace CompanionAI_v3.Planning.LLM
                     _warmedModels.Add(modelId);
                     _consecutiveFailures = 0;
                     _nextAttemptTime = 0f;
-                    LLMDiagnostics.RecordCombatSuccess();
+                    LLMDiagnostics.RecordCombatSuccess(LLMDiagnostics.WarmupSource);
                     Log.Planning.Info($"[LLMWarmup] Model '{modelId}' warmed in {response.ElapsedSeconds:F1}s");
                 }
                 else
@@ -139,7 +139,7 @@ namespace CompanionAI_v3.Planning.LLM
                     // 전투가 시작되기 전에 설정 화면 상태줄에서 미리 확인할 수 있다.
                     if (_consecutiveFailures == 1)
                     {
-                        LLMDiagnostics.RecordCombatFailure("LLMWarmup", response.ErrorMessage,
+                        LLMDiagnostics.RecordCombatFailure(LLMDiagnostics.WarmupSource, response.ErrorMessage,
                             response.HttpStatusCode, response.WasTimeout, baseUrl, modelId);
                     }
                     else

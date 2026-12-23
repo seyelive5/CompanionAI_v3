@@ -35,10 +35,7 @@ namespace CompanionAI_v3.Planning.LLM
         // 클러스터 결과 임시 저장 (GC 방지 — HashSet 대신 bool 배열)
         private static readonly bool[] _clusteredFlags = new bool[16];
 
-        // ★ v3.101.0: Display → Original 매핑 (primacy bias 완화)
-        // E 라인을 위협도 내림차순으로 정렬 후, display 인덱스 → situation.Enemies 원본 인덱스 역매핑용.
-        // LLMScorer가 Encode() 직후 GetDisplayToOriginalMap()로 조회하여 priority_target 역매핑.
-        private static readonly int[] _displayToOriginalIdx = new int[16];
+        // E 라인에 실제로 적은 적의 수. 번호 0..수-1 이 _tempEnemyList 의 순서와 같다.
         private static int _displayedCount = 0;
 
         /// <summary>최대 표시 아군 수</summary>
@@ -176,7 +173,8 @@ namespace CompanionAI_v3.Planning.LLM
         private static void AppendEnemiesLine(BaseUnitEntity unit, Situation situation)
         {
             var enemies = situation.Enemies;
-            _displayedCount = 0;  // ★ v3.101.0: 매번 리셋
+            _displayedCount = 0;
+            _tempEnemyList.Clear();
 
             if (enemies == null || enemies.Count == 0)
             {
@@ -185,7 +183,6 @@ namespace CompanionAI_v3.Planning.LLM
             }
 
             // 1. Live 필터
-            _tempEnemyList.Clear();
             for (int i = 0; i < enemies.Count; i++)
             {
                 if (enemies[i] != null && enemies[i].IsConscious)
@@ -205,15 +202,7 @@ namespace CompanionAI_v3.Planning.LLM
 
             int liveCount = _tempEnemyList.Count;
 
-            // 3. ★ v3.101.0: Display → Original 매핑 빌드 (MAX_ENEMIES까지만)
-            int mapLimit = liveCount < _displayToOriginalIdx.Length ? liveCount : _displayToOriginalIdx.Length;
-            if (mapLimit > MAX_ENEMIES) mapLimit = MAX_ENEMIES;
-            for (int d = 0; d < mapLimit; d++)
-            {
-                _displayToOriginalIdx[d] = FindEnemyIndex(_tempEnemyList[d], enemies);
-            }
-
-            // 4. 클러스터 감지 (정렬 후, display 인덱스 기준)
+            // 3. 클러스터 감지 (정렬 후, display 인덱스 기준)
             for (int i = 0; i < _clusteredFlags.Length; i++)
                 _clusteredFlags[i] = false;
 
@@ -235,7 +224,7 @@ namespace CompanionAI_v3.Planning.LLM
             _sb.Append("E:");
             int displayed = 0;
 
-            // 5. ★ v3.101.0: 정렬된 순서로 emit, 라벨 = display 인덱스 (rank)
+            // 4. 정렬된 순서로 emit, 라벨 = display 인덱스 (rank)
             for (int d = 0; d < liveCount && displayed < MAX_ENEMIES; d++)
             {
                 var e = _tempEnemyList[d];
@@ -310,18 +299,10 @@ namespace CompanionAI_v3.Planning.LLM
         }
 
         /// <summary>
-        /// ★ v3.101.0: 최근 Encode() 호출의 display index → situation.Enemies 원본 인덱스 매핑 반환.
-        /// LLM이 반환한 priority_target(display idx)을 원본 idx로 역매핑하는 데 사용.
-        /// 반드시 Encode() 직후에 호출 (다음 Encode() 호출 시 덮어쓰임).
+        /// 방금 Encode() 한 E 라인의 번호 → 적 UniqueId. 다음 Encode() 가 덮어쓰므로 바로 불러야 한다.
         /// </summary>
-        public static int[] GetDisplayToOriginalMap()
-        {
-            int len = _displayedCount;
-            if (len <= 0) return new int[0];
-            int[] result = new int[len];
-            System.Array.Copy(_displayToOriginalIdx, result, len);
-            return result;
-        }
+        public static List<string> GetShownEnemyIds()
+            => _tempEnemyList.GetRange(0, _displayedCount).ConvertAll(enemy => enemy.UniqueId);
 
         // ════════════════════════════════════════════════════════════
         // K: 핵심 요인
@@ -336,7 +317,7 @@ namespace CompanionAI_v3.Planning.LLM
             // 처치 가능 타겟 (★ v3.101.0: display 인덱스 사용)
             if (situation.CanKillBestTarget && situation.BestTarget != null)
             {
-                int idx = FindDisplayIndex(situation.BestTarget);
+                int idx = FindDisplayIndex(situation.BestTarget.UniqueId);
                 if (idx >= 0)
                 {
                     AppendKeyFactor(ref first);
@@ -615,59 +596,34 @@ namespace CompanionAI_v3.Planning.LLM
             return -1;
         }
 
-        /// <summary>★ v3.101.0: _tempEnemyList(정렬 후) 내 display 인덱스 찾기. K 라인용.</summary>
-        private static int FindDisplayIndex(BaseUnitEntity target)
+        /// <summary>E 라인에 적힌 번호. 적히지 않은 적이면 -1.</summary>
+        private static int FindDisplayIndex(string enemyId)
         {
-            if (target == null) return -1;
-            for (int i = 0; i < _tempEnemyList.Count && i < MAX_ENEMIES; i++)
+            for (int i = 0; i < _displayedCount; i++)
             {
-                if (_tempEnemyList[i] != null && _tempEnemyList[i].UniqueId == target.UniqueId)
-                    return i;
+                if (_tempEnemyList[i].UniqueId == enemyId) return i;
             }
             return -1;
         }
 
         // ════════════════════════════════════════════════════════════
         // CMD: Commander 지시 (팀 전략)
-        // CMD:enc=boss,focus=0,form=aggressive,syn=tank_first
+        // CMD:enc=boss,focus=0
         // ════════════════════════════════════════════════════════════
 
         private static void AppendCommanderLine()
         {
             var cmd = Core.TeamBlackboard.Instance?.CommanderDirective;
-            if (cmd == null || cmd.IsDefault) return;
+            if (cmd == null) return;
+
+            // 지휘관이 본 번호와 이 유닛에게 보여 주는 번호는 다르므로 여기 E 라인의 번호로 바꿔 적는다
+            int focus = cmd.FocusTargetId != null ? FindDisplayIndex(cmd.FocusTargetId) : -1;
+            bool hasEncounter = cmd.EncounterType != CommanderDirective.NormalEncounter;
+            if (focus < 0 && !hasEncounter) return;
 
             _sb.Append("CMD:");
-            bool needComma = false;
-
-            // ★ v3.110.4: EncounterType 토큰 — narration 파싱에 의존하지 않는 구조화 채널.
-            // "normal"은 default라 스킵 (토큰 절약).
-            if (!string.IsNullOrEmpty(cmd.EncounterType) && cmd.EncounterType != "normal")
-            {
-                _sb.Append("enc=").Append(cmd.EncounterType);
-                needComma = true;
-            }
-
-            if (cmd.FocusTarget >= 0)
-            {
-                if (needComma) _sb.Append(',');
-                _sb.Append("focus=").Append(cmd.FocusTarget);
-                needComma = true;
-            }
-
-            if (!string.IsNullOrEmpty(cmd.Formation) && cmd.Formation != "balanced")
-            {
-                if (needComma) _sb.Append(',');
-                _sb.Append("form=").Append(cmd.Formation);
-                needComma = true;
-            }
-
-            if (!string.IsNullOrEmpty(cmd.Synergy))
-            {
-                if (needComma) _sb.Append(',');
-                _sb.Append("syn=").Append(cmd.Synergy);
-            }
-
+            if (hasEncounter) _sb.Append("enc=").Append(cmd.EncounterType);
+            if (focus >= 0) _sb.Append(hasEncounter ? "," : "").Append("focus=").Append(focus);
             _sb.Append('\n');
         }
 

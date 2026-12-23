@@ -31,7 +31,6 @@ namespace CompanionAI_v3.UI
         private static BaseUnitEntity _actingUnit;
         private static TurnPlan _currentPlan;
         private static List<BaseUnitEntity> _rankedEnemies;  // 위협도 내림차순 정렬된 적 목록 (top 5)
-        private static int _priorityOriginalIdx = -1;       // LLM priority_target → situation.Enemies 원본 인덱스
 
         // ═══════════════════════════════════════════════════════════
         // Textures (런타임 프로시저럴 생성)
@@ -52,23 +51,21 @@ namespace CompanionAI_v3.UI
 
         /// <summary>
         /// 오버레이 컨텍스트 갱신. 플랜 확정 직후 호출.
-        /// ★ v3.110.2: Plan의 실제 공격 대상을 랭킹 #1로 우선 사용 (LLM priority 인덱스가 아닌 실제 AI 행동 기준).
-        /// priorityOriginalIdx 파라미터는 하위 호환 유지, 그러나 Plan 첫 공격 대상이 최우선.
+        /// 1순위 표시는 계획의 실제 공격 대상이다.
         /// </summary>
         /// <param name="actingUnit">현재 턴 유닛</param>
         /// <param name="plan">확정된 TurnPlan — 첫 Attack 액션의 타겟이 rank #1로 사용됨</param>
         /// <param name="situation">현재 Situation (위협 랭킹 계산용)</param>
-        /// <param name="priorityOriginalIdx">LLM 지정 타겟 힌트 (Plan에서 추론 불가 시 fallback)</param>
+        /// <param name="llmFocus">LLM 이 집중하라고 한 적 (없으면 null). 계획에 공격이 없을 때 1순위로 표시한다.</param>
         public static void SetContext(
             BaseUnitEntity actingUnit,
             TurnPlan plan,
             Situation situation,
-            int priorityOriginalIdx)
+            BaseUnitEntity llmFocus)
         {
             _actingUnit = actingUnit;
             _currentPlan = plan;
-            _priorityOriginalIdx = priorityOriginalIdx;
-            _rankedEnemies = ComputeRankedEnemies(actingUnit, situation, plan, priorityOriginalIdx);
+            _rankedEnemies = ComputeRankedEnemies(actingUnit, situation, plan, llmFocus);
         }
 
         /// <summary>
@@ -77,7 +74,7 @@ namespace CompanionAI_v3.UI
         /// Plan 우선 — UI의 "TOP THREAT"이 AI의 **실제 공격 대상**과 일치하도록 함.
         /// </summary>
         private static List<BaseUnitEntity> ComputeRankedEnemies(
-            BaseUnitEntity unit, Situation situation, TurnPlan plan, int priorityOriginalIdx)
+            BaseUnitEntity unit, Situation situation, TurnPlan plan, BaseUnitEntity llmFocus)
         {
             var result = new List<BaseUnitEntity>(3);
             if (situation?.Enemies == null) return result;
@@ -95,10 +92,7 @@ namespace CompanionAI_v3.UI
 
             // 폴백 체인
             if (top == null || top.LifeState.IsDead)
-            {
-                if (priorityOriginalIdx >= 0 && priorityOriginalIdx < situation.Enemies.Count)
-                    top = situation.Enemies[priorityOriginalIdx];
-            }
+                top = llmFocus;
             if (top == null || top.LifeState.IsDead) top = situation.BestTarget;
             if (top == null || top.LifeState.IsDead)
                 top = FindHighestThreat(remaining, unit, situation);
@@ -176,7 +170,6 @@ namespace CompanionAI_v3.UI
             _actingUnit = null;
             _currentPlan = null;
             _rankedEnemies = null;
-            _priorityOriginalIdx = -1;
         }
 
         /// <summary>매 프레임 IMGUI 렌더링 (DecisionOverlayBehaviour.OnGUI에서 호출).</summary>

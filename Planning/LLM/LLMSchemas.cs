@@ -1,6 +1,5 @@
 // Planning/LLM/LLMSchemas.cs
 // Ollama Structured Output (`format`) 용 JSON 스키마 정의.
-using System;
 using Newtonsoft.Json.Linq;
 
 namespace CompanionAI_v3.Planning.LLM
@@ -23,17 +22,12 @@ namespace CompanionAI_v3.Planning.LLM
     /// </summary>
     internal static class LLMSchemas
     {
-        // ScorerWeights 의 이산 카테고리 (ScorerWeights._aoeWeightMap 등과 일치해야 함).
-        // v3.102.0 에서 float 대신 카테고리를 우선하도록 바꾼 이유가 "소형 모델이 숫자보다
-        // 범주를 안정적으로 고른다" 였으므로, 스키마도 숫자가 아니라 enum 으로 강제한다.
+        // ScorerWeights 의 이산 카테고리 (ScorerWeights.AoECategories 등과 일치해야 함).
+        // 작은 모델은 숫자보다 낱말을 안정적으로 고르므로 스키마도 숫자가 아니라 enum 으로 강제한다.
         private static readonly string[] AoeWeightValues = { "skip", "normal", "priority" };
         private static readonly string[] FocusFireValues = { "off", "normal", "heavy" };
         private static readonly string[] HealPriorityValues = { "suppress", "normal", "urgent" };
         private static readonly string[] BuffPriorityValues = { "skip", "normal", "heavy" };
-
-        /// <summary>Judge 선택 스키마는 후보 수마다 달라 캐시한다.</summary>
-        private static JObject _cachedChoiceSchema;
-        private static int _cachedChoiceCount;
 
         private static JObject _cachedConfidenceSchema;
         private static int _cachedConfidenceCount;
@@ -53,13 +47,10 @@ namespace CompanionAI_v3.Planning.LLM
         }
 
         /// <summary>
-        /// LLMScorer 응답 스키마. `priority_target` 범위는 표시된 적 수에 따라 달라진다.
-        /// -1 = 우선 대상 없음. 파서(ScorerWeights)가 어차피 클램프하므로 범위는 보조 힌트다.
+        /// LLMScorer 응답 스키마. `priority_target` 은 보여 준 적의 번호, -1 = 없음.
         /// </summary>
-        public static JObject ScorerWeights(int enemyCount)
+        public static JObject ScorerWeights(int shownEnemyCount)
         {
-            int maxTarget = Math.Max(0, enemyCount - 1);
-
             return new JObject
             {
                 ["type"] = "object",
@@ -67,12 +58,7 @@ namespace CompanionAI_v3.Planning.LLM
                 {
                     ["aoe_weight"] = StringEnum(AoeWeightValues),
                     ["focus_fire"] = StringEnum(FocusFireValues),
-                    ["priority_target"] = new JObject
-                    {
-                        ["type"] = "integer",
-                        ["minimum"] = -1,
-                        ["maximum"] = maxTarget
-                    },
+                    ["priority_target"] = EnemyIndex(shownEnemyCount),
                     ["heal_priority"] = StringEnum(HealPriorityValues),
                     ["buff_priority"] = StringEnum(BuffPriorityValues),
                     ["defensive_stance"] = new JObject { ["type"] = "boolean" },
@@ -84,28 +70,24 @@ namespace CompanionAI_v3.Planning.LLM
             };
         }
 
-        /// <summary>LLMJudge 단일 선택 스키마 — {"choice":"A"}. 라벨은 후보 수만큼만 허용.</summary>
-        public static JObject JudgeChoice(int candidateCount, char[] choiceLabels)
+        /// <summary>LLMCommander 응답 스키마. `focus_target` 은 보여 준 적의 번호, -1 = 없음.</summary>
+        public static JObject Commander(int shownEnemyCount)
         {
-            if (_cachedChoiceSchema != null && _cachedChoiceCount == candidateCount)
-                return _cachedChoiceSchema;
-
-            int count = Math.Min(candidateCount, choiceLabels.Length);
-            var labels = new JArray();
-            for (int i = 0; i < count; i++) labels.Add(choiceLabels[i].ToString());
-
-            _cachedChoiceSchema = new JObject
+            return new JObject
             {
                 ["type"] = "object",
                 ["properties"] = new JObject
                 {
-                    ["choice"] = new JObject { ["type"] = "string", ["enum"] = labels }
+                    ["encounter_type"] = StringEnum(CommanderDirective.EncounterTypes),
+                    ["focus_target"] = EnemyIndex(shownEnemyCount),
+                    ["narration"] = new JObject { ["type"] = "string" }   // 잘려도 되는 글은 끝에 둔다
                 },
-                ["required"] = Required("choice")
+                ["required"] = Required("encounter_type", "focus_target", "narration")
             };
-            _cachedChoiceCount = candidateCount;
-            return _cachedChoiceSchema;
         }
+
+        private static JObject EnemyIndex(int shownEnemyCount)
+            => new JObject { ["type"] = "integer", ["minimum"] = -1, ["maximum"] = shownEnemyCount - 1 };
 
         /// <summary>
         /// LLMJudge 신뢰도 분포 스키마 — {"ratios":[0.7,0.3],"narration":"..."}.

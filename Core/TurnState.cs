@@ -253,6 +253,22 @@ namespace CompanionAI_v3.Core
         public bool HasContext(string key)
             => _strategicContext != null && _strategicContext.ContainsKey(key);
 
+        public void RemoveContext(string key) => _strategicContext?.Remove(key);
+
+        /// <summary>
+        /// 여러 계획을 세워 비교할 때 쓰는 사본. 이번 턴에 한 일은 그대로 알고, 계획이 남기는 문맥은 서로 섞이지 않는다.
+        /// 실행 기록(ExecutedActions)은 계획 중에 바뀌지 않으므로 함께 쓴다.
+        /// </summary>
+        public TurnState ForkForPlanning()
+        {
+            var fork = (TurnState)MemberwiseClone();
+            if (_strategicContext != null) fork._strategicContext = new Dictionary<string, object>(_strategicContext);
+            return fork;
+        }
+
+        /// <summary>사본으로 세운 계획을 쓰기로 했을 때, 그 계획이 남긴 문맥을 이 턴의 것으로 삼는다.</summary>
+        public void AdoptContextOf(TurnState fork) => _strategicContext = fork._strategicContext;
+
         #endregion
 
         #region Constructor
