@@ -30,6 +30,7 @@ namespace CompanionAI_v3.Data
             if (bp.IsGrenade) return AbilityTiming.Grenade;
 
             bool self = IsSelfCast(bp);
+            if (self && facts.Has(AbilityFact.HaloOnly) && !facts.Has(AbilityFact.EndsTurn)) return AbilityTiming.LastAction;
             if (facts.HasAny(AbilityFact.AnyEnemyHarm) && !HelpsAlliesOnly(bp, facts))
                 return self ? ResolveSelfCastHarm(facts) : ResolveTargetedHarm(bp, facts);
             return ResolveHelp(bp, facts, self);

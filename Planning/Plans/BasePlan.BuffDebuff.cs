@@ -64,8 +64,30 @@ namespace CompanionAI_v3.Planning.Plans
         protected PlannedAction PlanTaunt(Situation situation, ref float remainingAP)
             => BuffPlanner.PlanTaunt(situation, ref remainingAP, RoleName);
 
-        protected PlannedAction PlanHeroicAct(Situation situation, ref float remainingAP)
-            => BuffPlanner.PlanHeroicAct(situation, ref remainingAP, RoleName, _plannedBuffGuids);
+        /// <summary>
+        /// 모멘텀 궁극기 단계. 네 역할이 함께 쓴다.
+        /// 쓰고 나면 할 일이 완전히 달라지는 궁극기(광신자)는 여기서 계획을 끊고, 쓴 뒤에 다시 세운다.
+        /// </summary>
+        /// <param name="selfBuffNeedsTarget">자기 강화는 지금 때릴 적이 있을 때만 쓴다.</param>
+        protected TurnPlan ExecuteHeroicActPhase(
+            List<PlannedAction> actions, Situation situation, ref float remainingAP, bool selfBuffNeedsTarget = false)
+        {
+            bool movesFirst = CollectionHelper.Any(actions, a => a.Type == ActionType.Move);
+            bool IsTimely(AbilityData ability)
+            {
+                if (movesFirst && RampagePlanner.IsRampage(ability)) return false;
+                return !selfBuffNeedsTarget || situation.HasHittableEnemies || RampagePlanner.IsRampage(ability)
+                    || CombatAPI.ClassifyUltimateTarget(ability) != CombatAPI.UltimateTargetType.SelfBuff;
+            }
+
+            var heroicAction = BuffPlanner.PlanHeroicAct(situation, ref remainingAP, RoleName, _plannedBuffGuids, IsTimely);
+            if (heroicAction == null) return null;
+
+            actions.Add(heroicAction);
+            return RampagePlanner.IsRampage(heroicAction.Ability)
+                ? CreatePlanWithSnapshot(actions, TurnPriority.BuffedAttack, $"{RoleName} rampage", situation)
+                : null;
+        }
 
         // ★ v3.8.41: 통합 궁극기 계획 (모든 타겟 유형 처리)
         protected PlannedAction PlanUltimate(Situation situation, ref float remainingAP)

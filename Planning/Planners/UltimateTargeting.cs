@@ -30,7 +30,7 @@ namespace CompanionAI_v3.Planning.Planners
             if (CollectionHelper.Any(situation.AvailableAttacks, a => !CombatAPI.IsUltimateAbility(a))) return null;
 
             var ultimates = new List<AbilityData>();
-            CollectionHelper.FillWhere(situation.AvailableBuffs, ultimates, HitsEnemy);
+            CollectionHelper.FillWhere(situation.AvailableUltimates, ultimates, HitsEnemy);
             ultimates.AddRange(situation.AvailableAttacks.FindAll(HitsEnemy));
             if (ultimates.Count == 0) return null;
 

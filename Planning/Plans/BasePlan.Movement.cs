@@ -381,6 +381,15 @@ namespace CompanionAI_v3.Planning.Plans
                     $"{RoleName} emergency heal", situation);
             }
 
+            // Phase 1.3: 광신자 궁극기를 쓴 뒤의 이동과 마무리. 그 사이의 다른 이동은 막혀 있다.
+            var rampage = RampagePlanner.Plan(situation, remainingAP, RoleName);
+            if (rampage != null)
+            {
+                if (rampage.Type == ActionType.Attack) PlanFreeAttackBuffs(actions, situation);
+                actions.Add(rampage);
+                return CreatePlanWithSnapshot(actions, TurnPriority.BuffedAttack, $"{RoleName} rampage", situation);
+            }
+
             // Phase 1.4: 전투 목표물. 장치 조작에는 탄약이 필요 없으므로 재장전에 AP 를 쓰기 전에 본다.
             var objectiveAction = ObjectivePlanner.Plan(situation, RoleName, remainingAP);
             if (objectiveAction != null)

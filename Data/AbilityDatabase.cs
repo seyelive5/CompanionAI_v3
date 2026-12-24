@@ -858,6 +858,12 @@ namespace CompanionAI_v3.Data
             { "dfcbb4500b774db0aa9a17161cfe0fd1", new AbilityInfo("dfcbb4500b774db0aa9a17161cfe0fd1", "DarkPact", AbilityTiming.ManualOnly) },
             // 아군의 능력치를 전투 내내 깎아 자기 자원을 얻는다
             { "de5efb5d30254f5d90a121f284c17a7d", new AbilityInfo("de5efb5d30254f5d90a121f284c17a7d", "PilferEssence", AbilityTiming.ManualOnly) },
+            // 기적술사 후광의 속성을 바꾸거나 고정한다. 어느 속성이 나은지는 장비와 특성에 달렸으므로 플레이어가 정한 대로 둔다
+            { "3be049992fac40748be5f5874e3baf09", new AbilityInfo("3be049992fac40748be5f5874e3baf09", "InnerTurmoil", AbilityTiming.ManualOnly) },
+            { "d1ba8d650ed7492aa5e94dfa8a5f53f9", new AbilityInfo("d1ba8d650ed7492aa5e94dfa8a5f53f9", "InnerStability", AbilityTiming.ManualOnly) },
+            { "ae714c344cfc4b8bbeb9d1b5c498d10b", new AbilityInfo("ae714c344cfc4b8bbeb9d1b5c498d10b", "InnerForesight", AbilityTiming.ManualOnly) },
+            { "2232e9f2b49943efbc8037c1578ed2ea", new AbilityInfo("2232e9f2b49943efbc8037c1578ed2ea", "InnerFury", AbilityTiming.ManualOnly) },
+            { "a0828a620fcb4ed3977d77e7f2fc77c4", new AbilityInfo("a0828a620fcb4ed3977d77e7f2fc77c4", "InnerFervour", AbilityTiming.ManualOnly) },
             // 성공하면 턴이 끝난다
             { "088db872df394b1aaa71781354c48a5b", new AbilityInfo("088db872df394b1aaa71781354c48a5b", "CoerciveOath", AbilityTiming.TurnEnding, flags: AbilityFlags.EnemyTarget) },
             // 까마귀 중계 범위의 적에게 워프 위험을 옮긴다 (까마귀 위치에 달림)

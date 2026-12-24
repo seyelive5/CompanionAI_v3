@@ -157,6 +157,8 @@ namespace CompanionAI_v3.Core
                 _executor.CheckForKills();
                 NotifyRoundChangeIfNeeded();
 
+                if (turnState.IsOnLastAction) return ExecuteLastAction(unit, unitName, turnState);
+
                 // ★ v3.9.04: Phase 분기 — 스터터링 방지를 위한 프레임 분산
                 // ★ Phase B: PrecomputePositions 추가 (toggle ON 시 plan 전 위치 평가를 프레임 분산)
                 if (turnState.CurrentComputePhase == ComputePhase.WaitingForPlan)
@@ -423,6 +425,7 @@ namespace CompanionAI_v3.Core
 
             // 턴 상태 가져오기 또는 생성
             turnState = GetOrCreateTurnState(unit);
+            turnState.IsOnLastAction = false;  // 기다리는 사이 AP 를 되찾았을 수 있으므로 매번 다시 정한다
 
             // AP=0이고 이미 행동했으면 안전장치로 턴 종료
             float currentMP = CombatAPI.GetCurrentMP(unit);
@@ -445,6 +448,14 @@ namespace CompanionAI_v3.Core
                 else if (ObjectivePlanner.HasFreeAction(unit))
                 {
                     Log.Engine.Info($"[Orchestrator] {unitName}: AP=0 but a combat objective needs no AP - continuing");
+                }
+                else if (RampagePlanner.CanKeepMoving(unit))
+                {
+                    Log.Engine.Info($"[Orchestrator] {unitName}: AP=0 but still striking while moving (MP={currentMP:F1}) - continuing");
+                }
+                else if (LastActionPlanner.MayAct(unit, turnState))
+                {
+                    turnState.IsOnLastAction = true;
                 }
                 else
                 {
@@ -540,6 +551,12 @@ namespace CompanionAI_v3.Core
             int skipCount = 0;
 
         executeNextAction:
+            if (IsAboutToEndTurn(unit, turnState))
+            {
+                var lastAction = LastActionPlanner.Plan(unit, turnState);
+                if (lastAction != null) return RunAction(unit, unitName, turnState, situation, lastAction, out _);
+            }
+
             // 다음 행동 가져오기
             var nextAction = turnState.Plan.GetNextAction();
 
@@ -572,7 +589,42 @@ namespace CompanionAI_v3.Core
                 return ExecutionResult.Continue();
             }
 
-            // ★ v3.8.48: 실행 시간 측정
+            var result = RunAction(unit, unitName, turnState, situation, nextAction, out bool failed);
+
+            // Continue 결과면 즉시 다음 액션 실행 (이미 목적지에 있는 Move 등)
+            // 2-Phase 분산 재진입 없이 같은 프레임에서 다음 액션으로 진행
+            if (!failed && result.Type == ResultType.Continue && ++skipCount <= maxSkips)
+            {
+                goto executeNextAction;
+            }
+
+            return result;
+        }
+
+        /// <summary>계획에 남은 것이 턴을 끝내는 일뿐인가. AP 가 남아 한 번 더 계획할 차례라면 아직 아니다.</summary>
+        private static bool IsAboutToEndTurn(BaseUnitEntity unit, TurnState turnState)
+        {
+            var next = turnState.Plan.PeekNextAction();
+            if (next == null) return CombatAPI.GetCurrentAP(unit) <= 0f || turnState.EmptyPlanEndCount > 0;
+            return next.Type == ActionType.EndTurn || (next.Ability != null && Data.AbilityDatabase.IsTurnEnding(next.Ability));
+        }
+
+        /// <summary>AP 를 다 쓴 유닛이 턴을 넘기기 직전에 하는 행동. 없으면 턴을 끝낸다.</summary>
+        private ExecutionResult ExecuteLastAction(BaseUnitEntity unit, string unitName, TurnState turnState)
+        {
+            turnState.IsOnLastAction = false;
+            var action = LastActionPlanner.Plan(unit, turnState);
+            var situation = action != null ? _analyzer.Analyze(unit, turnState) : null;
+            return situation != null
+                ? RunAction(unit, unitName, turnState, situation, action, out _)
+                : ExecutionResult.EndTurn("No AP remaining");
+        }
+
+        /// <summary>행동 하나를 실행하고 결과를 기록한다. 실패하면 뒤처리까지 마친 결과를 돌려준다.</summary>
+        private ExecutionResult RunAction(
+            BaseUnitEntity unit, string unitName, TurnState turnState, Situation situation, PlannedAction nextAction,
+            out bool failed)
+        {
             _profilerStopwatch.Restart();
 
             // 행동 실행
@@ -624,19 +676,13 @@ namespace CompanionAI_v3.Core
             }
 
             // 실패 처리
-            if (result.Type == ResultType.Failure)
+            failed = result.Type == ResultType.Failure;
+            if (failed)
             {
-                // ★ v3.11.2: 실패 시 예약 해제 — stale reservation 방지
+                // 실패 시 예약 해제 — stale reservation 방지
                 ReleaseReservationsOnFailure(nextAction);
 
                 return HandleExecutionFailure(unitName, turnState, result);
-            }
-
-            // ★ v3.9.28: Continue 결과 시 즉시 다음 액션 실행 (Move 스킵 등)
-            // 2-Phase 분산 재진입 없이 같은 프레임에서 다음 액션으로 진행
-            if (result.Type == ResultType.Continue && ++skipCount <= maxSkips)
-            {
-                goto executeNextAction;
             }
 
             return result;

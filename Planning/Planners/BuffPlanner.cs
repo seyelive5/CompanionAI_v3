@@ -36,8 +36,8 @@ namespace CompanionAI_v3.Planning.Planners
         public static PlannedAction PlanUltimate(Situation situation, ref float remainingAP, string roleName)
         {
             // 모든 궁극기 수집 (HeroicAct + DesperateMeasure)
-            var ultimates = situation.AvailableBuffs
-                .Where(a => CombatAPI.IsUltimateAbility(a))
+            var ultimates = situation.AvailableUltimates
+                .Concat(situation.AvailableBuffs.Where(a => CombatAPI.IsUltimateAbility(a)))
                 .ToList();
 
             // AvailableAttacks에도 궁극기가 있을 수 있음 (적 타겟 궁극기)
@@ -137,6 +137,7 @@ namespace CompanionAI_v3.Planning.Planners
                     break;
 
                 case CombatAPI.UltimateTargetType.SelfBuff:
+                    if (RampagePlanner.IsRampage(ability) && !RampagePlanner.IsWorthStarting(ability, situation)) break;
                     target = new TargetWrapper(unit); targetDesc = "self";
                     break;
 
@@ -744,14 +745,14 @@ namespace CompanionAI_v3.Planning.Planners
             Situation situation, ref float remainingAP, string roleName, HashSet<string> plannedBuffGuids = null,
             Func<AbilityData, bool> filter = null)
         {
-            var heroicAbilities = situation.AvailableBuffs
-                .Where(a => AbilityDatabase.IsMomentumUltimate(a) && (filter == null || filter(a)))
+            var heroicAbilities = situation.AvailableUltimates
+                .Where(a => filter == null || filter(a))
                 .OrderBy(a => AbilityDatabase.IsHeroicAct(a) ? 0 : 1)
                 .ToList();
 
             if (heroicAbilities.Count == 0) return null;
 
-            // ★ v3.26.0: 팀 조율 — 캐리 유닛 우선
+            // 팀 조율 — 캐리 유닛 우선. 아군에게 추가 턴을 주는 궁극기는 캐리를 위한 것이므로 막지 않는다.
             string priorityId = TeamBlackboard.Instance.HeroicActPriorityUnitId;
             if (priorityId != null && situation.Unit.UniqueId != priorityId)
             {
@@ -763,7 +764,7 @@ namespace CompanionAI_v3.Planning.Planners
                 {
                     if (Main.IsDebugEnabled)
                         Log.Planning.Debug($"[{roleName}] HeroicAct suppressed (priority={priorityId})");
-                    return null;
+                    heroicAbilities.RemoveAll(a => !AbilityDatabase.IsTurnGrantAbility(a));
                 }
             }
 

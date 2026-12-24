@@ -39,6 +39,9 @@ namespace CompanionAI_v3.Core
         /// </summary>
         public bool IsEvacuationMove { get; set; }
 
+        /// <summary>지나가면서 적을 때리는 이동 (광신자 궁극기). AP 를 쓰지 않아도 진행으로 친다.</summary>
+        public bool StrikesOnTheWay { get; private set; }
+
         /// <summary>이 행동의 AP 비용</summary>
         public float APCost { get; set; }
 
@@ -229,6 +232,14 @@ namespace CompanionAI_v3.Core
                 Reason = reason,
                 Priority = 20
             };
+        }
+
+        /// <summary>지나가는 칸마다 곁의 적을 때리는 이동.</summary>
+        public static PlannedAction StrikingMove(Vector3 destination, string reason)
+        {
+            var move = Move(destination, reason);
+            move.StrikesOnTheWay = true;
+            return move;
         }
 
         /// <summary>전투 목표물에 다가가는 이동.</summary>

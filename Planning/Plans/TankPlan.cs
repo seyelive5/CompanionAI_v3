@@ -76,6 +76,10 @@ namespace CompanionAI_v3.Planning.Plans
             var approachStance = PlanApproachStance(situation, preferOffensive: false);
             if (approachStance != null) actions.Add(approachStance);
 
+            // Phase 1.9: 영웅적 행위
+            var heroicPlan = ExecuteHeroicActPhase(actions, situation, ref remainingAP, selfBuffNeedsTarget: true);
+            if (heroicPlan != null) return heroicPlan;
+
             // Phase 2: 방어 자세 (Confidence 기반 결정)
             // ★ v3.11.2: Curve 기반 연속 판단 (기존 confidence < 0.5f 이진 임계값 대체)
             // defenseNeed > 1.0 → 방어 필요 (confidence ~0.5 이하에서 부드럽게 전환)

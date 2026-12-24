@@ -86,6 +86,9 @@ namespace CompanionAI_v3.Data
         /// <summary>종류를 알 수 없거나, 피해 종류 면역을 거치지 않는 피해를 준다.</summary>
         UntypedDamage = 1L << 40,
 
+        /// <summary>전투 중인 유닛 가운데 시전자의 후광 표식(<see cref="AbilityFacts.HaloMark"/>)이 붙은 유닛에게만 간다.</summary>
+        HaloOnly = 1L << 41,
+
         AnyEnemyHarm = EnemyDamage | EnemyDot | EnemyHardCC | EnemyWeaken | EnemyDisplace,
         AnyAllyHelp = AllyBuff | AllyHeal | AllyTurn | AllyResource,
         AnySelfHelp = SelfBuff | SelfHeal | SelfAP | SelfMP | SelfBonusUse | SelfTurn | NextAttackBuff,
@@ -111,6 +114,9 @@ namespace CompanionAI_v3.Data
 
         public bool Has(AbilityFact fact) => (All & fact) == fact;
         public bool HasAny(AbilityFact facts) => (All & facts) != 0;
+
+        /// <summary>기적술사의 후광 안에 있거나 후광을 옮기는 공격에 맞은 유닛에게 붙는 버프.</summary>
+        public const string HaloMark = "395fe5b2fb2240759daa7c84cbcc753c";
 
         public static AbilityFacts Of(AbilityData ability) => Of(ability?.Blueprint);
         public static AbilityFacts Of(BlueprintAbility blueprint) => AbilityFactExtractor.Get(blueprint);

@@ -326,11 +326,13 @@ namespace CompanionAI_v3.GameInterface
 
         /// <summary>
         /// AI 가 스스로 골라도 되는 능력인가. 능력을 새로 조회하는 모든 경로가 이 검사를 지난다.
-        /// 손해가 이득보다 분명한 능력, HP 가 모자란 자해 능력, 장막이 위험한 사이킥을 막는다.
+        /// 손해가 이득보다 분명한 능력, HP 가 모자란 자해 능력, 장막이 위험한 사이킥,
+        /// 광신자 궁극기가 남아 있는 동안의 돌진(지나는 길의 아군까지 때린다)을 막는다.
         /// </summary>
         public static bool IsAllowedForAI(AbilityData ability, float hpPercent)
         {
             if (AbilityDatabase.GetTiming(ability) == AbilityTiming.ManualOnly) return false;
+            if (AbilityDatabase.IsGapCloser(ability) && ability.Caster is BaseUnitEntity caster && Planning.Planners.RampagePlanner.IsActive(caster)) return false;
 
             float minHP = GetRequiredHPPercent(ability);
             if (hpPercent < minHP)
@@ -942,6 +944,10 @@ namespace CompanionAI_v3.GameInterface
             if (ability?.Blueprint == null) return UltimateTargetType.Unknown;
 
             var bp = ability.Blueprint;
+
+            // 제자리에서 쓰는 것은 적·아군을 고를 수 있다고 적혀 있어도 자기에게 쓴다 (Consign)
+            if (bp.Range == Kingmaker.UnitLogic.Abilities.Blueprints.AbilityRange.Personal && bp.CanTargetSelf)
+                return UltimateTargetType.SelfBuff;
 
             // 1. 적 타겟 = 즉시 공격 (Dispatch, Death Waltz, Wild Hunt, Dismantling Attack)
             if (bp.CanTargetEnemies)

@@ -176,7 +176,8 @@ namespace CompanionAI_v3.Core
             }
 
             bool isFirstPlan = APAtLastPlanStart < 0;
-            bool progressed = Math.Abs(currentAP - APAtLastPlanStart) >= 0.01f
+            bool struckOnTheWay = ExecutedActions.Count > 0 && ExecutedActions[ExecutedActions.Count - 1].StrikesOnTheWay;
+            bool progressed = Math.Abs(currentAP - APAtLastPlanStart) >= 0.01f || struckOnTheWay
                               || HasAttackedThisTurn || used.Count > _abilitiesAtLastPlanStart;
             StagnantPlanCount = isFirstPlan || progressed ? 0 : StagnantPlanCount + 1;
             APAtLastPlanStart = currentAP;
@@ -197,6 +198,9 @@ namespace CompanionAI_v3.Core
         /// 제자리에서 남은 AP 를 쓰게 한다.
         /// </summary>
         public bool MovementBlockedThisTurn { get; set; }
+
+        /// <summary>AP 를 다 써서 턴을 넘기기 직전의 행동(LastActionPlanner)만 남았다.</summary>
+        public bool IsOnLastAction { get; set; }
 
         /// <summary>최대 액션 도달 여부</summary>
         public bool HasReachedMaxActions => ActionCount >= MaxActionsPerTurn;

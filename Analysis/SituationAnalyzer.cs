@@ -143,7 +143,9 @@ namespace CompanionAI_v3.Analysis
             situation.CurrentAP = CombatAPI.GetCurrentAP(unit);
             // 묶인 유닛에게도 게임은 이동력을 그대로 남겨 둔다. 쓸 수 없는 이동력이므로 플래너에게는 0 으로 보인다.
             // MovementBlockedThisTurn 은 이동 설정이 거듭 실패한 턴이다 (TurnOrchestrator.NotifyMoveSetupFailed).
-            situation.MovementBlocked = !CombatAPI.CanMove(unit) || (turnState?.MovementBlockedThisTurn ?? false);
+            // 광신자 궁극기가 남아 있으면 걷는 것 자체가 곁의 아군까지 때리는 공격이라 RampagePlanner 만 길을 정한다.
+            situation.MovementBlocked = !CombatAPI.CanMove(unit) || (turnState?.MovementBlockedThisTurn ?? false)
+                || Planning.Planners.RampagePlanner.IsActive(unit);
             situation.CurrentMP = situation.MovementBlocked ? 0f : CombatAPI.GetCurrentMP(unit);
             situation.CanMove = situation.CurrentMP > 0;
             situation.CanAct = CombatAPI.CanAct(unit);
@@ -212,7 +214,8 @@ namespace CompanionAI_v3.Analysis
 
                 if (situation.WeaponSetData == null) return;
 
-                situation.WeaponRotationAvailable =
+                // 광신자 궁극기가 남아 있으면 게임이 무기 전환을 막는다
+                situation.WeaponRotationAvailable = !Planning.Planners.RampagePlanner.IsActive(unit) &&
                     WeaponSetAnalyzer.ShouldConsiderWeaponSwitch(unit, situation);
 
                 if (situation.WeaponRotationAvailable)
@@ -924,9 +927,12 @@ namespace CompanionAI_v3.Analysis
                         Log.Analysis.Debug($"[Analyzer] Special attack added: {CombatAPI.GetAbilityDisplayName(ability)} (Timing={timing})");
                         break;
 
-                    // 각 전용 단계가 AvailableBuffs 에서 분류로 골라 쓴다
                     case AbilityTiming.HeroicAct:
                     case AbilityTiming.DesperateMeasure:
+                        situation.AvailableUltimates.Add(ability);
+                        break;
+
+                    // 각 전용 단계가 AvailableBuffs 에서 분류로 골라 쓴다
                     case AbilityTiming.Taunt:
                     case AbilityTiming.RighteousFury:
                     case AbilityTiming.TurnEnding:
@@ -951,7 +957,11 @@ namespace CompanionAI_v3.Analysis
                         situation.AvailableAttacks.Add(ability);
                         break;
 
-                    // ★ v3.7.27: FamiliarOnly -> FamiliarAbilities에서만 처리 (AvailableAttacks에 추가 안 함)
+                    // 턴을 넘기기 직전에 LastActionPlanner 가 직접 찾아 쓴다
+                    case AbilityTiming.LastAction:
+                        break;
+
+                    // FamiliarOnly -> FamiliarAbilities에서만 처리 (AvailableAttacks에 추가 안 함)
                     case AbilityTiming.FamiliarOnly:
                         Log.Analysis.Debug($"[Analyzer] FamiliarOnly ability skipped: {CombatAPI.GetAbilityDisplayName(ability)}");
                         break;
@@ -1118,6 +1128,7 @@ namespace CompanionAI_v3.Analysis
             var finalGapClosers = situation.AvailableAttacks.Where(a => AbilityDatabase.IsGapCloser(a)).ToList();
             Log.Analysis.Info($"[Analyzer] {unit.CharacterName} abilities: " +
                 $"Buffs={situation.AvailableBuffs.Count}, " +
+                $"Ultimates={situation.AvailableUltimates.Count}, " +
                 $"Heals={situation.AvailableHeals.Count}, " +
                 $"Debuffs={situation.AvailableDebuffs.Count}, " +
                 $"Attacks={situation.AvailableAttacks.Count}, " +

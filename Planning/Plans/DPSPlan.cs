@@ -231,11 +231,8 @@ namespace CompanionAI_v3.Planning.Plans
             if (approachStance != null) actions.Add(approachStance);
 
             // Phase 2: Heroic Act (Momentum 175+)
-            var heroicAction = PlanHeroicAct(situation, ref remainingAP);
-            if (heroicAction != null)
-            {
-                actions.Add(heroicAction);
-            }
+            var heroicPlan = ExecuteHeroicActPhase(actions, situation, ref remainingAP);
+            if (heroicPlan != null) return heroicPlan;
 
             // Phase 3: 마무리 스킬 우선 (적 HP 30% 미만)
             // ★ v3.2.30: KillSimulator로 확정 킬 시퀀스 탐색 (설정으로 토글 가능)

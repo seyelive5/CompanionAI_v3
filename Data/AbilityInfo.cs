@@ -96,6 +96,9 @@ namespace CompanionAI_v3.Data
 
         /// <summary>AI 가 스스로 쓰지 않는다 - 손해가 남거나 이득을 확인하지 못한 능력</summary>
         ManualOnly,
+
+        /// <summary>할 일을 모두 마치고 턴을 넘기기 직전에 쓴다 - 시전자가 표식을 남긴 유닛에게만 듣는 능력</summary>
+        LastAction,
     }
 
     /// <summary>

@@ -78,8 +78,8 @@ namespace CompanionAI_v3.Planning.Plans
             if (approachStance != null) actions.Add(approachStance);
 
             // Phase 2: 영웅적 행위. 과충전이면 사역마 단계가 여기서 끊고 다시 계획한다.
-            var heroicAction = PlanHeroicAct(situation, ref remainingAP);
-            if (heroicAction != null) actions.Add(heroicAction);
+            var heroicPlan = ExecuteHeroicActPhase(actions, situation, ref remainingAP);
+            if (heroicPlan != null) return heroicPlan;
 
             // Phase 3: 사역마
             var plannedAbilityGuids = new HashSet<string>();

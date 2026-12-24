@@ -170,6 +170,8 @@ namespace CompanionAI_v3.Planning.LLM
                     return "crowd control — stun/paralysis";
                 case AbilityTiming.Grenade:
                     return "grenade — thrown explosive";
+                case AbilityTiming.LastAction:
+                    return "affects units in the caster's halo — used last";
                 case AbilityTiming.ManualOnly:
                     return "never used by the AI";
                 default:

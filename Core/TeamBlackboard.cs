@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using Kingmaker.EntitySystem.Entities;
 using CompanionAI_v3.Analysis;
-using CompanionAI_v3.Data;      // ★ v3.26.0: AbilityDatabase.IsHeroicAct
 using CompanionAI_v3.GameInterface;
 using CompanionAI_v3.Settings;  // ★ v3.26.0: AIRole, SC
 using CompanionAI_v3.Logging;
@@ -931,19 +930,7 @@ namespace CompanionAI_v3.Core
                 if (sit?.Unit == null || sit.Unit.LifeState.IsDead) continue;
 
                 // 지금 쓸 수 있는 궁극기가 있는가
-                bool hasHeroicAbility = false;
-                if (sit.AvailableBuffs != null)
-                {
-                    foreach (var a in sit.AvailableBuffs)
-                    {
-                        if (AbilityDatabase.IsMomentumUltimate(a))
-                        {
-                            hasHeroicAbility = true;
-                            break;
-                        }
-                    }
-                }
-                if (!hasHeroicAbility) continue;  // Heroic Act 없으면 후보 제외
+                if (sit.AvailableUltimates.Count == 0) continue;
 
                 // 스코어링: DPS 역할 + HP 충분
                 float score = 0f;

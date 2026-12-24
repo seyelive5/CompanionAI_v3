@@ -136,6 +136,10 @@ namespace CompanionAI_v3.Planning.Plans
                 }
             }
 
+            // Phase 2.8: 영웅적 행위. 치유가 먼저다.
+            var heroicPlan = ExecuteHeroicActPhase(actions, situation, ref remainingAP, selfBuffNeedsTarget: true);
+            if (heroicPlan != null) return heroicPlan;
+
             // 버프·디버프 단계(3~5)가 공격할 AP 까지 쓰지 않도록 공격 1회분을 따로 떼어 둔다. Phase 5.5 앞에서 되돌린다.
             float attackHold = CalculateAttackHold(situation, budget, remainingAP);
             remainingAP -= attackHold;

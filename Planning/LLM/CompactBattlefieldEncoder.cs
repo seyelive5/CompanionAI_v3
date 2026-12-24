@@ -407,6 +407,7 @@ namespace CompanionAI_v3.Planning.LLM
 
             AppendSkillCategory(situation.AvailableAttacks, "Atk", 3);
             AppendSkillCategory(situation.AvailableAoEAttacks, "AoE", 2);
+            AppendSkillCategory(situation.AvailableUltimates, "Ult", 2);
             AppendSkillCategory(situation.AvailableBuffs, "Buff", 3);
             AppendSkillCategory(situation.AvailableHeals, "Heal", 2);
             AppendSkillCategory(situation.AvailableDebuffs, "Dbf", 2);

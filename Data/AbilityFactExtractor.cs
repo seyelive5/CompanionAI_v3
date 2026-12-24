@@ -280,6 +280,19 @@ namespace CompanionAI_v3.Data
                 }
             }
 
+            /// <summary>후광 표식이 붙은 유닛에게만 가는 효과인가. 표식은 거르는 조건이나 안쪽의 첫 조건에 적혀 있다.</summary>
+            private static bool IsHaloOnly(ContextActionOnAllUnitsInCombat all)
+            {
+                foreach (var fact in all.FilterHaveAnyFact)
+                    if (fact?.AssetGuid == AbilityFacts.HaloMark) return true;
+
+                var actions = all.Actions?.Actions;
+                if (actions == null || actions.Length != 1 || !(actions[0] is Conditional gate) || gate.ConditionsChecker?.Conditions == null) return false;
+                foreach (var condition in gate.ConditionsChecker.Conditions)
+                    if (condition is ContextConditionHasBuffFromCaster mark && !mark.Not && mark.Buff?.AssetGuid == AbilityFacts.HaloMark) return true;
+                return false;
+            }
+
             private void ReadActions(ActionList list, Subject subject, int depth)
             {
                 if (list?.Actions == null) return;
@@ -302,6 +315,7 @@ namespace CompanionAI_v3.Data
                         return;
                     case ContextActionOnAllUnitsInCombat all:
                         Add(AbilityFact.Everywhere);
+                        if (IsHaloOnly(all)) Add(AbilityFact.HaloOnly);
                         ReadActions(all.Actions,
                             all.OnlyEnemies ? Subject.Enemy : all.OnlyAllies ? Subject.Ally : Subject.Anyone, depth);
                         return;

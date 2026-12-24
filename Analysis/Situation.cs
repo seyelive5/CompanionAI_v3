@@ -263,6 +263,9 @@ namespace CompanionAI_v3.Analysis
         /// <summary>사용 가능한 버프</summary>
         public List<AbilityData> AvailableBuffs { get; set; } = new List<AbilityData>();
 
+        /// <summary>모멘텀 궁극기. 대상과 쓸 때를 따로 따져야 하므로 일반 버프에 섞지 않고 궁극기 단계만 읽는다.</summary>
+        public List<AbilityData> AvailableUltimates { get; } = new List<AbilityData>();
+
         /// <summary>특정 공격 하나에만 듣는 강화. 그 공격이 계획에 있을 때만 바로 앞에 끼워 넣는다.</summary>
         public List<AbilityData> AvailableBoosts { get; } = new List<AbilityData>();
 
@@ -509,6 +512,7 @@ namespace CompanionAI_v3.Analysis
 
             // Abilities
             AvailableBuffs.Clear();
+            AvailableUltimates.Clear();
             AvailableBoosts.Clear();
             AvailableAttacks.Clear();
             AvailableHeals.Clear();

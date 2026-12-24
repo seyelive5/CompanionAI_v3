@@ -79,6 +79,48 @@ namespace CompanionAI_v3.GameInterface
                 allyHits = Count(allies, a => a != caster && reaches(a));
         }
 
+        /// <summary>곁의 모두를 때리고, 맞은 유닛마다 그 둘레로 울림이 퍼지는 공격. 울림은 맞은 유닛 말고도 아군과 적을 가리지 않는다.</summary>
+        public sealed class EchoingStrike
+        {
+            private readonly BaseUnitEntity _caster;
+            private readonly bool _sparesAllies;
+            private readonly int _echoRange;
+            private readonly bool _echoesDiagonally;
+
+            /// <param name="sparesAllies">직접 때리는 공격이 아군을 비껴가는가.</param>
+            public EchoingStrike(AbilityData ability, BaseUnitEntity caster, bool sparesAllies)
+            {
+                var rule = RuleCalculatePatternContour.Calculate(caster, ability);
+                _caster = caster;
+                _sparesAllies = sparesAllies;
+                _echoRange = rule.Range;
+                _echoesDiagonally = rule.IncludeDiagonal;
+            }
+
+            public bool IsStruckFrom(Vector3 position, BaseUnitEntity unit) => DistanceFrom(position, _caster, unit) <= Adjacent;
+
+            public void Count(
+                Vector3 position, List<BaseUnitEntity> enemies, List<BaseUnitEntity> allies, out int enemyHits, out int allyHits)
+            {
+                var struck = new List<BaseUnitEntity>(enemies.FindAll(e => IsStruckFrom(position, e)));
+                if (!_sparesAllies) struck.AddRange(allies.FindAll(a => IsAlly(a) && IsStruckFrom(position, a)));
+
+                var sources = struck.ConvertAll(CellsOf);
+                bool IsHit(BaseUnitEntity unit)
+                {
+                    if (struck.Contains(unit)) return true;
+                    var cells = CellsOf(unit);
+                    return sources.Exists(source => IsInContour(source, cells, _echoRange, _echoesDiagonally));
+                }
+                enemyHits = AreaImpact.Count(enemies, IsHit);
+                allyHits = AreaImpact.Count(allies, a => IsAlly(a) && IsHit(a));
+            }
+
+            private bool IsAlly(BaseUnitEntity unit) => unit != null && unit != _caster && unit.IsConscious;
+        }
+
+        private static List<CustomGridNodeBase> CellsOf(BaseUnitEntity unit) => new List<CustomGridNodeBase>(unit.GetOccupiedNodes());
+
         public static LandingHit GetLandingHit(AbilityData ability)
         {
             var facts = AbilityFacts.Of(ability);
@@ -171,7 +213,7 @@ namespace CompanionAI_v3.GameInterface
                 var source = sources.Dequeue();
                 for (int i = waiting.Count - 1; i >= 0; i--)
                 {
-                    var cells = new List<CustomGridNodeBase>(waiting[i].GetOccupiedNodes());
+                    var cells = CellsOf(waiting[i]);
                     if (!IsInContour(source, cells, rule.Range, rule.IncludeDiagonal)) continue;
                     reached.Add(waiting[i]);
                     waiting.RemoveAt(i);
