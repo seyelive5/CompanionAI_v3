@@ -52,7 +52,7 @@ namespace CompanionAI_v3.Planning.Planners
             var field = new Field(ability, situation, paysToll: ability.Blueprint.IsDesperateMeasure);
             field.CountAt(unit.Position, out int hits, out int allyHits, out _);
             var start = new RampageRoute(hits, allyHits, stacks);
-            if (!field.IsAcceptable(start)) return false;
+            if (!field.IsAcceptable(start) || field.IsForbidden(unit.Position)) return false;
 
             var cells = MovementAPI.FindAllReachableTilesWithThreatsSync(unit, stacks);
             bool canFinish = FindFinishers(situation, situation.CurrentAP).Count > 0;
@@ -131,6 +131,8 @@ namespace CompanionAI_v3.Planning.Planners
             private readonly BaseUnitEntity _unit;
             private readonly AreaImpact.EchoingStrike _strike;
             private readonly List<BaseUnitEntity> _targets;
+            /// <summary>때리면 지켜야 할 인물이 다치는 유닛. 길 전체의 피해를 미리 잴 수 없으므로 닿는 칸은 밟지 않는다.</summary>
+            private readonly List<BaseUnitEntity> _untouchables;
             private readonly bool _paysToll;
             private readonly Dictionary<GraphNode, RampageRoute?> _routes = new Dictionary<GraphNode, RampageRoute?>();
 
@@ -141,6 +143,7 @@ namespace CompanionAI_v3.Planning.Planners
                 _paysToll = paysToll;
                 _strike = new AreaImpact.EchoingStrike(ability, _unit, HasSparingUpgrade(_unit));
                 _targets = situation.Enemies.FindAll(e => e != null && e.IsConscious && !CombatAPI.IsTargetImmuneToDamage(e, _unit));
+                _untouchables = LifeLink.GetUntouchables(_unit);
             }
 
             public void CountAt(UnityEngine.Vector3 position, out int hits, out int allyHits, out bool nextToEnemy)
@@ -148,6 +151,9 @@ namespace CompanionAI_v3.Planning.Planners
                 _strike.Count(position, _targets, _situation.Allies, out hits, out allyHits);
                 nextToEnemy = _situation.Enemies.Exists(e => e != null && e.IsConscious && _strike.IsStruckFrom(position, e));
             }
+
+            public bool IsForbidden(UnityEngine.Vector3 position)
+                => _strike.Touches(position, _untouchables, _targets, _situation.Allies);
 
             public bool IsAcceptable(RampageRoute route)
             {
@@ -192,7 +198,7 @@ namespace CompanionAI_v3.Planning.Planners
                 if (!cells.TryGetValue(node, out var cell) || cell.ParentNode == null || !(node is CustomGridNodeBase grid)) return null;
 
                 var before = Walk(cell.ParentNode, cells);
-                if (before == null || CombatAPI.EntersHazard(grid.Vector3Position, _unit)) return null;
+                if (before == null || CombatAPI.EntersHazard(grid.Vector3Position, _unit) || IsForbidden(grid.Vector3Position)) return null;
 
                 CountAt(grid.Vector3Position, out int hits, out int allyHits, out bool nextToEnemy);
                 var route = before.Value.Step(hits, allyHits, nextToEnemy);

@@ -102,7 +102,7 @@ namespace CompanionAI_v3.Planning.Planners
                 if (enemy == null || !enemy.IsConscious) continue;
                 foreach (var node in CellsBeside(ctx, enemy))
                 {
-                    if (!seen.Add(node)) continue;
+                    if (!seen.Add(node) || FamiliarCommandCheck.EndangersWard(ctx.Pet, node.Vector3Position, 1f)) continue;
 
                     int hits = 0;
                     float value = 0f;

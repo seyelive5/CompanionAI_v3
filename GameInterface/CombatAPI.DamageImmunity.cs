@@ -99,17 +99,20 @@ namespace CompanionAI_v3.GameInterface
         }
 
         /// <summary>
-        /// 자리나 피해를 견줄 때 이 적에게 쓸 공격. 기준 공격이 통하면 그대로 쓰고, 통하지 않으면 통하는 것 가운데 가장 멀리 닿는 것을 고른다.
+        /// 자리나 피해를 견줄 때 이 적에게 쓸 공격. 기준 공격을 쓸 만하면 그대로 쓰고, 통하지 않거나 지켜야 할 인물이 위험하면 쓸 만한 것 가운데 가장 멀리 닿는 것을 고른다.
         /// 마땅한 것이 없으면 기준 공격을 돌려준다.
         /// </summary>
         public static AbilityData GetWorkingAttack(AbilityData preferred, BaseUnitEntity enemy, BaseUnitEntity attacker)
         {
-            if (preferred == null || !IsWastedOn(preferred, enemy, attacker) || IsTargetInvulnerable(enemy, attacker)) return preferred;
+            if (preferred == null || !IsUnfit(preferred, enemy, attacker) || IsTargetInvulnerable(enemy, attacker)) return preferred;
 
             if (!_workingAttacks.TryGetValue((enemy, attacker), out var attack))
                 _workingAttacks[(enemy, attacker)] = attack = FindWorkingAttack(enemy, attacker);
             return attack ?? preferred;
         }
+
+        private static bool IsUnfit(AbilityData ability, BaseUnitEntity enemy, BaseUnitEntity attacker)
+            => IsWastedOn(ability, enemy, attacker) || LifeLink.MustNotHit(ability, enemy);
 
         private static AbilityData FindWorkingAttack(BaseUnitEntity enemy, BaseUnitEntity attacker)
         {
@@ -121,7 +124,7 @@ namespace CompanionAI_v3.GameInterface
                 var ability = fact?.Data;
                 if (!IsDamageOption(ability, hpPercent, avoidsMelee) || !ability.Blueprint.CanTargetEnemies) continue;
                 if (!HasAttackTiming(ability) || CombatHelpers.IsGrenadeOrExplosive(ability)) continue;
-                if (IsWastedOn(ability, enemy, attacker) || !IsUsableThisTurn(ability)) continue;
+                if (IsUnfit(ability, enemy, attacker) || !IsUsableThisTurn(ability)) continue;
                 if (best == null || GetAbilityRangeInTiles(ability) > GetAbilityRangeInTiles(best)) best = ability;
             }
             return best;

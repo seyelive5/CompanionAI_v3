@@ -82,13 +82,13 @@ namespace CompanionAI_v3.GameInterface
 
         /// <summary>
         /// 이동 후보에서 빼야 하는 자리인가. 다치는 구역, 사이커의 능력이 막히는 구역,
-        /// 적의 폭발을 구조물로 끌어들이는 자리 배치를 깨는 자리를 함께 본다.
+        /// 적의 폭발을 구조물로 끌어들이는 자리 배치를 깨는 자리, 두목의 화염에 다시 드러나는 자리를 함께 본다.
         /// </summary>
         public static bool IsPositionInHazardZone(Vector3 position, BaseUnitEntity unit)
         {
             if (IsPositionInDamagingAoE(position, unit)) return true;
             if (_hazardUnitIsPsychic && IsPositionInPsychicNullZone(position)) return true;
-            return BlastLure.WouldSpoil(position, unit);
+            return BlastLure.WouldSpoil(position, unit) || FlameCover.WouldExpose(position, unit);
         }
 
         /// <summary>유닛이 다치거나 사이커 능력이 막히는 구역 안에 있는가.</summary>
@@ -98,7 +98,7 @@ namespace CompanionAI_v3.GameInterface
         /// <summary>
         /// 그 자리로 가면 지금은 피하고 있는 위험에 새로 걸리는가. 이동 계획이 후보를 거를 때 쓴다.
         /// 이미 어떤 구역 안에 있으면 그 구역만 따지지 않는다. 멀리 못 가는 유닛이 옴짝달싹 못 하게 되기 때문이다.
-        /// 다치고 있는 유닛은 벗어나는 것이 먼저이므로 적의 폭발을 끌어들이는 자리 배치는 따지지 않는다.
+        /// 다치고 있는 유닛은 벗어나는 것이 먼저이므로 폭발을 끌어들이는 자리 배치와 화염을 막는 엄폐는 따지지 않는다.
         /// </summary>
         public static bool EntersHazard(Vector3 position, BaseUnitEntity unit)
         {
@@ -106,7 +106,7 @@ namespace CompanionAI_v3.GameInterface
             RefreshHazards(unit);
             if (_hazardUnitIsPsychic && !_hazardUnitIsSilenced && IsPositionInPsychicNullZone(position)) return true;
             return _newHazards.Exists(zone => zone.WouldContain(unit, position))
-                   || (!_hazardUnitIsHurt && BlastLure.WouldSpoil(position, unit));
+                   || (!_hazardUnitIsHurt && (BlastLure.WouldSpoil(position, unit) || FlameCover.WouldExpose(position, unit)));
         }
 
         private static void ClearHazardCache()

@@ -1010,7 +1010,17 @@ namespace CompanionAI_v3.Planning.Planners
                 float cost = CombatAPI.GetAbilityAPCost(buff);
                 if (cost > remainingAP) continue;
 
-                // ★ v3.5.98: 능력의 실제 AOE 반경 조회 (타일 단위)
+                if (SummonPlanner.IsSummon(buff))
+                {
+                    usedBuffGuids?.Add(buffGuid);
+                    var spot = SummonPlanner.FindSpot(buff, situation);
+                    if (!spot.HasValue) continue;
+                    remainingAP -= cost;
+                    Log.Planning.Info($"[{roleName}] Summon: {buff.Name} at ({spot.Value.x:F1}, {spot.Value.z:F1})");
+                    return PlannedAction.PositionalBuff(buff, spot.Value, "Summon near the enemy", cost);
+                }
+
+                // 능력의 실제 AOE 반경 조회 (타일 단위)
                 float aoERadius = CombatAPI.GetAoERadius(buff);  // 타일
                 if (aoERadius <= 0)
                 {

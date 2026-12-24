@@ -349,11 +349,12 @@ namespace CompanionAI_v3.Execution
 
             // ★ v3.5.29: 캐시 무효화 - 타겟 위치가 변할 수 있는 능력
             // Attack, Debuff 등 적에게 사용하는 능력은 밀치기/이동 효과가 있을 수 있음
-            if (action.Type == ActionType.Attack || action.Type == ActionType.Debuff)
+            if (action.Type == ActionType.Attack || action.Type == ActionType.Debuff || LifeLink.Ward != null)
             {
                 // 지점을 겨냥한 광역기는 누가 밀려날지 알 수 없으므로 모두 비운다.
+                // 지켜야 할 인물이 함께 다치는 전투에서는 그 인물의 남은 체력에 따라 모든 대상의 판정이 바뀐다.
                 var cacheTarget = target.Entity as BaseUnitEntity;
-                if (cacheTarget != null) CombatCache.InvalidateTarget(cacheTarget);
+                if (cacheTarget != null && LifeLink.Ward == null) CombatCache.InvalidateTarget(cacheTarget);
                 else CombatCache.ClearAll();
                 MovementAPI.ClearEvaluationCache();
             }

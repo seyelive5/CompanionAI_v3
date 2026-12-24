@@ -25,9 +25,13 @@ namespace CompanionAI_v3.Data
         public readonly int BlastTiles;
         /// <summary>이 대화를 보기 전에 건드리면 이야기가 바뀌는 목표물의 대화 GUID.</summary>
         public readonly string RequiredDialog;
+        /// <summary>장치를 쓸 때마다 하나씩 오르는 값이 여기에 이르면 일이 끝난다. 0 이면 값으로 따지지 않는다.</summary>
+        public readonly int NeededCount;
 
-        public ObjectiveInfo(ObjectiveEffect effect, string group, bool destroyTogether = false, int blastTiles = 0, string requiredDialog = null)
+        public ObjectiveInfo(ObjectiveEffect effect, string group, bool destroyTogether = false, int blastTiles = 0,
+            string requiredDialog = null, int neededCount = 0)
         {
+            NeededCount = neededCount;
             Effect = effect;
             Group = group;
             DestroyTogether = destroyTogether;
@@ -101,6 +105,16 @@ namespace CompanionAI_v3.Data
                 "7223bd5f52364d0083e14146b880c2ac", // ForgeHeart
                 "a26272d1f0234c9d993fdb437b592fe9" // DLC3_OilPlatform
             });
+            // 성소의 적과 아군을 갈라놓는 장벽. 단추 세 개가 같은 동작을 하고, 그중 두 개를 누르면 걷힌다.
+            Add(ObjectiveEffect.OpensPath, "GroveSanctum", new[]
+            {
+                "953842c6f0a34cf291234c522347482c"
+            }, neededCount: 2);
+            // 사다리를 막은 구조물. 부수면 사다리가 이어진다.
+            Add(ObjectiveEffect.OpensPath, "PasqalLadder", new[]
+            {
+                "3c376ee135b940689489e1a0a84af4ec"
+            });
             // 네크론을 매 라운드 불러오는 웜홀 발전기.
             Add(ObjectiveEffect.StopsReinforcements, "CrashedShip", new[]
             {
@@ -160,6 +174,11 @@ namespace CompanionAI_v3.Data
                 "91e5af3ac30840c0a2a6f3057f9f19e8",
                 "6f37c33469754122b2bf2b45d8d6d61c"
             });
+            // 방어 포탑을 모두 끄는 장치.
+            Add(ObjectiveEffect.StopsHarm, "InquisitorialLibrarium", new[]
+            {
+                "5b8c76e464634876b19f862e1a3680be"
+            });
             // 포탑을 움직이는 발전기.
             Add(ObjectiveEffect.StopsHarm, "EpitaphCrypt", new[]
             {
@@ -172,9 +191,9 @@ namespace CompanionAI_v3.Data
             => scriptGuid != null && _byScript.TryGetValue(scriptGuid, out var info) ? info : null;
 
         private static void Add(ObjectiveEffect effect, string group, string[] scripts,
-            bool destroyTogether = false, int blastTiles = 0, string requiredDialog = null)
+            bool destroyTogether = false, int blastTiles = 0, string requiredDialog = null, int neededCount = 0)
         {
-            var info = new ObjectiveInfo(effect, group, destroyTogether, blastTiles, requiredDialog);
+            var info = new ObjectiveInfo(effect, group, destroyTogether, blastTiles, requiredDialog, neededCount);
             foreach (var script in scripts) _byScript.Add(script, info);
         }
     }

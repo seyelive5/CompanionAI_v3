@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Kingmaker.EntitySystem.Entities;
+using Kingmaker.Pathfinding;
 using Kingmaker.UnitLogic.Abilities;
 using Kingmaker.Utility;
 using UnityEngine;
@@ -37,7 +38,7 @@ namespace CompanionAI_v3.Planning.Planners
                 if (Main.IsDebugEnabled)
                     Log.Planning.Debug($"[{roleName}] Self-AoE {ability.Name}: enemies={enemies}, allies={allies}, ok={worthwhile}");
                 if (!worthwhile || enemies <= bestHits) continue;
-                if (!IsUsableFrom(ability, situation.Unit, plannedPosition.HasValue)) continue;
+                if (!IsUsableFrom(ability, situation.Unit, plannedPosition)) continue;
 
                 best = ability;
                 bestHits = enemies;
@@ -60,10 +61,12 @@ namespace CompanionAI_v3.Planning.Planners
         }
 
         /// <summary>이동한 뒤에 쓸 능력은 지금 자리에서만 걸리는 제한(주변에 대상 없음 등)을 이유로 버리지 않는다.</summary>
-        private static bool IsUsableFrom(AbilityData ability, BaseUnitEntity unit, bool afterMove)
+        private static bool IsUsableFrom(AbilityData ability, BaseUnitEntity unit, Vector3? plannedPosition)
         {
-            if (afterMove) return !ability.IsRestricted || CombatAPI.IsRestrictedOnlyByPosition(ability);
-            return CombatAPI.CanUseAbilityOn(ability, new TargetWrapper(unit), out _);
+            var self = new TargetWrapper(unit);
+            if (!plannedPosition.HasValue) return CombatAPI.CanUseAbilityOn(ability, self, out _);
+            return (!ability.IsRestricted || CombatAPI.IsRestrictedOnlyByPosition(ability))
+                   && !LifeLink.Endangers(ability, self, plannedPosition.Value.GetNearestNodeXZ() as CustomGridNodeBase);
         }
     }
 }

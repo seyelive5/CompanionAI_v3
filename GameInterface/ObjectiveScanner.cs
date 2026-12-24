@@ -150,19 +150,21 @@ namespace CompanionAI_v3.GameInterface
         private static bool HasWorkLeft(CombatObjective objective)
         {
             var actions = objective.Script.Actions.Actions;
-            if (objective.Info.Effect == ObjectiveEffect.OpensPath) return actions.Any(OpensPath);
+            // 문이나 장애물을 직접 움직이지 않고 값만 바꾸는 장치는 다른 장치처럼 그 값으로 판단한다.
+            if (objective.Info.Effect == ObjectiveEffect.OpensPath && actions.Any(a => a is SwitchDoor || a is HideMapObject || a is Conditional))
+                return actions.Any(OpensPath);
 
             bool changesState = false;
             foreach (var action in actions)
             {
-                bool? pending = IsPending(action);
+                bool? pending = IsPending(action, objective.Info);
                 if (pending == true) return true;
                 changesState |= pending.HasValue;
             }
             return !changesState;
         }
 
-        private static bool? IsPending(GameAction action)
+        private static bool? IsPending(GameAction action, ObjectiveInfo info)
         {
             var player = Game.Instance.Player;
             switch (action)
@@ -173,6 +175,11 @@ namespace CompanionAI_v3.GameInterface
                     return player.EtudesSystem.EtudeIsNotStarted(etude);
                 case UnlockFlag unlock when unlock.flag != null:
                     return !player.UnlockableFlags.IsUnlocked(unlock.flag);
+                case IncrementFlagValue increment when info.NeededCount > 0 && increment.Flag != null:
+                    return !increment.Flag.IsUnlocked || increment.Flag.Value < info.NeededCount;
+                case SummonPoolUnits pool when pool.SummonPool != null:
+                    return Game.Instance.SummonPools.Get(pool.SummonPool)?.Units
+                        .Any(u => u is BaseUnitEntity unit && unit.IsPlayerEnemy && unit.IsConscious) == true;
                 default:
                     return null;
             }

@@ -165,6 +165,9 @@ namespace CompanionAI_v3.Core
         /// <summary>마지막 계획을 세울 때까지 성공한 능력의 가짓수. 0 AP 능력도 처음 쓴 것이면 진전이다.</summary>
         private int _abilitiesAtLastPlanStart;
 
+        /// <summary>마지막 계획을 세울 때까지 위험을 피해 옮긴 횟수. 그 뒤로 옮겼다면 자리가 달라졌으므로 진전이다.</summary>
+        private int _escapesAtLastPlanStart;
+
         /// <summary>새 계획을 세우기 전에 부른다. 직전 계획이 AP 도 안 쓰고 공격도 새 능력도 없었으면 정체로 센다.</summary>
         /// <returns>정체가 세 번 이어져 턴을 끝내야 하면 true</returns>
         public bool IsStuckAtPlanStart(float currentAP)
@@ -175,13 +178,17 @@ namespace CompanionAI_v3.Core
                 if (action.WasSuccessful == true && action.Ability != null) used.Add(action.Ability.Blueprint.AssetGuid.ToString());
             }
 
+            int escapes = ExecutedActions.FindAll(a => a.WasSuccessful == true && (a.IsShelterMove || a.IsEvacuationMove)).Count;
+
             bool isFirstPlan = APAtLastPlanStart < 0;
             bool struckOnTheWay = ExecutedActions.Count > 0 && ExecutedActions[ExecutedActions.Count - 1].StrikesOnTheWay;
             bool progressed = Math.Abs(currentAP - APAtLastPlanStart) >= 0.01f || struckOnTheWay
-                              || HasAttackedThisTurn || used.Count > _abilitiesAtLastPlanStart;
+                              || HasAttackedThisTurn || used.Count > _abilitiesAtLastPlanStart
+                              || escapes > _escapesAtLastPlanStart;
             StagnantPlanCount = isFirstPlan || progressed ? 0 : StagnantPlanCount + 1;
             APAtLastPlanStart = currentAP;
             _abilitiesAtLastPlanStart = used.Count;
+            _escapesAtLastPlanStart = escapes;
             return StagnantPlanCount >= 3;
         }
 

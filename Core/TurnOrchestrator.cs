@@ -553,7 +553,8 @@ namespace CompanionAI_v3.Core
         executeNextAction:
             if (IsAboutToEndTurn(unit, turnState))
             {
-                var lastAction = LastActionPlanner.Plan(unit, turnState);
+                var next = turnState.Plan.PeekNextAction();
+                var lastAction = LastActionPlanner.Plan(unit, turnState, mayMove: next == null || next.Type == ActionType.EndTurn);
                 if (lastAction != null) return RunAction(unit, unitName, turnState, situation, lastAction, out _);
             }
 

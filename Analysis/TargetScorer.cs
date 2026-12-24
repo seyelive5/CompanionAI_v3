@@ -133,6 +133,10 @@ namespace CompanionAI_v3.Analysis
         // ★ v3.110.21 Phase 3: 게임 UnitPartPriorityTarget이 설정한 우선 타겟에 강한 가점.
         private const float PRIORITY_TARGET_BONUS = 40f;
 
+        // ── LifeLink — 때리면 우리가 지킬 인물도 다치는 두목. 다른 적을 먼저 노리게 한다 ──
+        private const float WARD_HURT_PENALTY = 40f;
+        private const float WARD_LETHAL_PENALTY = 80f;
+
         // ── Difficulty (ScoreEnemy) ──
         private const float DIFFICULTY_ELITE = 8f;
         private const float DIFFICULTY_MINIBOSS = 15f;
@@ -486,7 +490,21 @@ namespace CompanionAI_v3.Analysis
                     Log.Analysis.Debug($"[TargetScorer] {target.CharacterName}: +{PRIORITY_TARGET_BONUS:F0} priority target (taunted/marked)");
                 }
 
-                // ★ v3.110.18: Frontline centroid 제거 — 타겟-아군 직접 거리로 고립/근접 판정
+                if (EnemyMarks.CallsReinforcements(target))
+                {
+                    score += PRIORITY_TARGET_BONUS;
+                    Log.Analysis.Debug($"[TargetScorer] {target.CharacterName}: +{PRIORITY_TARGET_BONUS:F0} calls reinforcements");
+                }
+
+                float wardLoss = LifeLink.GetBacklashRatio(situation.PrimaryAttack, target);
+                if (wardLoss > 0f)
+                {
+                    float wardPenalty = Mathf.Lerp(WARD_HURT_PENALTY, WARD_LETHAL_PENALTY, wardLoss);
+                    score -= wardPenalty;
+                    Log.Analysis.Debug($"[TargetScorer] {target.CharacterName}: -{wardPenalty:F0} hurts the linked ward ({wardLoss:P0} of its HP)");
+                }
+
+                // Frontline centroid 제거 — 타겟-아군 직접 거리로 고립/근접 판정
                 //   타겟에서 가장 가까운 아군까지 거리로:
                 //   - 20m+ → 추격 시 고립 위험 (페널티)
                 //   - 8m 이내 → 이미 아군과 교전 중 (우선순위 보너스)

@@ -67,16 +67,37 @@ namespace CompanionAI_v3.GameInterface
         {
             enemyHits = 0;
             allyHits = 0;
-            var hit = GetLandingHit(ability);
-            if (hit == LandingHit.None) return;
+            if (GetLandingHit(ability) == LandingHit.None) return;
 
-            Func<BaseUnitEntity, bool> reaches;
-            if (hit == LandingHit.Around) reaches = u => DistanceFrom(landing, caster, u) <= Adjacent;
-            else reaches = u => IsOnPath(origin, landing, caster, u);
-
-            enemyHits = Count(enemies, e => reaches(e) && !CombatAPI.IsWastedOn(ability, e, caster));
+            enemyHits = Count(enemies, e => LandingReaches(ability, caster, origin, landing, e) && !CombatAPI.IsWastedOn(ability, e, caster));
             if (AbilityFacts.Of(ability).Has(AbilityFact.AllyDamage))
-                allyHits = Count(allies, a => a != caster && reaches(a));
+                allyHits = Count(allies, a => a != caster && LandingReaches(ability, caster, origin, landing, a));
+        }
+
+        /// <summary>origin 에서 landing 으로 옮겨 가는 공격이 이 유닛에게 닿는가. 효과가 있는지는 따지지 않는다.</summary>
+        public static bool LandingReaches(AbilityData ability, BaseUnitEntity caster, Vector3 origin, Vector3 landing, BaseUnitEntity unit)
+        {
+            switch (GetLandingHit(ability))
+            {
+                case LandingHit.None: return false;
+                case LandingHit.Around: return DistanceFrom(landing, caster, unit) <= Adjacent;
+                default: return IsOnPath(origin, landing, caster, unit);
+            }
+        }
+
+        /// <summary>제자리 광역이 이 유닛에게 닿는가. 효과가 있는지는 따지지 않는다. fighters 는 울림을 옮길 수 있는, 싸우는 모든 유닛이다.</summary>
+        public static bool SelfCastReaches(
+            AbilityData ability, BaseUnitEntity caster, Vector3 casterPosition, BaseUnitEntity unit, List<BaseUnitEntity> fighters)
+            => BuildReach(ability, AbilityFacts.Of(ability), caster, casterPosition, fighters, null)(unit);
+
+        /// <summary>struck 을 때렸을 때 퍼지는 울림이 이 유닛에게 닿는가.</summary>
+        public static bool EchoReaches(
+            AbilityData ability, BaseUnitEntity caster, Vector3 casterPosition, BaseUnitEntity struck, BaseUnitEntity unit)
+        {
+            if (CountAlliesInEchoLine(ability, caster, casterPosition, struck, new List<BaseUnitEntity>(1) { unit }) > 0) return true;
+            if (!AbilityFacts.Of(ability).Has(AbilityFact.EchoAround)) return false;
+            var rule = RuleCalculatePatternContour.Calculate(caster, ability);
+            return IsInContour(CellsOf(struck), CellsOf(unit), rule.Range, rule.IncludeDiagonal);
         }
 
         /// <summary>곁의 모두를 때리고, 맞은 유닛마다 그 둘레로 울림이 퍼지는 공격. 울림은 맞은 유닛 말고도 아군과 적을 가리지 않는다.</summary>
@@ -102,18 +123,31 @@ namespace CompanionAI_v3.GameInterface
             public void Count(
                 Vector3 position, List<BaseUnitEntity> enemies, List<BaseUnitEntity> allies, out int enemyHits, out int allyHits)
             {
+                var isHit = BuildHit(position, enemies, allies);
+                enemyHits = AreaImpact.Count(enemies, isHit);
+                allyHits = AreaImpact.Count(allies, a => IsAlly(a) && isHit(a));
+            }
+
+            /// <summary>적도 아군도 아닌 유닛까지, units 가운데 누구라도 직접 맞거나 울림에 닿는가.</summary>
+            public bool Touches(Vector3 position, List<BaseUnitEntity> units, List<BaseUnitEntity> enemies, List<BaseUnitEntity> allies)
+            {
+                if (units.Count == 0) return false;
+                var isHit = BuildHit(position, enemies, allies);
+                return units.Exists(u => IsStruckFrom(position, u) || isHit(u));
+            }
+
+            private Func<BaseUnitEntity, bool> BuildHit(Vector3 position, List<BaseUnitEntity> enemies, List<BaseUnitEntity> allies)
+            {
                 var struck = new List<BaseUnitEntity>(enemies.FindAll(e => IsStruckFrom(position, e)));
                 if (!_sparesAllies) struck.AddRange(allies.FindAll(a => IsAlly(a) && IsStruckFrom(position, a)));
 
                 var sources = struck.ConvertAll(CellsOf);
-                bool IsHit(BaseUnitEntity unit)
+                return unit =>
                 {
                     if (struck.Contains(unit)) return true;
                     var cells = CellsOf(unit);
                     return sources.Exists(source => IsInContour(source, cells, _echoRange, _echoesDiagonally));
-                }
-                enemyHits = AreaImpact.Count(enemies, IsHit);
-                allyHits = AreaImpact.Count(allies, a => IsAlly(a) && IsHit(a));
+                };
             }
 
             private bool IsAlly(BaseUnitEntity unit) => unit != null && unit != _caster && unit.IsConscious;

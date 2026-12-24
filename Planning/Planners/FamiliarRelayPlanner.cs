@@ -148,7 +148,9 @@ namespace CompanionAI_v3.Planning.Planners
         {
             var facts = AbilityFacts.Of(ability);
             int receivers = 0;
-            foreach (var unit in FamiliarRelay.GetTargets(ability, ctx.Pet, ctx.PetPosition))
+            var targets = FamiliarRelay.GetTargets(ability, ctx.Pet, ctx.PetPosition);
+            if (harmful && LifeLink.RelayEndangers(ability, targets, ctx.PetPosition)) return 0;
+            foreach (var unit in targets)
             {
                 bool enemy = ctx.Master.IsEnemy(unit);
                 if (harmful)
@@ -219,14 +221,15 @@ namespace CompanionAI_v3.Planning.Planners
 
             var discharge = ctx.Find(FamiliarCommand.PurificationDischarge);
             int enemies = ctx.CountEnemiesNearPet(EffectTiles);
-            if (discharge != null && enemies > 0) ctx.Command(discharge, $"Discharge into {Mathf.Min(enemies, 3)} enemies");
+            bool mayStrike = !FamiliarCommandCheck.EndangersWard(ctx.Pet, ctx.PetPosition, EffectTiles);
+            if (discharge != null && enemies > 0 && mayStrike) ctx.Command(discharge, $"Discharge into {Mathf.Min(enemies, 3)} enemies");
 
             var evilEye = ctx.Find(FamiliarCommand.EvilEye);
-            if (evilEye != null && enemies >= EvilEyeMinEnemies) ctx.Command(evilEye, $"Evil eye on {enemies} enemies");
+            if (evilEye != null && mayStrike && enemies >= EvilEyeMinEnemies) ctx.Command(evilEye, $"Evil eye on {enemies} enemies");
 
             // 아군과 까마귀 자신도 다치고 피해가 휘말린 수에 비례하므로 적만 여럿 있을 때 쓴다.
             var embrace = ctx.Find(FamiliarCommand.ImmateriumEmbrace, ctx.AttackReserve);
-            if (embrace != null && enemies >= EmbraceMinEnemies && ctx.CountAlliesNearPet(EffectTiles) == 0
+            if (embrace != null && mayStrike && enemies >= EmbraceMinEnemies && ctx.CountAlliesNearPet(EffectTiles) == 0
                 && !IsMasterNearPet(ctx) && CombatCache.GetHPPercent(ctx.Pet) >= 50f)
                 ctx.Command(embrace, $"Warp embrace on {enemies} enemies");
         }

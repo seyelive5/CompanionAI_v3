@@ -10,7 +10,7 @@ using CompanionAI_v3.Logging;
 namespace CompanionAI_v3.Planning.Planners
 {
     /// <summary>
-    /// 할 일을 모두 마친 뒤, 턴을 넘기기 직전에 쓰는 능력 (기적술사의 Halo Flare).
+    /// 할 일을 모두 마친 뒤, 턴을 넘기기 직전에 하는 일: 화염을 막아 줄 엄폐로 물러나기, 그다음 기적술사의 Halo Flare.
     /// 시전자가 표식을 남긴 유닛에게만 듣고 이동과 공격이 표식을 늘리므로 마지막에 쓴다.
     /// 적에게 쓰는 것과 아군에게 쓰는 것이 재사용 대기를 함께 쓰므로 표식이 더 많은 쪽 하나만 고른다.
     /// </summary>
@@ -19,13 +19,18 @@ namespace CompanionAI_v3.Planning.Planners
         /// <summary>앞선 명령이 끝나면 쓸 수도 있는가. 표식은 명령이 끝나야 정해지므로 그때까지 턴을 끝내지 않는다.</summary>
         public static bool MayAct(BaseUnitEntity unit, TurnState state)
         {
+            if (ShelterPlanner.MayLastMove(unit, state) && (!unit.Commands.Empty || ShelterPlanner.PlanLastMove(unit, state) != null)) return true;
             var abilities = FindAbilities(unit, state);
             if (abilities.Count == 0) return false;
             return !unit.Commands.Empty || Choose(unit, abilities, out _) != null;
         }
 
-        public static PlannedAction Plan(BaseUnitEntity unit, TurnState state)
+        /// <param name="mayMove">턴을 끝내는 공격이 남아 있으면 false. 그 공격은 지금 자리에서 하기로 하고 고른 것이다.</param>
+        public static PlannedAction Plan(BaseUnitEntity unit, TurnState state, bool mayMove = true)
         {
+            var shelter = !mayMove ? null : ShelterPlanner.PlanLastMove(unit, state);
+            if (shelter != null) return shelter;
+
             var best = Choose(unit, FindAbilities(unit, state), out int reached);
             if (best == null) return null;
 

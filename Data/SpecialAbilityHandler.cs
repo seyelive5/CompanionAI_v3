@@ -346,16 +346,12 @@ namespace CompanionAI_v3.Data
                 int radiusCells = deliverChain.Radius;
                 if (radiusCells <= 0) return result;
 
-                int maxTargets = 5;
-                try
-                {
-                    int targets = deliverChain.TargetsCount.Value;
-                    if (targets > 0) maxTargets = targets;
-                }
-                catch { }
+                // 수가 시전자의 능력치에 달린 것도 있어 시전 맥락 안에서 읽는다.
+                int maxTargets = deliverChain.TargetsCount.Calculate(ability.CreateExecutionContext(initialTarget));
 
                 var usedTargets = new HashSet<BaseUnitEntity> { initialTarget };
-                Vector3 currentPoint = initialTarget.Position;
+                // 게임은 옮겨붙을 때마다 새 대상이 아니라 처음 겨눈 대상에서 거리를 잰다.
+                Vector3 origin = initialTarget.Position;
 
                 for (int i = 1; i < maxTargets; i++)
                 {
@@ -371,7 +367,7 @@ namespace CompanionAI_v3.Data
                         if (!unit.IsInCombat) continue;
 
                         // 게임: DistanceToInCells (Chebyshev + SizeRect)
-                        float dist = (float)unit.DistanceToInCells(currentPoint);
+                        float dist = (float)unit.DistanceToInCells(origin);
 
                         // 게임: CheckTarget (TargetDead, TargetType)
                         if (!CheckChainTarget(ability, deliverChain, unit)) continue;
@@ -387,7 +383,6 @@ namespace CompanionAI_v3.Data
 
                     result.Add(nextTarget);
                     usedTargets.Add(nextTarget);
-                    currentPoint = nextTarget.Position;
                 }
 
                 if (Main.IsDebugEnabled)

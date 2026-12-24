@@ -39,6 +39,9 @@ namespace CompanionAI_v3.Core
         /// </summary>
         public bool IsEvacuationMove { get; set; }
 
+        /// <summary>두목의 화염을 막아 주는 자리로 가는 이동.</summary>
+        public bool IsShelterMove { get; private set; }
+
         /// <summary>지나가면서 적을 때리는 이동 (광신자 궁극기). AP 를 쓰지 않아도 진행으로 친다.</summary>
         public bool StrikesOnTheWay { get; private set; }
 
@@ -247,6 +250,13 @@ namespace CompanionAI_v3.Core
         {
             var move = Move(destination, reason);
             move.IsObjective = true;
+            return move;
+        }
+
+        public static PlannedAction ShelterMove(Vector3 destination, string reason)
+        {
+            var move = Move(destination, reason);
+            move.IsShelterMove = true;
             return move;
         }
 

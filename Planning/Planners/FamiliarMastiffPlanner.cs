@@ -117,9 +117,11 @@ namespace CompanionAI_v3.Planning.Planners
         {
             var situation = ctx.Situation;
             var targets = new List<BaseUnitEntity>();
+            var untouchables = LifeLink.GetUntouchables(ctx.Pet);
             foreach (var enemy in situation.Enemies)
             {
-                if (enemy != null && enemy.IsConscious && !CombatAPI.IsTargetImmuneToDamage(enemy, ctx.Pet)) targets.Add(enemy);
+                if (enemy == null || !enemy.IsConscious || untouchables.Contains(enemy)) continue;
+                if (!CombatAPI.IsTargetImmuneToDamage(enemy, ctx.Pet)) targets.Add(enemy);
             }
 
             float Rank(BaseUnitEntity enemy)

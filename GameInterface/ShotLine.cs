@@ -21,10 +21,17 @@ namespace CompanionAI_v3.GameInterface
         /// <summary>from 에서 target 을 쏠 때 표적 뒤에서 맞을 수 있는 파티원 수.</summary>
         public static int CountAlliesBehindTarget(
             AbilityData shot, Vector3 from, BaseUnitEntity caster, MechanicEntity target, List<BaseUnitEntity> allies)
-        {
-            if (allies == null || shot.Weapon == null || !shot.IsSingleShot || shot.IsMelee) return 0;
+            => allies == null || !FliesOn(shot) ? 0
+                : CountHit(shot, from, target, FindCandidates(from, caster, target, allies, CombatAPI.TilesToMeters(shot.RangeCells)));
 
-            var candidates = FindCandidates(from, caster, target, allies, CombatAPI.TilesToMeters(shot.RangeCells));
+        /// <summary>from 에서 target 을 쏜 탄이 그 뒤의 unit 까지 맞힐 수 있는가.</summary>
+        public static bool PassesThrough(AbilityData shot, Vector3 from, MechanicEntity target, BaseUnitEntity unit)
+            => FliesOn(shot) && CountHit(shot, from, target, new List<BaseUnitEntity> { unit }) > 0;
+
+        private static bool FliesOn(AbilityData shot) => shot.Weapon != null && shot.IsSingleShot && !shot.IsMelee;
+
+        private static int CountHit(AbilityData shot, Vector3 from, MechanicEntity target, List<BaseUnitEntity> candidates)
+        {
             if (candidates == null) return 0;
 
             var fromNode = shot.GetBestShootingPosition(from.GetNearestNodeXZUnwalkable(), new TargetWrapper(target));

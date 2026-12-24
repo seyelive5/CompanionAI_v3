@@ -1,5 +1,7 @@
+using System.Collections.Generic;
 using Kingmaker.EntitySystem.Entities;
 using Kingmaker.Pathfinding;
+using Kingmaker.UnitLogic.Abilities;
 using Kingmaker.Utility;
 using UnityEngine;
 using CompanionAI_v3.Analysis;
@@ -32,17 +34,21 @@ namespace CompanionAI_v3.GameInterface
 
             switch (command)
             {
-                case FamiliarCommand.Howl:
                 case FamiliarCommand.PurificationDischarge:
                 case FamiliarCommand.EvilEye:
+                    if (EndangersWard(pet, pet.Position, FamiliarAbilities.GetRadius(command))) return CombatAPI.WardInDanger;
+                    return HasEnemyNear(pet, command, situation) ? null : "no enemy near the familiar";
+                case FamiliarCommand.Howl:
                     return HasEnemyNear(pet, command, situation) ? null : "no enemy near the familiar";
                 case FamiliarCommand.ImmateriumEmbrace:
+                    if (EndangersWard(pet, pet.Position, FamiliarAbilities.GetRadius(command))) return CombatAPI.WardInDanger;
                     if (!HasEnemyNear(pet, command, situation)) return "no enemy near the familiar";
                     return HasFriendNear(pet, master, FamiliarAbilities.GetRadius(command)) ? "an ally is near the familiar" : null;
                 case FamiliarCommand.RepeatRelay:
                     return WhyRepeatStale(master, pet);
                 case FamiliarCommand.BlindingStrike:
                     if (IsTaken(action.Target.Point, pet)) return "landing cell is taken";
+                    if (EndangersWard(pet, action.Target.Point, 1f)) return CombatAPI.WardInDanger;
                     return HasEnemyBeside(action.Target.Point, pet, situation) ? null : "no enemy beside the landing cell";
                 case FamiliarCommand.Rush:
                     return EagleRush.WhyStale(action.Ability, action.AllTargets[0].Point, action.AllTargets[1].Point, situation?.Enemies);
@@ -58,8 +64,7 @@ namespace CompanionAI_v3.GameInterface
         {
             var targets = FamiliarRelay.GetTargets(action.Ability, pet, pet.Position);
             if (targets.Count == 0) return "nobody around the familiar";
-            bool harmful = action.Type == ActionType.Debuff;
-            return harmful && targets.Exists(t => !master.IsEnemy(t)) ? "an ally would be hit by the relay" : null;
+            return action.Type == ActionType.Debuff ? WhyHarmful(action.Ability, targets, master, pet) : null;
         }
 
         private static string WhyRepeatStale(BaseUnitEntity master, BaseUnitEntity pet)
@@ -68,10 +73,19 @@ namespace CompanionAI_v3.GameInterface
             if (last == null) return "nothing to repeat";
             var targets = FamiliarRelay.GetTargets(last, pet, pet.Position);
             if (targets.Count == 0) return "nobody around the familiar";
-            return FamiliarRelay.IsHarmful(last) && targets.Exists(t => !master.IsEnemy(t))
-                ? "an ally would be hit by the relay"
-                : null;
+            return FamiliarRelay.IsHarmful(last) ? WhyHarmful(last, targets, master, pet) : null;
         }
+
+        private static string WhyHarmful(AbilityData ability, List<BaseUnitEntity> targets, BaseUnitEntity master, BaseUnitEntity pet)
+        {
+            if (targets.Exists(t => !master.IsEnemy(t))) return "an ally would be hit by the relay";
+            return LifeLink.RelayEndangers(ability, targets, pet.Position) ? CombatAPI.WardInDanger : null;
+        }
+
+        /// <summary>사역마가 둘레를 치는 명령이 지켜야 할 인물이나 그와 이어진 두목에게 닿는가.</summary>
+        public static bool EndangersWard(BaseUnitEntity pet, Vector3 position, float tiles)
+            => LifeLink.GetUntouchables(pet).Exists(u =>
+                WarhammerGeometryUtils.DistanceToInCells(position, pet.SizeRect, u.Position, u.SizeRect) <= tiles);
 
         private static bool HasEnemyNear(BaseUnitEntity pet, FamiliarCommand command, Situation situation)
             => FamiliarAPI.CountEnemiesInRadius(pet.Position, FamiliarAbilities.GetRadius(command), situation?.Enemies) > 0;

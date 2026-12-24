@@ -20,6 +20,9 @@ namespace CompanionAI_v3.GameInterface
     {
         #region Ability Checks
 
+        /// <summary>두목과 피해를 나누는 인물이 쓰러질 수 있어 막은 공격의 사유 (LifeLink).</summary>
+        internal const string WardInDanger = "WardInDanger";
+
         /// <summary>
         /// 능력을 타겟에게 사용 가능한지 확인
         /// </summary>
@@ -49,6 +52,12 @@ namespace CompanionAI_v3.GameInterface
                 if (IsPointlessOn(ability, target.Entity))
                 {
                     reason = "ImmuneToDamage";
+                    return false;
+                }
+
+                if (LifeLink.Endangers(ability, target))
+                {
+                    reason = WardInDanger;
                     return false;
                 }
 
@@ -433,6 +442,12 @@ namespace CompanionAI_v3.GameInterface
                     return false;
                 }
 
+                if (LifeLink.Endangers(ability, new TargetWrapper(target), fromNode))
+                {
+                    unavailableReason = WardInDanger;
+                    return false;
+                }
+
                 // 게임의 CanTargetFromNode 사용 - 실제 LOS/거리 검증
                 var targetWrapper = new TargetWrapper(target);
                 int distance;
@@ -474,7 +489,9 @@ namespace CompanionAI_v3.GameInterface
                 bool canTarget = ability.CanTargetFromNode(
                     fromNode, pointNode, new TargetWrapper(point), out _, out _, out var gameReason);
                 if (!canTarget) unavailableReason = gameReason?.ToString();
-                return canTarget;
+                if (!canTarget || !LifeLink.Endangers(ability, new TargetWrapper(point), fromNode)) return canTarget;
+                unavailableReason = WardInDanger;
+                return false;
             }
             catch (Exception ex)
             {
@@ -551,7 +568,8 @@ namespace CompanionAI_v3.GameInterface
             if (AbilityDatabase.IsDangerousAoE(attack) && attack.Blueprint != null && !attack.Blueprint.CanTargetEnemies)
             {
                 float radius = hasPattern ? pattern.Radius : GetAbilityRangeInTiles(attack);
-                return distTiles <= radius && !IsWastedOn(attack, enemy, attack.Caster as BaseUnitEntity) && SeesFrom(attack.Caster, fromNode, enemy);
+                return distTiles <= radius && !IsWastedOn(attack, enemy, attack.Caster as BaseUnitEntity) && SeesFrom(attack.Caster, fromNode, enemy)
+                       && !LifeLink.Endangers(attack, new TargetWrapper(enemy.Position), fromNode);
             }
 
             if (!CanTargetFromPosition(attack, fromNode, enemy, out _)) return false;

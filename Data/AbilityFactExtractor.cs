@@ -145,12 +145,14 @@ namespace CompanionAI_v3.Data
 
             private BlueprintAbility _ability;
             private readonly HashSet<string> _visited = new HashSet<string>();
+            /// <summary>대상이 된 유닛이 대신 시전하는 능력의 안쪽을 읽고 있는 깊이. 0 이 아니면 옮겨 가는 것은 시전자가 아니라 그 유닛이다.</summary>
+            private int _castByTargetDepth;
 
             private void Add(AbilityFact fact) => Facts |= fact;
 
             public void ReadAbility(BlueprintAbility bp, Subject target, int depth)
             {
-                if (bp == null || depth > MaxAbilityDepth || !_visited.Add($"{bp.AssetGuid}/{target}")) return;
+                if (bp == null || depth > MaxAbilityDepth || !_visited.Add($"{bp.AssetGuid}/{target}/{_castByTargetDepth > 0}")) return;
 
                 var outer = _ability;
                 _ability = bp;
@@ -217,8 +219,9 @@ namespace CompanionAI_v3.Data
                                   || component is AbilityLifecycleTriggerCaster;
                 if (!runsOnCast) return;
 
-                if ((component is AbilityCustomLogic custom && custom.IsMoveUnit)
-                    || component is AbilityLandCombatTeleport || component is AbilityCustomTeleport)
+                bool moves = (component is AbilityCustomLogic custom && custom.IsMoveUnit)
+                             || component is AbilityLandCombatTeleport || component is AbilityCustomTeleport;
+                if (moves && _castByTargetDepth == 0)
                     Add(AbilityFact.MovesCaster);
                 ReadNestedActions(component, target, depth);
                 ReadNestedAbilities(component, target, depth);
@@ -332,7 +335,10 @@ namespace CompanionAI_v3.Data
                         ReadActions(nearest.Actions, subject == Subject.Nobody ? Subject.Anyone : subject, depth);
                         return;
                     case ContextActionCastSpell cast:
+                        bool byTarget = cast.CastByTarget && subject != Subject.Caster;
+                        if (byTarget) _castByTargetDepth++;
                         ReadCast(cast.Spell, subject, depth);
+                        if (byTarget) _castByTargetDepth--;
                         return;
                     case CastSpell cast:
                         ReadCast(cast.Ability, subject, depth);

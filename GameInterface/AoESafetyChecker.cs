@@ -37,6 +37,16 @@ namespace CompanionAI_v3.GameInterface
             public BaseUnitEntity PrimaryTarget { get; set; }
         }
 
+        /// <summary>범위에 들었는지 따질 유닛. 어느 편도 아니지만 맞으면 안 되는 인물(LifeLink)도 넣는다.</summary>
+        private static List<BaseUnitEntity> CollectUnits(List<BaseUnitEntity> enemies, List<BaseUnitEntity> allies)
+        {
+            var units = new List<BaseUnitEntity>();
+            units.AddRange(enemies.Where(e => e != null));
+            if (allies != null) units.AddRange(allies.Where(a => a != null));
+            if (LifeLink.Ward != null) units.Add(LifeLink.Ward);
+            return units;
+        }
+
         /// <summary>
         /// AOE 위치의 안전성과 효율성 평가
         /// 게임의 AOETargetSelector 스코어링 로직 기반
@@ -123,6 +133,13 @@ namespace CompanionAI_v3.GameInterface
 
                 try
                 {
+                    if (LifeLink.MustNotHit(ability, unit))
+                    {
+                        score.IsSafe = false;
+                        score.Score = float.MinValue;
+                        return score;
+                    }
+
                     if (caster.CombatGroup.IsEnemy(unit))
                     {
                         if (CombatAPI.IsWastedOn(ability, unit, caster)) continue;
@@ -212,9 +229,7 @@ namespace CompanionAI_v3.GameInterface
             if (enemies == null || enemies.Count < minEnemiesRequired)
                 return null;
 
-            var allUnits = new List<BaseUnitEntity>();
-            allUnits.AddRange(enemies.Where(e => e != null));
-            if (allies != null) allUnits.AddRange(allies.Where(a => a != null));
+            var allUnits = CollectUnits(enemies, allies);
             allUnits.Add(caster);
 
             float aoERadius = CombatAPI.GetAoERadius(ability);
@@ -283,9 +298,7 @@ namespace CompanionAI_v3.GameInterface
             if (enemies == null || enemies.Count < minEnemiesRequired)
                 return null;
 
-            var allUnits = new List<BaseUnitEntity>();
-            allUnits.AddRange(enemies.Where(e => e != null));
-            if (allies != null) allUnits.AddRange(allies.Where(a => a != null));
+            var allUnits = CollectUnits(enemies, allies);
             allUnits.Add(caster);
 
             float aoERadius = CombatAPI.GetAoERadius(ability);
@@ -795,79 +808,48 @@ namespace CompanionAI_v3.GameInterface
         /// 친선 사격 카운트: ally + immunity 미보유 만.
         /// </summary>
         private static int SimulateWeaponChainAllyHits(
-            BaseUnitEntity initialTarget, BaseUnitEntity caster,
-            int radiusCells, int maxChain)
+            BaseUnitEntity initialTarget, BaseUnitEntity caster, int radiusCells, int maxChain)
         {
-            if (initialTarget == null || caster == null || radiusCells <= 0)
-                return 0;
+            if (caster == null || caster.IsPlayerEnemy) return 0;
+            return SpreadWeaponChain(initialTarget, caster, radiusCells, maxChain, unit => true)
+                .FindAll(unit => unit != caster && unit.IsInPlayerParty && !CombatAPI.IsImmuneToFriendlyFire(unit)).Count;
+        }
 
-            int alliesHit = 0;
+        /// <summary>무기가 맞을 때 옮겨붙는 효과가 닿을 수 있는 유닛. 처음 맞은 유닛은 뺀다. 그런 무기가 아니면 비어 있다.</summary>
+        internal static List<BaseUnitEntity> PredictWeaponChain(AbilityData ability, BaseUnitEntity initialTarget, BaseUnitEntity caster)
+        {
+            if (!CombatAPI.TryGetWeaponOnHitChain(ability, out int radius, out TargetType targets, out int maxChain)) return new List<BaseUnitEntity>();
+            return SpreadWeaponChain(initialTarget, caster, radius, maxChain, unit => targets != TargetType.Enemy || caster.IsEnemy(unit));
+        }
 
+        private static List<BaseUnitEntity> SpreadWeaponChain(
+            BaseUnitEntity initialTarget, BaseUnitEntity caster, int radiusCells, int maxChain, Func<BaseUnitEntity, bool> mayHit)
+        {
+            var reached = new List<BaseUnitEntity>();
+            if (initialTarget == null || caster == null || radiusCells <= 0) return reached;
             try
             {
-                // Pattern trail mode: dual-radius (caster + target)
+                var waiting = new List<BaseUnitEntity>();
+                foreach (var unit in Game.Instance.State.AllBaseUnits)
+                {
+                    if (unit != null && unit != initialTarget && !unit.LifeState.IsDead && unit.IsInCombat && mayHit(unit)) waiting.Add(unit);
+                }
+
                 if (maxChain >= 50)
-                {
-                    foreach (var unit in Game.Instance.State.AllBaseUnits)
-                    {
-                        if (unit == null || unit == caster || unit == initialTarget) continue;
-                        if (unit.LifeState.IsDead || !unit.IsInCombat) continue;
-                        if (!unit.IsInPlayerParty) continue;
-                        if (CombatAPI.IsImmuneToFriendlyFire(unit)) continue;
+                    return waiting.FindAll(unit => unit != caster
+                        && (unit.DistanceToInCells(initialTarget.Position) <= radiusCells || unit.DistanceToInCells(caster.Position) <= radiusCells));
 
-                        float distFromTarget = (float)unit.DistanceToInCells(initialTarget.Position);
-                        float distFromCaster = (float)unit.DistanceToInCells(caster.Position);
-                        if (distFromTarget <= radiusCells || distFromCaster <= radiusCells)
-                            alliesHit++;
-                    }
-                    return alliesHit;
-                }
-
-                // Sequential chain mode
-                if (maxChain <= 1) return 0;
-                var usedTargets = new HashSet<BaseUnitEntity> { initialTarget };
-                Vector3 currentPoint = initialTarget.Position;
-
-                for (int i = 1; i < maxChain; i++)
-                {
-                    BaseUnitEntity nextTarget = null;
-                    float minDist = float.MaxValue;
-
-                    foreach (var unit in Game.Instance.State.AllBaseUnits)
-                    {
-                        if (unit == null) continue;
-                        if (unit.LifeState.IsDead) continue;
-                        if (!unit.IsInCombat) continue;
-                        if (usedTargets.Contains(unit)) continue;
-
-                        float dist = (float)unit.DistanceToInCells(currentPoint);
-                        if (dist <= radiusCells && dist < minDist)
-                        {
-                            minDist = dist;
-                            nextTarget = unit;
-                        }
-                    }
-
-                    if (nextTarget == null) break;
-
-                    if (!caster.IsPlayerEnemy && nextTarget.IsInPlayerParty && nextTarget != caster)
-                    {
-                        if (!CombatAPI.IsImmuneToFriendlyFire(nextTarget))
-                            alliesHit++;
-                    }
-
-                    usedTargets.Add(nextTarget);
-                    currentPoint = nextTarget.Position;
-                }
+                // 게임은 언제나 처음 맞은 유닛에서 거리를 재어 가까운 순서로 옮겨붙는다.
+                reached.AddRange(waiting
+                    .Where(unit => unit.DistanceToInCells(initialTarget.Position) <= radiusCells)
+                    .OrderBy(unit => unit.DistanceToInCells(initialTarget.Position)).Take(maxChain - 1));
             }
             catch (Exception ex)
             {
-                if (Main.IsDebugEnabled) Log.Engine.Warn($"[AoESafety] WeaponChain simulation failed: {ex.Message}");
+                Log.Engine.Error(ex, "[AoESafety] Weapon chain prediction failed");
             }
-
-            return alliesHit;
+            return reached;
         }
-
 
         #endregion
 
@@ -1165,9 +1147,7 @@ namespace CompanionAI_v3.GameInterface
             int playerPartyAlliesHit = 0;
 
             // 모든 유닛 체크
-            var allUnits = new System.Collections.Generic.List<BaseUnitEntity>();
-            allUnits.AddRange(enemies.Where(e => e != null));
-            if (allies != null) allUnits.AddRange(allies.Where(a => a != null));
+            var allUnits = CollectUnits(enemies, allies);
 
             // ★ v3.112.0: Phase E.1 Pilot — SC.UseNativePattern=true 시 game-native OrientedPatternData 사용
             // 루프 진입 전 1회 패턴 계산 → per-unit node containment 체크 (LOS/unwalkable/level-diff 정확 반영)
@@ -1224,6 +1204,13 @@ namespace CompanionAI_v3.GameInterface
 
                 try
                 {
+                    if (LifeLink.MustNotHit(ability, unit))
+                    {
+                        score.IsSafe = false;
+                        score.Score = float.MinValue;
+                        return score;
+                    }
+
                     if (caster.CombatGroup.IsEnemy(unit))
                     {
                         if (CombatAPI.IsWastedOn(ability, unit, caster)) continue;
@@ -1318,9 +1305,7 @@ namespace CompanionAI_v3.GameInterface
             float totalScore = 0f;
             int playerPartyAlliesHit = 0;
 
-            var allUnits = new System.Collections.Generic.List<BaseUnitEntity>();
-            allUnits.AddRange(enemies.Where(e => e != null));
-            if (allies != null) allUnits.AddRange(allies.Where(a => a != null));
+            var allUnits = CollectUnits(enemies, allies);
 
             // ★ v3.112.0: Phase E.1 — game-native OrientedPatternData 경로 (fromPosition 기반)
             OrientedPatternData nativePattern = default;
@@ -1369,6 +1354,13 @@ namespace CompanionAI_v3.GameInterface
 
                 try
                 {
+                    if (LifeLink.MustNotHit(ability, unit))
+                    {
+                        score.IsSafe = false;
+                        score.Score = float.MinValue;
+                        return score;
+                    }
+
                     if (caster.CombatGroup.IsEnemy(unit))
                     {
                         if (CombatAPI.IsWastedOn(ability, unit, caster)) continue;
@@ -1474,9 +1466,7 @@ namespace CompanionAI_v3.GameInterface
                     if (optimalPos.HasValue)
                     {
                         // 모든 유닛 목록 생성
-                        var allUnits = new List<BaseUnitEntity>();
-                        allUnits.AddRange(enemies.Where(e => e != null));
-                        if (allies != null) allUnits.AddRange(allies.Where(a => a != null));
+                        var allUnits = CollectUnits(enemies, allies);
                         allUnits.Add(caster);
 
                         var score = EvaluateAoEPosition(ability, caster, optimalPos.Value, allUnits);

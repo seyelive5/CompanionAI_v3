@@ -13,7 +13,7 @@ namespace CompanionAI_v3.GameInterface
     /// <summary>무기로 때리는 능력이 어느 손의 무기를 쓰는가. 클래스 능력은 무기에 딸려 있지 않아 AbilityData.Weapon 이 비어 있다.</summary>
     public static partial class CombatAPI
     {
-        private static List<ItemEntityWeapon> GetStrikingWeapons(AbilityData ability, BaseUnitEntity caster)
+        internal static List<ItemEntityWeapon> GetStrikingWeapons(AbilityData ability, BaseUnitEntity caster)
         {
             var weapons = new List<ItemEntityWeapon>();
             var primary = caster?.Body?.PrimaryHand?.MaybeWeapon;

@@ -158,7 +158,9 @@ namespace CompanionAI_v3.GameInterface
                 if (!canTarget && unavailable.HasValue)
                     reason = unavailable.Value.ToString();
 
-                return canTarget;
+                if (!canTarget || !LifeLink.Endangers(ability, target)) return canTarget;
+                reason = WardInDanger;
+                return false;
             }
             catch (Exception ex)
             {

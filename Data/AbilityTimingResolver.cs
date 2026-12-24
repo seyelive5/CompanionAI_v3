@@ -90,6 +90,8 @@ namespace CompanionAI_v3.Data
             if (facts.HasAny(AbilityFact.AnyAllyHelp) && (bp.CanTargetFriends || facts.Has(AbilityFact.Everywhere)))
                 return AbilityTiming.PreCombatBuff;
             if (facts.HasAny(AbilityFact.AnyAllyHelp | AbilityFact.AnySelfHelp)) return AbilityTiming.PreAttackBuff;
+            // 고른 칸에 함께 싸울 유닛을 부르기만 하는 능력. 자리는 SummonPlanner 가 고른다.
+            if (facts.Has(AbilityFact.Summon) && bp.CanTargetPoint) return AbilityTiming.PositionalBuff;
 
             return AbilityTiming.ManualOnly;
         }

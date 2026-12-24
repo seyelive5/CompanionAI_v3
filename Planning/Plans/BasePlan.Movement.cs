@@ -277,7 +277,8 @@ namespace CompanionAI_v3.Planning.Plans
 
                     // 실경로 비용(MP) 기준 최단 — 직선거리는 벽/우회 경로를 왜곡
                     float pathCost = kvp.Value.Length;
-                    int rank = (silences ? 3 : 0) + (BlastLure.IsBaitPosition(pos, unit) ? 0 : BlastLure.WouldSpoil(pos, unit) ? 2 : 1);
+                    bool spoils = BlastLure.WouldSpoil(pos, unit) || FlameCover.WouldExpose(pos, unit);
+                    int rank = (silences ? 3 : 0) + (BlastLure.IsBaitPosition(pos, unit) ? 0 : spoils ? 2 : 1);
                     if (rank < bestRank || (rank == bestRank && pathCost < bestCost))
                     {
                         bestRank = rank;
@@ -323,6 +324,7 @@ namespace CompanionAI_v3.Planning.Plans
         /// ★ v3.12.0: 공통 초기 Phase 실행 (Phase 0 ~ 1.5)
         /// Phase 0: Ultimate (잠재력 초월) — early return 가능
         /// Phase 0.5: AoE 대피 — early return 가능
+        /// Phase 0.6: 두목의 화염을 막아 줄 자리로 이동 — early return 가능
         /// Phase 1: 긴급 자기 힐 — early return 가능
         /// Phase 1.4: 전투 목표물 (구조물 파괴, 장치 조작) — early return 가능
         /// Phase 1.5: 재장전 — actions에 추가. 노릴 구조물이 있을 때만 early return
@@ -370,6 +372,14 @@ namespace CompanionAI_v3.Planning.Plans
                     return CreatePlanWithSnapshot(actions, TurnPriority.Emergency,
                         $"{RoleName} AoE evacuation", situation);
                 }
+            }
+
+            // Phase 0.6: 두목의 화염을 막아 줄 자리. 이동은 AP 를 쓰지 않으므로 치유보다 먼저 해도 잃는 것이 없다.
+            var shelterMove = ShelterPlanner.Plan(situation, RoleName);
+            if (shelterMove != null)
+            {
+                actions.Add(shelterMove);
+                return CreatePlanWithSnapshot(actions, TurnPriority.MoveAndAttack, $"{RoleName} shelter from flames", situation);
             }
 
             // Phase 1: Emergency Heal
