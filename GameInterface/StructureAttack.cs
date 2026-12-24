@@ -73,10 +73,9 @@ namespace CompanionAI_v3.GameInterface
         /// <summary>전격 무기나 증강의 전류는 맞은 자리에서 가까운 대상으로 옮겨붙는다.</summary>
         private static bool ChainsToAlly(AbilityData ability, Vector3 center, BaseUnitEntity caster, List<BaseUnitEntity> allies)
         {
-            if (!CombatAPI.TryGetOnHitChain(ability, out var chain) || !CombatAPI.MayChainToAllies(chain, caster)) return false;
-
-            return Core.CollectionHelper.Any(allies, a => a != null && a.IsConscious && a.IsInPlayerParty
-                && CombatAPI.IsHurtByChain(chain, a) && CombatAPI.GetDistanceInTiles(center, a) <= chain.Radius);
+            return CombatAPI.GetOnHitChains(ability).Exists(chain => CombatAPI.MayChainToAllies(chain, caster)
+                && allies.Exists(a => a != null && a.IsConscious && a.IsInPlayerParty
+                    && CombatAPI.IsHurtByChain(chain, a) && CombatAPI.GetDistanceInTiles(center, a) <= chain.Radius));
         }
     }
 }

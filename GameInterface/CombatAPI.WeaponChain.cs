@@ -36,36 +36,32 @@ namespace CompanionAI_v3.GameInterface
         private const string ArcInsulationBuff = "b8b7d40d3471498dbe991ee1003894ec";
 
         /// <summary>
-        /// 이 공격이 맞으면 다른 유닛으로 옮겨붙는가. 무기에 달린 효과(전격 무기)와 몸에 단 증강의 효과를 함께 본다.
+        /// 이 공격이 맞으면 다른 유닛으로 옮겨붙는 효과들. 무기에 달린 효과(전격 무기)와 몸에 단 증강의 효과는 함께 일어난다.
         /// 능력 자체가 연쇄인 것은 여기서 다루지 않는다.
         /// </summary>
-        public static bool TryGetOnHitChain(AbilityData ability, out OnHitChain chain)
+        public static List<OnHitChain> GetOnHitChains(AbilityData ability)
         {
-            chain = null;
-            if (ability == null) return false;
+            var chains = new List<OnHitChain>();
+            if (ability == null) return chains;
             try
             {
-                chain = AugmentSpill.FindChain(ability) ?? FindWeaponChain(ability);
+                var fromAugment = AugmentSpill.FindChain(ability);
+                if (fromAugment != null) chains.Add(fromAugment);
+                foreach (var effect in ability.AdditionalEffects)
+                {
+                    if (effect?.OnHitActions?.Actions == null) continue;
+                    foreach (var cast in effect.OnHitActions.Actions.OfType<ContextActionCastSpell>())
+                    {
+                        var chain = ReadChain(cast.Spell);
+                        if (chain != null) chains.Add(chain);
+                    }
+                }
             }
             catch (Exception ex)
             {
                 Log.Engine.Error(ex, $"[CombatAPI] On-hit chain lookup failed for {ability.Name}");
             }
-            return chain != null;
-        }
-
-        private static OnHitChain FindWeaponChain(AbilityData ability)
-        {
-            foreach (var effect in ability.AdditionalEffects)
-            {
-                if (effect?.OnHitActions?.Actions == null) continue;
-                foreach (var cast in effect.OnHitActions.Actions.OfType<ContextActionCastSpell>())
-                {
-                    var chain = ReadChain(cast.Spell);
-                    if (chain != null) return chain;
-                }
-            }
-            return null;
+            return chains;
         }
 
         private static OnHitChain ReadChain(BlueprintAbility spell)

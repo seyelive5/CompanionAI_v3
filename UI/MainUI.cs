@@ -1381,7 +1381,7 @@ namespace CompanionAI_v3.UI
                         if (GUILayout.Button($"<color={UIStyles.TextLight}>Install</color>", UIStyles.Button,
                             GUILayout.Width(UIStyles.Sd(80)), GUILayout.Height(BUTTON_HEIGHT)))
                         {
-                            MSp.OllamaInstaller.Install(models[i].Id, MSp.MachineSpirit.OnModelChanged);
+                            MSp.OllamaInstaller.Install(models[i].Id, MSp.MachineSpirit.OnModelInstalled);
                         }
                         GUI.enabled = true;
                     }

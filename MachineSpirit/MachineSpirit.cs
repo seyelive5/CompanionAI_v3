@@ -281,6 +281,12 @@ namespace CompanionAI_v3.MachineSpirit
             RestartConversation();
         }
 
+        /// <summary>Ollama 모델 설치가 끝남. 내려받는 동안 다른 서비스로 바꿨으면 그 서비스의 모델을 건드리지 않는다.</summary>
+        public static void OnModelInstalled(string model)
+        {
+            if (Config?.Provider == ApiProvider.Ollama) OnModelChanged(model);
+        }
+
         /// <summary>서비스 전환 — 이전 서비스로 보낸 요청의 답이 새 대화에 섞이지 않게 한다.</summary>
         public static void OnProviderChanged(ApiProvider provider)
         {

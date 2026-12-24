@@ -18,7 +18,6 @@ namespace CompanionAI_v3.GameInterface
     {
         private const float PenaltyPerMeter = 5f;
         private const float ShortestLimitTiles = 2f;
-        private const int UnlimitedTiles = 50;
         /// <summary>손이 닿아야 하는 치료는 어차피 걸어가서 쓰므로 머무를 거리를 정하는 데 넣지 않는다.</summary>
         private const int TouchTiles = 1;
 
@@ -112,7 +111,7 @@ namespace CompanionAI_v3.GameInterface
                 int range = CombatAPI.GetAbilityRangeInTiles(ability);
                 if (range <= TouchTiles) continue;
                 FavorsAllies = true;
-                if (range < UnlimitedTiles) _supportTiles = Math.Max(_supportTiles, range);
+                if (range < CombatAPI.UnlimitedTiles) _supportTiles = Math.Max(_supportTiles, range);
             }
             // 도울 능력이 모두 거리를 가리지 않으면 아군 곁을 지킬 까닭이 없다.
             if (_supportTiles == 0) _allies.Clear();

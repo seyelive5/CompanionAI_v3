@@ -155,8 +155,9 @@ namespace CompanionAI_v3.GameInterface
 
                         if (!caster.IsPlayerEnemy && unit.IsInPlayerParty)
                         {
-                            // 시전자 둘레로 번진 피해를 이미 세었으면 두 번 세지 않는다.
-                            if (!AugmentSpill.ReachesAroundCaster(ability, caster, casterPosition ?? caster.Position, unit)) playerPartyAlliesHit++;
+                            // 시전자 둘레로 번진 피해로 이미 세고 감점했으면 거듭하지 않는다.
+                            if (AugmentSpill.ReachesAroundCaster(ability, caster, casterPosition ?? caster.Position, unit)) continue;
+                            playerPartyAlliesHit++;
 
                             if (playerPartyAlliesHit > aoeConfig.MaxPlayerAlliesHit)
                             {
@@ -738,9 +739,11 @@ namespace CompanionAI_v3.GameInterface
                 if (deliverChain == null)
                 {
                     // 무기나 증강 때문에 맞은 자리에서 옮겨붙는 효과
-                    if (!CombatAPI.TryGetOnHitChain(ability, out var chain) || !CombatAPI.MayChainToAllies(chain, caster) || caster.IsPlayerEnemy) return true;
-                    int hurt = SpreadOnHitChain(target, caster, chain)
-                        .FindAll(unit => unit != caster && unit.IsInPlayerParty && CombatAPI.IsHurtByChain(chain, unit)).Count;
+                    if (caster.IsPlayerEnemy) return true;
+                    int hurt = CombatAPI.GetOnHitChains(ability).Where(chain => CombatAPI.MayChainToAllies(chain, caster))
+                        .SelectMany(chain => SpreadOnHitChain(target, caster, chain)
+                            .Where(unit => unit != caster && unit.IsInPlayerParty && CombatAPI.IsHurtByChain(chain, unit)))
+                        .Distinct().Count();
                     int allowed = AIConfig.GetAoEConfig().MaxPlayerAlliesHit;
                     if (hurt <= allowed) return true;
                     if (Main.IsDebugEnabled)
@@ -789,7 +792,7 @@ namespace CompanionAI_v3.GameInterface
 
         /// <summary>맞은 자리에서 옮겨붙는 효과가 닿을 수 있는 유닛. 처음 맞은 유닛은 뺀다. 그런 공격이 아니면 비어 있다.</summary>
         internal static List<BaseUnitEntity> PredictOnHitChain(AbilityData ability, BaseUnitEntity initialTarget, BaseUnitEntity caster)
-            => CombatAPI.TryGetOnHitChain(ability, out var chain) ? SpreadOnHitChain(initialTarget, caster, chain) : new List<BaseUnitEntity>();
+            => CombatAPI.GetOnHitChains(ability).SelectMany(chain => SpreadOnHitChain(initialTarget, caster, chain)).ToList();
 
         private static List<BaseUnitEntity> SpreadOnHitChain(BaseUnitEntity initialTarget, BaseUnitEntity caster, OnHitChain chain)
         {
@@ -1195,8 +1198,9 @@ namespace CompanionAI_v3.GameInterface
 
                         if (!caster.IsPlayerEnemy && unit.IsInPlayerParty)
                         {
-                            // 시전자 둘레로 번진 피해를 이미 세었으면 두 번 세지 않는다.
-                            if (!AugmentSpill.ReachesAroundCaster(ability, caster, caster.Position, unit)) playerPartyAlliesHit++;
+                            // 시전자 둘레로 번진 피해로 이미 세고 감점했으면 거듭하지 않는다.
+                            if (AugmentSpill.ReachesAroundCaster(ability, caster, caster.Position, unit)) continue;
+                            playerPartyAlliesHit++;
 
                             if (playerPartyAlliesHit > aoeConfig.MaxPlayerAlliesHit)
                             {
@@ -1347,8 +1351,9 @@ namespace CompanionAI_v3.GameInterface
 
                         if (!caster.IsPlayerEnemy && unit.IsInPlayerParty)
                         {
-                            // 시전자 둘레로 번진 피해를 이미 세었으면 두 번 세지 않는다.
-                            if (!AugmentSpill.ReachesAroundCaster(ability, caster, fromPosition, unit)) playerPartyAlliesHit++;
+                            // 시전자 둘레로 번진 피해로 이미 세고 감점했으면 거듭하지 않는다.
+                            if (AugmentSpill.ReachesAroundCaster(ability, caster, fromPosition, unit)) continue;
+                            playerPartyAlliesHit++;
 
                             if (playerPartyAlliesHit > aoeConfig.MaxPlayerAlliesHit)
                             {

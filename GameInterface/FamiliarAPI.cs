@@ -254,7 +254,6 @@ namespace CompanionAI_v3.GameInterface
         {
             const float DefaultMeters = 15f;
             const float MaxMeters = 20f;
-            const int UnlimitedTiles = 50;
 
             var type = GetFamiliarType(master);
             var facts = master?.Abilities?.RawFacts;
@@ -269,7 +268,7 @@ namespace CompanionAI_v3.GameInterface
                 if (!counts && !(relays && FamiliarRelay.IsRelayable(fact.Data))) continue;
 
                 int range = CombatAPI.GetAbilityRangeInTiles(fact.Data);
-                if (range < UnlimitedTiles) longest = Math.Max(longest, range);
+                if (range < CombatAPI.UnlimitedTiles) longest = Math.Max(longest, range);
             }
 
             float meters = CombatAPI.TilesToMeters(longest);

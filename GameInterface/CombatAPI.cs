@@ -82,10 +82,10 @@ namespace CompanionAI_v3.GameInterface
             return meters / GridCellSize;
         }
 
-        /// <summary>
-        /// ★ v3.5.98: 능력 사거리를 타일 단위로 반환 (게임 API 사용)
-        /// 기존 GetAbilityRange() 대체
-        /// </summary>
+        /// <summary>사거리가 이 이상이면 제한이 없는 것으로 본다(칸).</summary>
+        public const int UnlimitedTiles = 50;
+
+        /// <summary>능력 사거리(칸).</summary>
         public static int GetAbilityRangeInTiles(AbilityData ability)
         {
             if (ability == null) return 0;
