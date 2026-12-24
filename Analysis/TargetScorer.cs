@@ -133,6 +133,9 @@ namespace CompanionAI_v3.Analysis
         // ★ v3.110.21 Phase 3: 게임 UnitPartPriorityTarget이 설정한 우선 타겟에 강한 가점.
         private const float PRIORITY_TARGET_BONUS = 40f;
 
+        /// <summary>때릴 때 대상 곁에서 함께 능력치가 깎이는 아군 하나 (AugmentSpill).</summary>
+        private const float CURSED_ALLY_PENALTY = 5f;
+
         // ── LifeLink — 때리면 우리가 지킬 인물도 다치는 두목. 다른 적을 먼저 노리게 한다 ──
         private const float WARD_HURT_PENALTY = 40f;
         private const float WARD_LETHAL_PENALTY = 80f;
@@ -495,6 +498,9 @@ namespace CompanionAI_v3.Analysis
                     score += PRIORITY_TARGET_BONUS;
                     Log.Analysis.Debug($"[TargetScorer] {target.CharacterName}: +{PRIORITY_TARGET_BONUS:F0} calls reinforcements");
                 }
+
+                // 때릴 때마다 대상 곁의 아군도 능력치가 조금 깎이는 증강
+                score -= AugmentSpill.CountAlliesCursed(situation.Unit, target, situation.Allies) * CURSED_ALLY_PENALTY;
 
                 float wardLoss = LifeLink.GetBacklashRatio(situation.PrimaryAttack, target);
                 if (wardLoss > 0f)

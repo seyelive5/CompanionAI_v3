@@ -50,8 +50,9 @@ namespace CompanionAI_v3.GameInterface
                 var facts = AbilityFacts.Of(ability);
                 var reaches = BuildReach(ability, facts, caster, casterPosition, enemies, allies);
                 enemyHits = Count(enemies, e => reaches(e) && IsAffected(ability, facts, caster, casterPosition, e));
-                if (facts.Has(AbilityFact.AllyDamage))
-                    allyHits = Count(allies, a => a != caster && reaches(a));
+                bool hurtsAllies = facts.Has(AbilityFact.AllyDamage);
+                allyHits = Count(allies, a => a != caster
+                    && ((hurtsAllies && reaches(a)) || AugmentSpill.ReachesAroundCaster(ability, caster, casterPosition, a)));
             }
             catch (Exception ex)
             {
@@ -70,8 +71,9 @@ namespace CompanionAI_v3.GameInterface
             if (GetLandingHit(ability) == LandingHit.None) return;
 
             enemyHits = Count(enemies, e => LandingReaches(ability, caster, origin, landing, e) && !CombatAPI.IsWastedOn(ability, e, caster));
-            if (AbilityFacts.Of(ability).Has(AbilityFact.AllyDamage))
-                allyHits = Count(allies, a => a != caster && LandingReaches(ability, caster, origin, landing, a));
+            bool hurtsAllies = AbilityFacts.Of(ability).Has(AbilityFact.AllyDamage);
+            allyHits = Count(allies, a => a != caster
+                && ((hurtsAllies && LandingReaches(ability, caster, origin, landing, a)) || AugmentSpill.ReachesAroundCaster(ability, caster, landing, a)));
         }
 
         /// <summary>origin 에서 landing 으로 옮겨 가는 공격이 이 유닛에게 닿는가. 효과가 있는지는 따지지 않는다.</summary>
@@ -152,6 +154,10 @@ namespace CompanionAI_v3.GameInterface
 
             private bool IsAlly(BaseUnitEntity unit) => unit != null && unit != _caster && unit.IsConscious;
         }
+
+        /// <summary>source 가 position 에 서 있을 때 그 몸에서 사방(대각선 포함) range 칸 안에 unit 이 있는가.</summary>
+        public static bool IsWithinSquare(BaseUnitEntity source, Vector3 position, BaseUnitEntity unit, int range)
+            => IsInContour(new List<CustomGridNodeBase>(source.GetOccupiedNodes(position)), CellsOf(unit), range, diagonal: true);
 
         private static List<CustomGridNodeBase> CellsOf(BaseUnitEntity unit) => new List<CustomGridNodeBase>(unit.GetOccupiedNodes());
 

@@ -303,6 +303,8 @@ namespace CompanionAI_v3.Core
         public static bool HasBuff(BaseUnitEntity unit, AbilityData ability)
         {
             if (unit == null || ability?.Blueprint == null) return false;
+            // 과부하는 전투에 한 번뿐이고, 이미 있는 버프 위에 더 쌓는다.
+            if (AbilityFacts.Of(ability).Has(AbilityFact.Overdrive)) return false;
 
             var mappings = GetBuffMappings(ability);
             if (mappings == null || mappings.Count == 0) return false;

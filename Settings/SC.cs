@@ -30,6 +30,8 @@ namespace CompanionAI_v3.Settings
         public const float DesperateSelfHP        = 25f;   // 절박 상황: 자신 HP%
         public const int   CleanupEnemyCount      = 2;     // 정리 단계: 남은 적 수 이하
         public const float SelfDamageMinHP        = 80f;   // 자해 스킬 사용 최소 HP% (스코어링 보너스 기준)
+        public const float FireRingEnemyBonus = 10f;   // 차례를 마칠 때 자기 증강의 불길에 타는 적 하나
+        public const float FireRingAllyPenalty = 25f;  // 같은 불길에 타는 아군 하나
         public const float SelfDamageDefaultHPThreshold = 40f; // 미등록(컴포넌트 자동 감지) 자해 능력 하드 게이트 HP% — DB 등록 임계값이 있으면 그쪽 우선
         // CharacterSettings.FinishLowHPEnemies = false 일 때 킬 보너스에 곱하는 계수.
         //   0 이 아닌 이유: 확실한 처치는 여전히 이득이므로 완전 무시는 과교정. 0.33 이면

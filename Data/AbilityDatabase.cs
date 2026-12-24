@@ -864,6 +864,11 @@ namespace CompanionAI_v3.Data
             { "ae714c344cfc4b8bbeb9d1b5c498d10b", new AbilityInfo("ae714c344cfc4b8bbeb9d1b5c498d10b", "InnerForesight", AbilityTiming.ManualOnly) },
             { "2232e9f2b49943efbc8037c1578ed2ea", new AbilityInfo("2232e9f2b49943efbc8037c1578ed2ea", "InnerFury", AbilityTiming.ManualOnly) },
             { "a0828a620fcb4ed3977d77e7f2fc77c4", new AbilityInfo("a0828a620fcb4ed3977d77e7f2fc77c4", "InnerFervour", AbilityTiming.ManualOnly) },
+            // 과부하는 대부분 손해가 전투 끝까지 남아 고르지 않는다(AbilityTimingResolver). 아래 둘은 이득이 더 크다.
+            // Eogunn: 최대 HP 10% 로 잠재 에너지를 얻는다
+            { "43b9835a66b34ecb9741aac1f13fc96c", new AbilityInfo("43b9835a66b34ecb9741aac1f13fc96c", "AirPurificationOverdrive", AbilityTiming.PreAttackBuff, hpThreshold: 60f, flags: AbilityFlags.SelfTargetOnly) },
+            // 네 칸 안의 적마다 뛰어들어 근접 무기로 벤다. 과부하하지 않은 같은 능력처럼 쓴 사람이 전투 끝까지 피를 흘린다
+            { "99f16b2cc114486ebf0034900dd638a0", new AbilityInfo("99f16b2cc114486ebf0034900dd638a0", "WarpSlashOverdrive", AbilityTiming.DangerousAoE, hpThreshold: 60f) },
             // 성공하면 턴이 끝난다
             { "088db872df394b1aaa71781354c48a5b", new AbilityInfo("088db872df394b1aaa71781354c48a5b", "CoerciveOath", AbilityTiming.TurnEnding, flags: AbilityFlags.EnemyTarget) },
             // 까마귀 중계 범위의 적에게 워프 위험을 옮긴다 (까마귀 위치에 달림)

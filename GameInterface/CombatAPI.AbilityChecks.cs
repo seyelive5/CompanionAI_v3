@@ -557,6 +557,10 @@ namespace CompanionAI_v3.GameInterface
             return count;
         }
 
+        /// <summary>그 칸에 서면 주 무기로 칠 수 있는 적이 하나라도 있는가.</summary>
+        public static bool CanAttackFrom(CustomGridNodeBase node, BaseUnitEntity unit)
+            => CountHittableEnemiesFromPosition(unit, node, GetEnemies(unit), allies: GetAllies(unit), logBlocked: false) > 0;
+
         /// <param name="maxRangeOverride">0 보다 크면 능력 사거리 대신 쓴다. 무기를 바꿔 들 때 짧은 쪽 사거리로 거른다.</param>
         private static bool CanHitFrom(AbilityData attack, CustomGridNodeBase fromNode, BaseUnitEntity enemy, float maxRangeOverride)
         {

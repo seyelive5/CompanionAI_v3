@@ -85,7 +85,8 @@ namespace CompanionAI_v3.GameInterface
             float HIT_SCORE = SC.AoEEnemyHitScore;
 
             float totalScore = 0f;
-            int playerPartyAlliesHit = 0;
+            int playerPartyAlliesHit = AugmentSpill.CountAlliesAroundCaster(ability, caster, casterPosition ?? caster.Position, allUnits);
+            totalScore -= playerPartyAlliesHit * SC.AoEPlayerAllyPenaltyMult * HIT_SCORE;
 
             // ★ v3.112.0: Phase E.1 — game-native OrientedPatternData 경로
             OrientedPatternData nativePattern = default;
@@ -154,7 +155,8 @@ namespace CompanionAI_v3.GameInterface
 
                         if (!caster.IsPlayerEnemy && unit.IsInPlayerParty)
                         {
-                            playerPartyAlliesHit++;
+                            // 시전자 둘레로 번진 피해를 이미 세었으면 두 번 세지 않는다.
+                            if (!AugmentSpill.ReachesAroundCaster(ability, caster, casterPosition ?? caster.Position, unit)) playerPartyAlliesHit++;
 
                             if (playerPartyAlliesHit > aoeConfig.MaxPlayerAlliesHit)
                             {
@@ -369,14 +371,15 @@ namespace CompanionAI_v3.GameInterface
             }
             catch { }
 
+            if (allies == null) return true;
+            var aoeConfig = AIConfig.GetAoEConfig();
+            if (AugmentSpill.CountAlliesAroundCaster(ability, caster, caster.Position, allies) > aoeConfig.MaxPlayerAlliesHit) return false;
+
             float aoERadius = CombatAPI.GetAoERadius(ability);
             if (aoERadius <= 0) return true;
 
-            if (allies == null) return true;
             if (CombatAPI.HitsOnlyEnemies(ability)) return true;
 
-            // ★ v3.5.76: 설정에서 최대 허용 수 로드
-            var aoeConfig = AIConfig.GetAoEConfig();
             int playerPartyAlliesInRange = 0;
 
             // ★ v3.112.0: Phase E.1 — game-native OrientedPatternData 경로
@@ -471,13 +474,22 @@ namespace CompanionAI_v3.GameInterface
             }
             catch { }
 
+            int spilled = AugmentSpill.CountAlliesAroundCaster(ability, casterEntity, fromPosition, allies);
+            if (spilled > AIConfig.GetAoEConfig().MaxPlayerAlliesHit)
+            {
+                if (logBlocked && Main.IsDebugEnabled)
+                    Log.Engine.Debug($"[AoESafety] {ability.Name} spills onto {spilled} allies around {casterEntity.CharacterName}");
+                return false;
+            }
             if (!IsImpactSafe(ability, fromPosition, casterEntity, target, allies, knownPattern, logBlocked)) return false;
 
             // 무기 공격을 대신 실행하는 능력(현상금 청구 등)은 실제로 나가는 무기 공격도 따로 본다.
-            // 근접 공격을 싣는 능력은 순간이동 뒤에 베는 것이라 지금 자리 기준으로 판정할 수 없다.
+            // 근접 공격을 싣는 능력은 순간이동 뒤에 베는 것이라 지금 자리 기준으로 판정할 수 없다. 맞은 자리에서 옮겨붙는 것만 본다.
             var delivered = CombatAPI.FindDeliveredWeaponAttack(ability, casterEntity);
-            return delivered == null || delivered.IsMelee
-                || IsImpactSafe(delivered, fromPosition, casterEntity, target, allies, null, logBlocked);
+            if (delivered == null) return true;
+            return delivered.IsMelee
+                ? IsChainAbilitySafeForTarget(delivered, target, casterEntity, allies)
+                : IsImpactSafe(delivered, fromPosition, casterEntity, target, allies, null, logBlocked);
         }
 
         private static bool IsImpactSafe(
@@ -725,35 +737,15 @@ namespace CompanionAI_v3.GameInterface
                 var deliverChain = ability.Blueprint?.GetComponent<AbilityDeliverChain>();
                 if (deliverChain == null)
                 {
-                    // v3.117.30: weapon-side OnHit chain trigger 검사 (게임 native component-based).
-                    //   AbilityData.AdditionalEffects → ContextActionCastSpell.Spell → AbilityDeliverChain
-                    //   예: ArcRifleT2_Item.OnHitActions → ArcRifleT2Chain_Ability (게임 검증).
-                    //   기존 v3.9.24 검사는 primary ability 의 chain 컴포넌트만 봐서 weapon-side trigger 우회.
-                    if (CombatAPI.TryGetWeaponOnHitChain(ability, out int weaponChainRadius, out TargetType weaponChainTargetType, out int weaponChainMax))
-                    {
-                        // TargetType.Enemy 만 chain 하면 ally 안전
-                        if (weaponChainTargetType == TargetType.Enemy) return true;
-
-                        // v3.117.35: caster Arc insulation buff 활성 시 게임이 자동으로 ally chain 차단 → AI 검사 우회
-                        if (CombatAPI.HasArcInsulationBuff(caster))
-                        {
-                            if (Main.IsDebugEnabled) Log.Engine.Debug($"[AOE] WeaponChain skip (caster has Arc insulation): {ability.Name} -> {target.CharacterName}");
-                            return true;
-                        }
-
-                        // ally chain 가능 → 시뮬레이션
-                        int weaponAlliesHit = SimulateWeaponChainAllyHits(target, caster, weaponChainRadius, weaponChainMax);
-                        var weaponAoeConfig = AIConfig.GetAoEConfig();
-                        int weaponMaxAlliesAllowed = weaponAoeConfig?.MaxPlayerAlliesHit ?? 1;
-                        if (weaponAlliesHit > weaponMaxAlliesAllowed)
-                        {
-                            if (Main.IsDebugEnabled) Log.Engine.Debug(
-                                $"[AOE] WeaponChain safety: {ability.Name} -> {target.CharacterName} blocked " +
-                                $"(radius={weaponChainRadius}, max={weaponChainMax}, type={weaponChainTargetType}, alliesHit={weaponAlliesHit} > max={weaponMaxAlliesAllowed})");
-                            return false;
-                        }
-                    }
-                    return true;  // 체인 능력이 아님 → 안전
+                    // 무기나 증강 때문에 맞은 자리에서 옮겨붙는 효과
+                    if (!CombatAPI.TryGetOnHitChain(ability, out var chain) || !CombatAPI.MayChainToAllies(chain, caster) || caster.IsPlayerEnemy) return true;
+                    int hurt = SpreadOnHitChain(target, caster, chain)
+                        .FindAll(unit => unit != caster && unit.IsInPlayerParty && CombatAPI.IsHurtByChain(chain, unit)).Count;
+                    int allowed = AIConfig.GetAoEConfig().MaxPlayerAlliesHit;
+                    if (hurt <= allowed) return true;
+                    if (Main.IsDebugEnabled)
+                        Log.Engine.Debug($"[AoESafety] On-hit chain unsafe: {ability.Name} -> {target.CharacterName}, {hurt} allies > {allowed}");
+                    return false;
                 }
 
                 // TargetType.Enemy만 체인하는 능력은 아군 안전 (조기 반환)
@@ -795,58 +787,37 @@ namespace CompanionAI_v3.GameInterface
             }
         }
 
-        /// <summary>
-        /// v3.117.30/33: Weapon-side chain/trail (OnHit triggered) 전파 시뮬레이션.
-        ///
-        /// 두 모드:
-        /// - **Sequential chain** (maxChain &lt; 50): AbilityDeliverChain 류. nearest-next 알고리즘.
-        ///   게임 SelectNextTarget (AbilityDeliverChain.cs:132) 동일 패턴.
-        /// - **Pattern trail** (maxChain &gt;= 50): AbilityTargetsInPatternTrail 류. 보수적
-        ///   radius-around-(caster|target) 검사 — 캐스터/타겟 양쪽 radius 내 ally 카운트.
-        ///   게임은 cone/ray pattern 따라가지만 plan 시점에 정확한 pattern 구성 어려움 → 보수적 dual-radius.
-        ///
-        /// 친선 사격 카운트: ally + immunity 미보유 만.
-        /// </summary>
-        private static int SimulateWeaponChainAllyHits(
-            BaseUnitEntity initialTarget, BaseUnitEntity caster, int radiusCells, int maxChain)
-        {
-            if (caster == null || caster.IsPlayerEnemy) return 0;
-            return SpreadWeaponChain(initialTarget, caster, radiusCells, maxChain, unit => true)
-                .FindAll(unit => unit != caster && unit.IsInPlayerParty && !CombatAPI.IsImmuneToFriendlyFire(unit)).Count;
-        }
+        /// <summary>맞은 자리에서 옮겨붙는 효과가 닿을 수 있는 유닛. 처음 맞은 유닛은 뺀다. 그런 공격이 아니면 비어 있다.</summary>
+        internal static List<BaseUnitEntity> PredictOnHitChain(AbilityData ability, BaseUnitEntity initialTarget, BaseUnitEntity caster)
+            => CombatAPI.TryGetOnHitChain(ability, out var chain) ? SpreadOnHitChain(initialTarget, caster, chain) : new List<BaseUnitEntity>();
 
-        /// <summary>무기가 맞을 때 옮겨붙는 효과가 닿을 수 있는 유닛. 처음 맞은 유닛은 뺀다. 그런 무기가 아니면 비어 있다.</summary>
-        internal static List<BaseUnitEntity> PredictWeaponChain(AbilityData ability, BaseUnitEntity initialTarget, BaseUnitEntity caster)
-        {
-            if (!CombatAPI.TryGetWeaponOnHitChain(ability, out int radius, out TargetType targets, out int maxChain)) return new List<BaseUnitEntity>();
-            return SpreadWeaponChain(initialTarget, caster, radius, maxChain, unit => targets != TargetType.Enemy || caster.IsEnemy(unit));
-        }
-
-        private static List<BaseUnitEntity> SpreadWeaponChain(
-            BaseUnitEntity initialTarget, BaseUnitEntity caster, int radiusCells, int maxChain, Func<BaseUnitEntity, bool> mayHit)
+        private static List<BaseUnitEntity> SpreadOnHitChain(BaseUnitEntity initialTarget, BaseUnitEntity caster, OnHitChain chain)
         {
             var reached = new List<BaseUnitEntity>();
-            if (initialTarget == null || caster == null || radiusCells <= 0) return reached;
+            if (initialTarget == null || caster == null || chain.Radius <= 0) return reached;
             try
             {
                 var waiting = new List<BaseUnitEntity>();
                 foreach (var unit in Game.Instance.State.AllBaseUnits)
                 {
-                    if (unit != null && unit != initialTarget && !unit.LifeState.IsDead && unit.IsInCombat && mayHit(unit)) waiting.Add(unit);
+                    if (unit == null || unit == initialTarget || unit.LifeState.IsDead || !unit.IsInCombat) continue;
+                    if (chain.Targets == TargetType.Enemy && !caster.IsEnemy(unit)) continue;
+                    if (unit != caster || !(chain.SkipsCaster || chain.IsTrail)) waiting.Add(unit);
                 }
 
-                if (maxChain >= 50)
-                    return waiting.FindAll(unit => unit != caster
-                        && (unit.DistanceToInCells(initialTarget.Position) <= radiusCells || unit.DistanceToInCells(caster.Position) <= radiusCells));
+                // 줄을 따라가는 효과는 줄이 어디에 놓일지 미리 알기 어려워 양 끝 둘레를 모두 본다.
+                if (chain.IsTrail)
+                    return waiting.FindAll(unit => unit.DistanceToInCells(initialTarget.Position) <= chain.Radius
+                                                   || unit.DistanceToInCells(caster.Position) <= chain.Radius);
 
                 // 게임은 언제나 처음 맞은 유닛에서 거리를 재어 가까운 순서로 옮겨붙는다.
                 reached.AddRange(waiting
-                    .Where(unit => unit.DistanceToInCells(initialTarget.Position) <= radiusCells)
-                    .OrderBy(unit => unit.DistanceToInCells(initialTarget.Position)).Take(maxChain - 1));
+                    .Where(unit => unit.DistanceToInCells(initialTarget.Position) <= chain.Radius)
+                    .OrderBy(unit => unit.DistanceToInCells(initialTarget.Position)).Take(chain.MaxTargets - 1));
             }
             catch (Exception ex)
             {
-                Log.Engine.Error(ex, "[AoESafety] Weapon chain prediction failed");
+                Log.Engine.Error(ex, "[AoESafety] On-hit chain prediction failed");
             }
             return reached;
         }
@@ -1144,7 +1115,8 @@ namespace CompanionAI_v3.GameInterface
             var aoeConfig = AIConfig.GetAoEConfig();
             float HIT_SCORE = SC.AoEEnemyHitScore;
             float totalScore = 0f;
-            int playerPartyAlliesHit = 0;
+            int playerPartyAlliesHit = AugmentSpill.CountAlliesAroundCaster(ability, caster, caster.Position, allies);
+            totalScore -= playerPartyAlliesHit * SC.AoEPlayerAllyPenaltyMult * HIT_SCORE;
 
             // 모든 유닛 체크
             var allUnits = CollectUnits(enemies, allies);
@@ -1223,7 +1195,8 @@ namespace CompanionAI_v3.GameInterface
 
                         if (!caster.IsPlayerEnemy && unit.IsInPlayerParty)
                         {
-                            playerPartyAlliesHit++;
+                            // 시전자 둘레로 번진 피해를 이미 세었으면 두 번 세지 않는다.
+                            if (!AugmentSpill.ReachesAroundCaster(ability, caster, caster.Position, unit)) playerPartyAlliesHit++;
 
                             if (playerPartyAlliesHit > aoeConfig.MaxPlayerAlliesHit)
                             {
@@ -1303,7 +1276,8 @@ namespace CompanionAI_v3.GameInterface
             var aoeConfig = AIConfig.GetAoEConfig();
             float HIT_SCORE = SC.AoEEnemyHitScore;
             float totalScore = 0f;
-            int playerPartyAlliesHit = 0;
+            int playerPartyAlliesHit = AugmentSpill.CountAlliesAroundCaster(ability, caster, fromPosition, allies);
+            totalScore -= playerPartyAlliesHit * SC.AoEPlayerAllyPenaltyMult * HIT_SCORE;
 
             var allUnits = CollectUnits(enemies, allies);
 
@@ -1373,7 +1347,8 @@ namespace CompanionAI_v3.GameInterface
 
                         if (!caster.IsPlayerEnemy && unit.IsInPlayerParty)
                         {
-                            playerPartyAlliesHit++;
+                            // 시전자 둘레로 번진 피해를 이미 세었으면 두 번 세지 않는다.
+                            if (!AugmentSpill.ReachesAroundCaster(ability, caster, fromPosition, unit)) playerPartyAlliesHit++;
 
                             if (playerPartyAlliesHit > aoeConfig.MaxPlayerAlliesHit)
                             {

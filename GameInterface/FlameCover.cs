@@ -68,7 +68,7 @@ namespace CompanionAI_v3.GameInterface
             if (!_isMustStayKnown)
             {
                 _isMustStayKnown = true;
-                _mustStay = CanAttackFrom(unit.CurrentUnwalkableNode, unit) || WouldDie(unit);
+                _mustStay = CombatAPI.CanAttackFrom(unit.CurrentUnwalkableNode, unit) || WouldDie(unit);
             }
             return _mustStay;
         }
@@ -76,9 +76,6 @@ namespace CompanionAI_v3.GameInterface
         /// <summary>지켜야 할 엄폐를 두고 화염에 드러나는 자리로 가는가.</summary>
         public static bool WouldExpose(Vector3 position, BaseUnitEntity unit)
             => IsActive(unit) && GetShelter(position, unit) < _shelter && ShouldStay(unit);
-
-        public static bool CanAttackFrom(CustomGridNodeBase node, BaseUnitEntity unit)
-            => CombatAPI.CountHittableEnemiesFromPosition(unit, node, CombatAPI.GetEnemies(unit), allies: CombatAPI.GetAllies(unit), logBlocked: false) > 0;
 
         /// <summary>화염을 한 번 맞고 붙은 불에 한 번 데면 쓰러지는가.</summary>
         public static bool WouldDie(BaseUnitEntity unit)

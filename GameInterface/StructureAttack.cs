@@ -45,11 +45,13 @@ namespace CompanionAI_v3.GameInterface
         {
             var settings = ModSettings.Instance?.GetOrCreateSettings(caster.UniqueId);
             if (settings != null && !settings.AvoidFriendlyFire) return true;
-            if (allies == null || CombatAPI.HitsOnlyEnemies(ability)) return true;
+            if (allies == null) return true;
+            int allowed = AIConfig.GetAoEConfig().MaxPlayerAlliesHit;
+            if (AugmentSpill.CountAlliesAroundCaster(ability, caster, from, allies) > allowed) return false;
+            if (CombatAPI.HitsOnlyEnemies(ability)) return true;
 
             // 구조물의 Position 은 높이가 빠져 있어 층이 있는 맵에서 거리가 어긋난다. 서 있는 칸을 쓴다.
             var center = structure.CurrentUnwalkableNode.Vector3Position;
-            int allowed = AIConfig.GetAoEConfig().MaxPlayerAlliesHit;
             if (CountInPattern(ability, from, caster, structure, allies) > allowed) return false;
             if (ShotLine.CountAlliesBehindTarget(ability, from, caster, structure, allies) > allowed) return false;
             if (CombatAPI.IsScatterAttack(ability) && !CombatAPI.IsBurstAttack(ability)
@@ -68,14 +70,13 @@ namespace CompanionAI_v3.GameInterface
                 && !CombatAPI.IsImmuneToFriendlyFire(a) && a.GetOccupiedNodes().Any(cells.Contains));
         }
 
-        /// <summary>전격 무기는 맞은 자리에서 가까운 대상으로 옮겨 붙는다.</summary>
+        /// <summary>전격 무기나 증강의 전류는 맞은 자리에서 가까운 대상으로 옮겨붙는다.</summary>
         private static bool ChainsToAlly(AbilityData ability, Vector3 center, BaseUnitEntity caster, List<BaseUnitEntity> allies)
         {
-            if (!CombatAPI.TryGetWeaponOnHitChain(ability, out int radius, out TargetType targets, out _)
-                || targets == TargetType.Enemy || CombatAPI.HasArcInsulationBuff(caster)) return false;
+            if (!CombatAPI.TryGetOnHitChain(ability, out var chain) || !CombatAPI.MayChainToAllies(chain, caster)) return false;
 
             return Core.CollectionHelper.Any(allies, a => a != null && a.IsConscious && a.IsInPlayerParty
-                && !CombatAPI.IsImmuneToFriendlyFire(a) && CombatAPI.GetDistanceInTiles(center, a) <= radius);
+                && CombatAPI.IsHurtByChain(chain, a) && CombatAPI.GetDistanceInTiles(center, a) <= chain.Radius);
         }
     }
 }

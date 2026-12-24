@@ -34,7 +34,9 @@ namespace CompanionAI_v3.Planning.Planners
 
                 AreaImpact.CountSelfCast(ability, situation.Unit, position, situation.Enemies, situation.Allies,
                     out int enemies, out int allies);
-                bool worthwhile = enemies >= Mathf.Max(1, config.SelfAoeMinAdjacentEnemies) && allies <= config.MaxPlayerAlliesHit;
+                // 과부하는 전투에 한 번뿐이라 적이 둘은 모였을 때 쓴다.
+                int needed = Mathf.Max(AbilityFacts.Of(ability).Has(AbilityFact.Overdrive) ? 2 : 1, config.SelfAoeMinAdjacentEnemies);
+                bool worthwhile = enemies >= needed && allies <= config.MaxPlayerAlliesHit;
                 if (Main.IsDebugEnabled)
                     Log.Planning.Debug($"[{roleName}] Self-AoE {ability.Name}: enemies={enemies}, allies={allies}, ok={worthwhile}");
                 if (!worthwhile || enemies <= bestHits) continue;
@@ -51,11 +53,11 @@ namespace CompanionAI_v3.Planning.Planners
             return PlannedAction.SelfAttack(best, situation.Unit, $"Self-AoE hitting {bestHits} enemies", cost);
         }
 
-        /// <summary>적을 끌어오는 것은 근접 유닛에게만, 밀어내기만 하는 것은 원거리 유닛에게만 이득이다.</summary>
+        /// <summary>적을 끌어오거나 과부하로 적에게 뛰어드는 것은 근접 유닛에게만, 밀어내기만 하는 것은 원거리 유닛에게만 이득이다.</summary>
         private static bool SuitsUnit(AbilityData ability, Situation situation)
         {
             var facts = AbilityFacts.Of(ability);
-            if (facts.Has(AbilityFact.EnemyPull)) return !situation.PrefersRanged;
+            if (facts.Has(AbilityFact.EnemyPull) || facts.Has(AbilityFact.Overdrive | AbilityFact.MovesCaster)) return !situation.PrefersRanged;
             bool onlyPushes = !facts.HasAny(AbilityFact.EnemyDamage | AbilityFact.EnemyDot | AbilityFact.EnemyHardCC | AbilityFact.EnemyWeaken);
             return !onlyPushes || situation.PrefersRanged;
         }

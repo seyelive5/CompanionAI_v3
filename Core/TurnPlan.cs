@@ -5,6 +5,7 @@ using Kingmaker.UnitLogic.Abilities;
 using Kingmaker.Utility;
 using CompanionAI_v3.GameInterface;
 using CompanionAI_v3.Logging;
+using CompanionAI_v3.Planning.Planners;
 
 namespace CompanionAI_v3.Core
 {
@@ -279,6 +280,12 @@ namespace CompanionAI_v3.Core
             // ═══════════════════════════════════════════════════════════
             // 2. 긴급 상황 조건 (필수 리플랜)
             // ═══════════════════════════════════════════════════════════
+
+            if (!nextAction.IsFocusMove && FocusPlanner.ShouldMoveOn(currentSituation))
+            {
+                Log.Engine.Info("[TurnPlan] Replan needed: another focus cell offers a free attack");
+                return true;
+            }
 
             // 2-1. HP 급감 (임계값 이상)
             // ★ v3.5.36: 매직 넘버를 GameConstants로 교체

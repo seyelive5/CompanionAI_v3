@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using CompanionAI_v3.Analysis;
 using CompanionAI_v3.Logging;
+using CompanionAI_v3.Settings;
 using Kingmaker.EntitySystem.Entities;
 using Kingmaker.Pathfinding;
 using Kingmaker.View.Covers;
@@ -702,6 +703,8 @@ namespace CompanionAI_v3.GameInterface
             //   16명 대 1명 비중 128:8 = 16배 → 60:10 = 6배로 축소.
             //   AoE multi-hit 기회는 여전히 선호하되 과도한 독주는 완화.
             score.AttackScore += GetHittableBonus(hittableFromLos);
+
+            score.EndTurnFireScore = FireRing.Score(node, unit);
 
             return score;
         }

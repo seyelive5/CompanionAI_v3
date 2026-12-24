@@ -135,7 +135,8 @@ namespace CompanionAI_v3.GameInterface
                     CanStand = true,
                     APCost = aiCell.Length,
                     DistanceScore = score,
-                    ThreatScore = threatScore
+                    ThreatScore = threatScore,
+                    EndTurnFireScore = FireRing.Score(node, unit)
                 };
 
                 // ★ v3.111.16 Phase C.2: Phase 1-6 방어 축 통합 — HideScore + EnemyTurnThreatSum.
@@ -390,7 +391,8 @@ namespace CompanionAI_v3.GameInterface
                     ThreatScore = destThreatScore + pathThreatScore,
                     // ★ v3.9.02: 아군 분산 유도
                     AllyClusterPenalty = allyClusterPenalty,
-                    EnemyTurnThreatSum = retreatTurnThreat
+                    EnemyTurnThreatSum = retreatTurnThreat,
+                    EndTurnFireScore = FireRing.Score(node, unit)
                 };
 
                 // ★ v3.110.16: ApplyInfluenceScores 제거. Blackboard + PathRisk 직접 호출.

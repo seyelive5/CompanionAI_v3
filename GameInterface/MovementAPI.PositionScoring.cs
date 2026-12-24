@@ -145,7 +145,8 @@ namespace CompanionAI_v3.GameInterface
                                        + PriorityTargetBonus  // ★ v3.116.14 Path C
                                        + LowHPTargetBonus     // ★ v3.116.14 Path C
                                        + BodyGuardBonus       // ★ v3.116.14 Path C
-                                       + AllyProtectionBonus; // Phase 4-full
+                                       + AllyProtectionBonus
+                                       + EndTurnFireScore;
 
             public bool CanStand { get; set; }
             public bool HasLosToEnemy { get; set; }
@@ -188,6 +189,9 @@ namespace CompanionAI_v3.GameInterface
             /// </summary>
             public float AllyProtectionBonus { get; set; }
 
+            /// <summary>여기서 차례를 마치면 자기 증강의 불길에 타는 적(가점)과 아군(감점).</summary>
+            public float EndTurnFireScore { get; set; }
+
             public override string ToString() =>
                 $"Pos({Position.x:F1},{Position.z:F1}) Score={TotalScore:F1}" +
                 (SharedTargetBonus > 0 ? $" [ST:{SharedTargetBonus:F1}]" : "") +
@@ -200,6 +204,7 @@ namespace CompanionAI_v3.GameInterface
                 (LowHPTargetBonus > 0 ? $" [LowHP:+{LowHPTargetBonus:F1}]" : "") +
                 (BodyGuardBonus > 0 ? $" [BG:+{BodyGuardBonus:F1}]" : "") +
                 (AllyProtectionBonus > 0 ? $" [Protect:+{AllyProtectionBonus:F1}]" : "") +
+                (EndTurnFireScore != 0 ? $" [FireRing:{EndTurnFireScore:F1}]" : "") +
                 (AllyClusterPenalty > 0 ? $" [AllyCluster:-{AllyClusterPenalty:F1}]" : "") +
                 (FlankingScore > 0 ? $" [Flank:+{FlankingScore:F1}]" : "") +
                 (ExposureScore > 0 ? $" [Expo:-{ExposureScore:F1}]" : "") +

@@ -331,6 +331,7 @@ namespace CompanionAI_v3.GameInterface
         private static bool Reaches(BaseUnitEntity unit, AbilityData ability, TargetWrapper target, BaseUnitEntity caster, Vector3 from)
         {
             if (target.Entity == unit) return true;
+            if (AugmentSpill.ReachesAroundCaster(ability, caster, from, unit)) return true;
             if (target.Entity == caster) return AreaImpact.SelfCastReaches(ability, caster, from, unit, _fighters);
             if (AbilityDatabase.IsGapCloser(ability) && AreaImpact.LandingReaches(ability, caster, from, target.Point, unit)) return true;
 
@@ -341,7 +342,7 @@ namespace CompanionAI_v3.GameInterface
                    && (ShotLine.PassesThrough(ability, from, struck, unit)
                        || AreaImpact.EchoReaches(ability, caster, from, struck, unit)
                        || SpecialAbilityHandler.PredictChainTargets(ability, struck).Contains(unit)
-                       || AoESafetyChecker.PredictWeaponChain(ability, struck, caster).Contains(unit));
+                       || AoESafetyChecker.PredictOnHitChain(ability, struck, caster).Contains(unit));
         }
     }
 }

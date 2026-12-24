@@ -306,6 +306,17 @@ namespace CompanionAI_v3.GameInterface
             return HasAttackTiming(ability);
         }
 
+        /// <summary>지금 쓸 수 있는 그 능력. AI 가 스스로 고르지 않는 능력을 특별한 조건에서만 쓰는 전용 플래너를 위한 것이다.</summary>
+        public static AbilityData FindUsableAbility(BaseUnitEntity unit, string guid)
+        {
+            foreach (var fact in unit.Abilities.RawFacts)
+            {
+                var ability = fact?.Data;
+                if (ability?.Blueprint?.AssetGuid == guid && IsAbilityAvailable(ability, out _) && ability.IsAvailable) return ability;
+            }
+            return null;
+        }
+
         /// <summary>공격으로 쓰는 분류인가. 표식·약화·강화·궁극기·턴 종료 능력은 전용 단계가 따로 있다.</summary>
         public static bool HasAttackTiming(AbilityData ability)
         {

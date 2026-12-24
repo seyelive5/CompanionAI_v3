@@ -39,8 +39,11 @@ namespace CompanionAI_v3.Core
         /// </summary>
         public bool IsEvacuationMove { get; set; }
 
-        /// <summary>두목의 화염을 막아 주는 자리로 가는 이동.</summary>
+        /// <summary>두목의 화염을 막아 주는 자리로 가거나, 자기 증강의 불길에 아군이 타지 않게 비켜서는 이동.</summary>
         public bool IsShelterMove { get; private set; }
+
+        /// <summary>공격하기 전에 집중 칸으로 옮기는 이동 (Pasqal 의 증강).</summary>
+        public bool IsFocusMove { get; private set; }
 
         /// <summary>지나가면서 적을 때리는 이동 (광신자 궁극기). AP 를 쓰지 않아도 진행으로 친다.</summary>
         public bool StrikesOnTheWay { get; private set; }
@@ -257,6 +260,13 @@ namespace CompanionAI_v3.Core
         {
             var move = Move(destination, reason);
             move.IsShelterMove = true;
+            return move;
+        }
+
+        public static PlannedAction FocusMove(Vector3 destination, string reason)
+        {
+            var move = Move(destination, reason);
+            move.IsFocusMove = true;
             return move;
         }
 
